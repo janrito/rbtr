@@ -10,7 +10,7 @@ import contextlib
 import shutil
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -186,9 +186,9 @@ class Store:
 
         A read-only store refuses a missing registry with `IndexNotBuiltError`.
         """
-        registry = self.cursor(Registry())
         try:
-            rows = registry.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
+            with self.read(Registry()) as cur:
+                rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
         except duckdb.CatalogException:
             if not self._writable:
                 msg = f"No index at {self.db_path}; run `rbtr watch` first."
@@ -219,8 +219,8 @@ class Store:
         """
         waiting: dict[str, BringForward] = {}
         for file in self._file_of.values():
-            cur = self.cursor(Project(file))
-            rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
+            with self.read(Project(file)) as cur:
+                rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
             stored = str(rows[0][0]) if rows else opened
             match plan(
                 chains, FileKind.PROJECT, stored, current=SCHEMA_VERSION, writable=self._writable
@@ -233,7 +233,10 @@ class Store:
                 case BringForward() as step:
                     waiting[file] = step
                 case Current() if not rows and self._writable:
-                    cur.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": SCHEMA_VERSION})
+                    with self.session(Project(file)) as session:
+                        session.cursor.execute(
+                            _SET_SCHEMA_VERSION_SQL, {"schema_version": SCHEMA_VERSION}
+                        )
                 case Current():
                     pass
         return waiting
@@ -296,7 +299,7 @@ class Store:
                 self._check_embedding_version(session)
                 # A migration that replaced a table leaves the FTS index naming the old one.
                 build_fts(session)
-                session.cursor.execute("CHECKPOINT")
+                self._cursor(session.file).execute("CHECKPOINT")
             except BaseException:
                 self._detach(new)
                 raise
@@ -313,7 +316,8 @@ class Store:
                 "file": new,
                 "compacted_bytes": baseline,
             }
-            self.cursor(Registry()).execute(_SET_PROJECT_FILE_SQL, params)
+            with self.session(Registry()) as registry:
+                registry.cursor.execute(_SET_PROJECT_FILE_SQL, params)
             self._sync()
             # No read uses a waiting file (`project_file`), so the one replaced is
             # deleted now rather than after `retire_delay_s`.
@@ -337,9 +341,9 @@ class Store:
         registry row names it (`_new_file`, `_copy`), so this attaches
         nothing.
         """
-        cur = self.cursor(Registry())
-        projects = cur.sql(_LIST_PROJECTS_SQL).fetchall()
-        repos = cur.sql(_LIST_REPOS_SQL).fetchall()
+        with self.read(Registry()) as cur:
+            projects = cur.sql(_LIST_PROJECTS_SQL).fetchall()
+            repos = cur.sql(_LIST_REPOS_SQL).fetchall()
         dropped = set(self._file_of.values()) - {str(r[1]) for r in projects}
         self._file_of = {int(r[0]): str(r[1]) for r in projects}
         self._project_of = {int(r[0]): int(r[2]) for r in repos}
@@ -448,8 +452,8 @@ class Store:
         if existing is not None:
             return existing
         shared = common_dir(path) or path
-        cur = self.cursor(Registry())
-        rows = cur.sql(_GET_PROJECT_SQL, params={"common_dir": shared}).fetchall()
+        with self.read(Registry()) as cur:
+            rows = cur.sql(_GET_PROJECT_SQL, params={"common_dir": shared}).fetchall()
         project = None
         if not rows:
             file = self._new_file()
@@ -492,7 +496,8 @@ class Store:
             with self.session(self.project_file(repo)) as session:
                 for sql in _FORGET_ROWS_SQL:
                     session.cursor.execute(sql, {"repo_id": repo_id})
-            self.cursor(Registry()).execute(_FORGET_REPO_SQL, {"repo_id": repo_id})
+            with self.session(Registry()) as session:
+                session.cursor.execute(_FORGET_REPO_SQL, {"repo_id": repo_id})
         self._sync()
 
     def compact(self, repo: Repo) -> None:
@@ -529,7 +534,8 @@ class Store:
             "file": new,
             "compacted_bytes": self._file_bytes(new),
         }
-        self.cursor(Registry()).execute(_SET_PROJECT_FILE_SQL, params)
+        with self.session(Registry()) as session:
+            session.cursor.execute(_SET_PROJECT_FILE_SQL, params)
         self._sync()
 
     def compact_grown(self, ratio: float) -> int:
@@ -540,7 +546,8 @@ class Store:
         compacted.
         """
         self.require_writable()
-        rows = self.cursor(Registry()).sql(_LIST_PROJECTS_SQL).fetchall()
+        with self.read(Registry()) as cur:
+            rows = cur.sql(_LIST_PROJECTS_SQL).fetchall()
         grown = [int(r[0]) for r in rows if self._file_bytes(str(r[1])) > ratio * int(r[2])]
         for project_id in grown:
             self._compact_project(project_id)
@@ -558,7 +565,8 @@ class Store:
 
     def missing_since(self) -> dict[Repo, datetime]:
         """When each repo whose path was found gone was first found so."""
-        rows = self.cursor(Registry()).sql(_LIST_MISSING_REPOS_SQL).fetchall()
+        with self.read(Registry()) as cur:
+            rows = cur.sql(_LIST_MISSING_REPOS_SQL).fetchall()
         # Stored as UTC without a zone: DuckDB needs `pytz` to return one.
         return {
             Repo(repo_id=int(r[0]), repo_path=str(r[1])): r[2].replace(tzinfo=UTC) for r in rows
@@ -568,9 +576,10 @@ class Store:
         """Record when *repo*'s path was first found gone; `None` clears it."""
         self.require_writable()
         stored = when.astimezone(UTC).replace(tzinfo=None) if when is not None else None
-        self.cursor(Registry()).execute(
-            _SET_MISSING_SINCE_SQL, {"repo_id": repo.repo_id, "missing_since": stored}
-        )
+        with self.session(Registry()) as session:
+            session.cursor.execute(
+                _SET_MISSING_SINCE_SQL, {"repo_id": repo.repo_id, "missing_since": stored}
+            )
 
     def _retire(self, file: str) -> None:
         """Detach and delete *file* once reads that may be using it are done."""
@@ -601,7 +610,9 @@ class Store:
 
     def _check_embedding_version(self, session: WriteSession[Project]) -> None:
         """Clear a file's embeddings if the format version or model changed."""
-        rows = session.cursor.sql(_GET_EMBEDDING_META_SQL).fetchall()
+        with self.read(session.file) as cur:
+            rows = cur.sql(_GET_EMBEDDING_META_SQL).fetchall()
+            count = cur.sql(_COUNT_EMBEDDINGS_SQL).fetchall()[0][0]
         stored: dict[str, str] = {str(r[0]): str(r[1]) for r in rows}
 
         stored_version = stored.get("embedding_version", "")
@@ -612,7 +623,6 @@ class Store:
         if stored_version == current_version and stored_model == current_model:
             return
 
-        count = session.cursor.sql(_COUNT_EMBEDDINGS_SQL).fetchall()[0][0]
         with session:
             if count > 0:
                 log.warning(
@@ -631,7 +641,7 @@ class Store:
 
     def session[F: IndexFile](self, file: F) -> WriteSession[F]:
         """A write session on *file*, on this thread's cursor for it."""
-        return WriteSession(self.cursor(file), file)
+        return WriteSession(self._cursor(file), file)
 
     def project_file(self, repo: Repo) -> Project:
         """The file holding *repo*'s data; `IndexMigratingError` while it waits for `migrate`."""
@@ -640,24 +650,42 @@ class Store:
             raise IndexMigratingError
         return Project(file)
 
-    def cursor(self, file: IndexFile) -> duckdb.DuckDBPyConnection:
-        """This thread's cursor on *file*, which has `USE`d it.
+    @contextlib.contextmanager
+    def read(self, file: IndexFile) -> Iterator[duckdb.DuckDBPyConnection]:
+        """This thread's read cursor on *file*, in a read-only transaction for the block.
 
-        Caches one cursor per thread and file to avoid the overhead of
+        DuckDB refuses any write in it, even on a writable store.  The
+        cursor is not the one write sessions use, so a read during a write
+        session on this thread sees committed rows and leaves the session's
+        transaction alone.  The rollback at the end also drops views
+        registered in the block, so a read materialises its result before
+        the block ends.
+        """
+        cur = self._cursor(file, read_only=True)
+        cur.execute("BEGIN TRANSACTION READ ONLY")
+        try:
+            yield cur
+        finally:
+            cur.rollback()
+
+    def _cursor(self, file: IndexFile, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+        """This thread's write cursor on *file*, or its read cursor, which has `USE`d it.
+
+        Caches one cursor per thread, file and use to avoid the overhead of
         `connection.cursor()` on every operation (which triggers `getcwd`
         + `stat` syscalls in DuckDB); a fresh cursor and its `USE` cost
         about 60 µs more than a cached one.  A cached cursor is shared by
         every later call on the thread, so a read must leave no result
         open on it.
         """
-        cursors: dict[str, duckdb.DuckDBPyConnection] = self._local.__dict__.setdefault(
-            "cursors", {}
+        cursors: dict[tuple[str, bool], duckdb.DuckDBPyConnection] = (
+            self._local.__dict__.setdefault("cursors", {})
         )
-        cur = cursors.get(file.alias)
+        cur = cursors.get((file.alias, read_only))
         if cur is None:
             cur = self._con.cursor()
             cur.execute(f"USE {file.alias}")
-            cursors[file.alias] = cur
+            cursors[(file.alias, read_only)] = cur
         return cur
 
     def across[T](
@@ -667,29 +695,37 @@ class Store:
     ) -> list[T]:
         """Run *read* on each project file *within* spans; one result each.
 
-        *read* gets that file's cursor and the refs it holds.  Several
-        files are read at once, each on a pool thread with its own cursor:
-        a statement has a fixed cost on every file, which reading them in
-        turn would pay once per file.
+        *read* gets that file's cursor, in a `read` transaction, and the
+        refs it holds.  Several files are read at once, each on a pool
+        thread with its own cursor: a statement has a fixed cost on every
+        file, which reading them in turn would pay once per file.
         """
         groups: dict[Project, list[SnapshotRef]] = {}
         for ref in within:
             groups.setdefault(self.project_file(ref.repo), []).append(ref)
+
+        def run(project: Project, refs: list[SnapshotRef]) -> T:
+            with self.read(project) as cur:
+                return read(cur, refs)
+
         if len(groups) <= 1:
-            return [read(self.cursor(project), refs) for project, refs in groups.items()]
-        return list(
-            self._pool.map(lambda item: read(self.cursor(item[0]), item[1]), groups.items())
-        )
+            return [run(project, refs) for project, refs in groups.items()]
+        return list(self._pool.map(run, groups.keys(), groups.values()))
 
     def each_file[T](self, read: Callable[[duckdb.DuckDBPyConnection], T]) -> list[T]:
-        """Run *read* on every live project file at once; one result each.
+        """Run *read* on every live project file at once, in a `read` transaction; one result each.
 
         Raises `IndexMigratingError` while any file waits for `migrate`.
         """
         if self._waiting:
             raise IndexMigratingError
         projects = [Project(file) for file in self._file_of.values()]
-        return list(self._pool.map(lambda project: read(self.cursor(project)), projects))
+
+        def run(project: Project) -> T:
+            with self.read(project) as cur:
+                return read(cur)
+
+        return list(self._pool.map(run, projects))
 
     def close(self) -> None:
         """Delete retired files and close the database connection."""
@@ -751,10 +787,12 @@ class Store:
         new = f"{uuid4().hex}.duckdb"
         try:
             self._attach(new)
-            cur = self.cursor(Project(new))
             # Both aliases are ones the store made (`Project.alias`).
-            cur.execute(f"COPY FROM DATABASE {Project(old).alias} TO {Project(new).alias}")
-            cur.execute("CHECKPOINT")
+            with self.session(Project(new)) as session:
+                session.cursor.execute(
+                    f"COPY FROM DATABASE {Project(old).alias} TO {Project(new).alias}"
+                )
+            self._cursor(Project(new)).execute("CHECKPOINT")
         except (OSError, duckdb.Error):
             # The attach itself may be what failed.
             with contextlib.suppress(duckdb.Error):

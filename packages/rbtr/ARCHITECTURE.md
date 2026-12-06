@@ -1074,10 +1074,13 @@ One instance holds every file;
 and every project's file](docs/diagrams/index-instance.png)
 
 Every read and write is routed by repo. The store looks up the repo's
-project (`Store.project_file(repo)`, a `Project`), and `Store.cursor(file)`
-gives this thread's cursor that has `USE`d that file; `Store.cursor(Registry())`
-is the registry's. A file is named by these values everywhere, and each
-gives the alias it is attached under. A DuckDB transaction writes one file, so
+project (`Store.project_file(repo)`, a `Project`); `Registry()` names the
+registry. A file is named by these values everywhere, and each gives the
+alias it is attached under. Each thread has one cursor per file, which has
+`USE`d it. `Store.read(file)` runs a read on that cursor in a read-only
+transaction, so DuckDB refuses any write a read attempts, even in a
+writable store; the read finishes its result before the transaction
+ends. `Store.session(file)` opens a write. A DuckDB transaction writes one file, so
 `index.session(repo)` is bound to one project's file and writes for
 that repo alone; registering, forgetting and compacting are the
 store's own registry transactions. A

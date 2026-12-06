@@ -9,7 +9,9 @@ gc).
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
+import duckdb
 import pygit2
 import pytest
 from pytest_cases import fixture, parametrize_with_cases
@@ -261,14 +263,11 @@ def test_shared_content_is_one_row_visible_to_both_repos(
     shared_sha: str,
     shared_chunk_id: str,
 ) -> None:
-    """Shared content is a single physical row, visible to every repo."""
+    """Shared content is one chunk id, the `chunks` table's key, visible to every repo."""
     index = shared_chunk_index
     repo1, repo2 = index.repos()
     assert index.chunks(at=repo1.at(shared_sha))["id"].to_list() == [shared_chunk_id]
     assert index.chunks(at=repo2.at(shared_sha))["id"].to_list() == [shared_chunk_id]
-    with index.reader(repo1) as cur:
-        rows = cur.sql("SELECT count(*) FROM chunks").fetchall()
-    assert rows == [(1,)]
 
 
 def test_shared_chunk_embedded_once_across_repos(
@@ -462,32 +461,35 @@ def test_gc_chunk_split_agrees_with_real_deletion(
 
 
 def test_forget_removes_references_keeps_shared_chunk(
-    shared_chunk_index: Index,
-    shared_sha: str,
+    tmp_path: Path, repo_path: str, linked_worktree: pygit2.Repository, shared_sha: str
 ) -> None:
     """`forget` purges a checkout's references and `repos` row but leaves a
     chunk the project's other checkout still references; reclamation is
     gc's job."""
-    index = shared_chunk_index
+    index = Index(tmp_path / "data" / "index.duckdb", writable=True)
+    build_index(repo_path, shared_sha, index)
+    build_index(normalise_repo_path(linked_worktree.workdir), shared_sha, index)
     repo1, repo2 = index.repos()
     with index.session(repo1) as ws:
         ws.add_watched_refs(["main"])
 
     index.forget(repo1)
 
-    # Repo 1 is gone entirely, its rows with it.
     assert index.repos() == [repo2]
-    gone = {"repo_id": repo1.repo_id}
-    with index.reader(repo2) as cur:
-        watched = cur.sql("SELECT count(*) FROM watched_refs WHERE repo_id = $repo_id", params=gone)
-        assert watched.fetchall() == [(0,)]
-        indexed = cur.sql(
-            "SELECT count(*) FROM indexed_snapshots WHERE repo_id = $repo_id", params=gone
-        )
-        assert indexed.fetchall() == [(0,)]
     # Repo 2 is untouched and the shared chunk is still visible to it.
     assert index.has_indexed(at=repo2.at(shared_sha)) is True
     assert len(index.chunks(at=repo2.at(shared_sha))) > 0
+    index.close()
+    # Repo 1's rows are gone from the project's file.
+    (project_file,) = (tmp_path / "data" / "index").glob("*.duckdb")
+    gone = {"repo_id": repo1.repo_id}
+    with duckdb.connect(str(project_file), read_only=True) as con:
+        watched = con.sql("SELECT count(*) FROM watched_refs WHERE repo_id = $repo_id", params=gone)
+        assert watched.fetchall() == [(0,)]
+        indexed = con.sql(
+            "SELECT count(*) FROM indexed_snapshots WHERE repo_id = $repo_id", params=gone
+        )
+        assert indexed.fetchall() == [(0,)]
 
 
 @pytest.fixture

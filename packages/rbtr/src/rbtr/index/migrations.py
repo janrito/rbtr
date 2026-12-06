@@ -147,4 +147,5 @@ def run[F: IndexFile](session: WriteSession[F], step: BringForward, *, current: 
         with session:
             session.cursor.execute(migration.sql)
             session.cursor.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": migration.end})
-    session.cursor.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": current})
+    with session:
+        session.cursor.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": current})

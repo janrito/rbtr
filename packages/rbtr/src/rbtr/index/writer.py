@@ -79,9 +79,7 @@ class ProjectSession:
 
     def __init__(self, session: WriteSession[Project], repo: Repo) -> None:
         self._session = session
-        self._cursor = session.cursor
         self._repo = repo
-        self._active = False
         self._chunks_modified = False
         # One entry per (blob_sha, file_language) this session inserted
         # chunks for, checked against the claims at commit.
@@ -93,7 +91,6 @@ class ProjectSession:
 
     def __enter__(self) -> ProjectSession:
         self._session.__enter__()
-        self._active = True
         return self
 
     def __exit__(
@@ -102,9 +99,6 @@ class ProjectSession:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        if not self._active:
-            return
-        self._active = False
         if exc_type is not None:
             self._session.__exit__(exc_type, exc_val, exc_tb)
             return
@@ -134,18 +128,13 @@ class ProjectSession:
         pairs = pl.DataFrame(
             sorted(self._inserted_blobs), schema=["blob_sha", "file_language"], orient="row"
         )
-        with registered_views(self._cursor, _stg=pairs) as cur:
+        with registered_views(self._session.cursor, _stg=pairs) as cur:
             return int(cur.sql(_COUNT_UNCLAIMED_BLOBS_SQL).fetchall()[0][0])
-
-    def _require_active(self) -> None:
-        if not self._active:
-            msg = "No active transaction. Use 'with index.session(repo) as ws:'"
-            raise RuntimeError(msg)
 
     def _bulk_insert(self, sql: str, frame: pl.DataFrame) -> None:
         """Execute *sql* against *frame*, bound as the view `_stg`."""
-        self._require_active()
-        with registered_views(self._cursor, _stg=frame) as cur:
+        self._session.require_active()
+        with registered_views(self._session.cursor, _stg=frame) as cur:
             cur.execute(sql)
 
     def current_blobs(
@@ -160,8 +149,8 @@ class ProjectSession:
         """
         if not blob_shas:
             return set()
-        self._require_active()
-        with registered_views(self._cursor, _serial_map=serials) as cur:
+        self._session.require_active()
+        with registered_views(self._session.cursor, _serial_map=serials) as cur:
             rows = cur.sql(CURRENT_BLOBS_SQL, params={"blob_shas": list(blob_shas)}).fetchall()
             return {(blob_sha, language) for blob_sha, language in rows}
 
@@ -172,8 +161,8 @@ class ProjectSession:
         """
         if not file_paths:
             return {}
-        self._require_active()
-        rows = self._cursor.sql(
+        self._session.require_active()
+        rows = self._session.cursor.sql(
             SNAPSHOT_LANGUAGES_SQL,
             params={"repo_id": self._repo.repo_id, "file_paths": list(file_paths)},
         ).fetchall()
@@ -191,7 +180,7 @@ class ProjectSession:
         a repo claims a chunk by inserting a `file_snapshots` row for
         its blob in the same transaction, which `_commit` requires.
         """
-        self._require_active()
+        self._session.require_active()
         self._chunk_buffer.append(chunks)
         self._buffered += chunks.height
         if self._buffered >= config.insert_batch_size:
@@ -239,8 +228,8 @@ class ProjectSession:
         """
         if not blob_shas:
             return
-        self._require_active()
-        self._cursor.execute(
+        self._session.require_active()
+        self._session.cursor.execute(
             _DELETE_CHUNKS_FOR_BLOBS_SQL,
             {
                 "blob_shas": list(blob_shas),
@@ -254,23 +243,25 @@ class ProjectSession:
         """Add *refs* to the repo's watch set (idempotent on the PK)."""
         if not refs:
             return
-        self._require_active()
-        self._cursor.execute(_ADD_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id, "refs": refs})
+        self._session.require_active()
+        self._session.cursor.execute(
+            _ADD_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id, "refs": refs}
+        )
 
     def remove_watched_refs(self, refs: list[str]) -> None:
         """Remove *refs* from the repo's watch set."""
         if not refs:
             return
-        self._require_active()
-        self._cursor.execute(
+        self._session.require_active()
+        self._session.cursor.execute(
             _REMOVE_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id, "refs": refs}
         )
 
     def replace_snapshots(self, snapshots: list[FileSnapshot], *, snapshot_sha: str) -> None:
         """Atomically replace all of the repo's snapshots at *snapshot_sha*."""
         self._flush_chunks()
-        self._require_active()
-        self._cursor.execute(
+        self._session.require_active()
+        self._session.cursor.execute(
             _DELETE_SNAPSHOTS_SQL, {"repo_id": self._repo.repo_id, "snapshot_sha": snapshot_sha}
         )
         if snapshots:
@@ -288,17 +279,17 @@ class ProjectSession:
         """
         if not blobs:
             return []
-        self._require_active()
+        self._session.require_active()
         pairs = pl.DataFrame(sorted(blobs), schema=["blob_sha", "file_language"], orient="row")
-        with registered_views(self._cursor, _stg=pairs) as cur:
+        with registered_views(self._session.cursor, _stg=pairs) as cur:
             rows = cur.sql(SNAPSHOTS_LISTING_BLOBS_SQL).fetchall()
         by_id = {repo.repo_id: repo for repo in repos}
         return [by_id[repo_id].at(sha) for repo_id, sha in rows if repo_id in by_id]
 
     def snapshot_files(self, *, at: SnapshotRef) -> dict[str, str]:
         """Each file of the snapshot *at*, and the blob it holds."""
-        self._require_active()
-        rows = self._cursor.sql(
+        self._session.require_active()
+        rows = self._session.cursor.sql(
             SNAPSHOT_FILES_SQL,
             params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
         ).fetchall()
@@ -310,10 +301,10 @@ class ProjectSession:
         Ordered by path and position, so a duplicated chunk appears once per
         location and the first chunk of a file comes first.
         """
-        self._require_active()
+        self._session.require_active()
         self._flush_chunks()
         return (
-            self._cursor.sql(
+            self._session.cursor.sql(
                 _EDGE_CHUNKS_SQL,
                 params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
             )
@@ -323,8 +314,8 @@ class ProjectSession:
 
     def replace_edges(self, edges: dy.DataFrame[InferredEdgeRow], *, at: SnapshotRef) -> None:
         """Atomically replace all edges of the snapshot *at*."""
-        self._require_active()
-        self._cursor.execute(
+        self._session.require_active()
+        self._session.cursor.execute(
             _DELETE_EDGES_SQL, {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
         )
         if not edges.is_empty():
@@ -338,26 +329,26 @@ class ProjectSession:
         """
         if embeddings.is_empty():
             return
-        self._require_active()
+        self._session.require_active()
         self._flush_chunks()
-        with registered_views(self._cursor, _emb_stg=embeddings) as cur:
+        with registered_views(self._session.cursor, _emb_stg=embeddings) as cur:
             cur.execute(_UPDATE_EMBEDDINGS_SQL)
 
     def mark_indexed(self, *, snapshot_sha: str) -> None:
         """Record the repo's snapshot *snapshot_sha* as fully indexed."""
-        self._require_active()
-        self._cursor.execute(
+        self._session.require_active()
+        self._session.cursor.execute(
             _MARK_INDEXED_SQL, {"repo_id": self._repo.repo_id, "snapshot_sha": snapshot_sha}
         )
 
     def drop_snapshot(self, *, snapshot_sha: str) -> GcCounts:
         """Remove all trace of the repo's snapshot *snapshot_sha*."""
-        self._require_active()
+        self._session.require_active()
         params = {"repo_id": self._repo.repo_id, "snapshot_sha": snapshot_sha}
-        commit_rows = self._cursor.execute(_DROP_SNAPSHOT_SQL, params).fetchall()
-        snap_rows = self._cursor.execute(_DELETE_SNAPSHOTS_SQL, params).fetchall()
-        edge_rows = self._cursor.execute(_DELETE_EDGES_SQL, params).fetchall()
-        chunk_rows = self._cursor.execute(_SWEEP_ORPHAN_CHUNKS_SQL).fetchall()
+        commit_rows = self._session.cursor.execute(_DROP_SNAPSHOT_SQL, params).fetchall()
+        snap_rows = self._session.cursor.execute(_DELETE_SNAPSHOTS_SQL, params).fetchall()
+        edge_rows = self._session.cursor.execute(_DELETE_EDGES_SQL, params).fetchall()
+        chunk_rows = self._session.cursor.execute(_SWEEP_ORPHAN_CHUNKS_SQL).fetchall()
         chunks_deleted = int(chunk_rows[0][0])
         if chunks_deleted > 0:
             self._chunks_modified = True
@@ -377,9 +368,9 @@ class ProjectSession:
         A build runs it once its snapshot is marked indexed.  Returns
         counts of rows removed.
         """
-        self._require_active()
-        chunk_rows = self._cursor.execute(_PRUNE_CHUNKS_SQL).fetchall()
-        stale_edge_rows = self._cursor.execute(
+        self._session.require_active()
+        chunk_rows = self._session.cursor.execute(_PRUNE_CHUNKS_SQL).fetchall()
+        stale_edge_rows = self._session.cursor.execute(
             _PRUNE_EDGES_SQL, {"repo_id": self._repo.repo_id}
         ).fetchall()
         chunks_deleted = int(chunk_rows[0][0])

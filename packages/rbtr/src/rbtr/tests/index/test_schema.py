@@ -176,14 +176,14 @@ def test_embeddings_survive_matches_scenario(
         assert not any_embedded, "expected embeddings to be cleared"
 
 
-def test_embedding_meta_stored_after_change(
-    reopened: tuple[Index, VersioningScenario], fake_repo: str
-) -> None:
+def test_embedding_meta_stored_after_change(reopened: tuple[Index, VersioningScenario]) -> None:
     index, scenario = reopened
     if not scenario.expected_meta_stored:
         return
-    with index.reader(index.repo(fake_repo)) as cur:
-        rows = cur.sql(
+    index.close()
+    (project_file,) = (Path(str(index.db_path)).parent / "index").glob("*.duckdb")
+    with duckdb.connect(str(project_file), read_only=True) as con:
+        rows = con.sql(
             "SELECT key, value FROM meta WHERE key IN ('embedding_model', 'embedding_version')"
         ).fetchall()
     stored = {str(r[0]): str(r[1]) for r in rows}
@@ -319,17 +319,12 @@ def test_checkouts_of_one_repository_share_a_project_file(
     main checkout filled.  A path git does not know is a project of its own.
     """
     index = Index(tmp_path_factory.mktemp("data") / "index.duckdb", writable=True)
-    main = index.register(normalise_repo_path(git_repo.workdir))
-    worktree = index.register(normalise_repo_path(linked_worktree.workdir))
-    elsewhere = index.register("/not/a/repository")
+    projects = Path(str(index.db_path)).parent / "index"
     try:
-        files = {}
-        for repo in (main, worktree, elsewhere):
-            with index.reader(repo) as cur:
-                files[repo] = cur.sql("SELECT current_database()").fetchall()
-        assert files[main] == files[worktree]
-        assert files[elsewhere] != files[main]
-        projects = Path(str(index.db_path)).parent / "index"
+        index.register(normalise_repo_path(git_repo.workdir))
+        index.register(normalise_repo_path(linked_worktree.workdir))
+        assert len(list(projects.glob("*.duckdb"))) == 1
+        index.register("/not/a/repository")
         assert len(list(projects.glob("*.duckdb"))) == 2
     finally:
         index.close()
@@ -376,14 +371,12 @@ def test_forgetting_a_projects_last_checkout_deletes_its_file(
     Other projects stay as they were.
     """
     index = Index(tmp_path / "index.duckdb", writable=True)
+    projects = tmp_path / "index"
     kept = index.register("/kept")
+    (kept_file,) = {p.name for p in projects.glob("*.duckdb")}
     build_index(fake_repo, seeded_commit, index)
     forgotten = index.repo(fake_repo)
-    query = "SELECT path FROM duckdb_databases() WHERE database_name = current_database()"
-    with index.reader(kept) as cur:
-        kept_file = Path(cur.sql(query).fetchall()[0][0]).name
-    with index.reader(forgotten) as cur:
-        forgotten_file = Path(cur.sql(query).fetchall()[0][0]).name
+    (forgotten_file,) = {p.name for p in projects.glob("*.duckdb")} - {kept_file}
 
     index.forget(forgotten)
 
@@ -645,13 +638,14 @@ def fn():
         assert index.watched_refs(repo) == ["main"]
         assert not index.has_indexed(at=repo.at(sha))
         assert index.count_file_snapshots(at=repo.at(sha)) == 0
-        with index.reader(repo) as cur:
-            counts = cur.sql(
-                "SELECT (SELECT count(*) FROM chunks), (SELECT count(*) FROM edges)"
-            ).fetchall()
-        assert counts == [(0, 0)]
     finally:
         index.close()
+    (project_file,) = (tmp_path / "data" / "index").glob("*.duckdb")
+    with duckdb.connect(str(project_file), read_only=True) as con:
+        counts = con.sql(
+            "SELECT (SELECT count(*) FROM chunks), (SELECT count(*) FROM edges)"
+        ).fetchall()
+    assert counts == [(0, 0)]
 
 
 @pytest.mark.parametrize(
@@ -735,14 +729,15 @@ def run():
     try:
         [repo] = index.repos()
         assert index.edges(within=[repo.at(sha)]).sort(pl.all()).equals(before)
-        with index.reader(repo) as cur:
-            keys = cur.sql("""\
+    finally:
+        index.close()
+    (project_file,) = (tmp_path / "data" / "index").glob("*.duckdb")
+    with duckdb.connect(str(project_file), read_only=True) as con:
+        keys = con.sql("""\
 SELECT constraint_column_names FROM duckdb_constraints()
 WHERE table_name = 'edges' AND constraint_type = 'PRIMARY KEY'
 """).fetchall()
-        assert keys == [(["id"],)]
-    finally:
-        index.close()
+    assert keys == [(["id"],)]
 
 
 @pytest.mark.parametrize("kind", list(FileKind))
@@ -754,3 +749,25 @@ def test_a_shipped_chain_runs_unbroken_to_this_version(kind: FileKind) -> None:
     for migration in migrations:
         assert parse_calver(migration.start) < parse_calver(migration.end)
         assert parse_calver(migration.end) <= parse_calver(SCHEMA_VERSION)
+
+
+def test_packaged_sql_leaves_transactions_to_its_caller() -> None:
+    """No packaged statement begins, commits or rolls back: reads and write sessions own the transaction."""
+    sql = importlib.resources.files("rbtr.index") / "sql"
+    files = [
+        file
+        for directory in (sql, *(sql / "migrations").iterdir())
+        for file in directory.iterdir()
+        if file.name.endswith(".sql")
+    ]
+    with duckdb.connect() as connection:
+        controlling = [
+            file.name
+            for file in files
+            if any(
+                statement.type == duckdb.StatementType.TRANSACTION
+                for statement in connection.extract_statements(file.read_text())
+            )
+        ]
+    assert files
+    assert controlling == []

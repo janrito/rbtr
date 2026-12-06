@@ -43,6 +43,7 @@ from rbtr.daemon.messages import (
 from rbtr.daemon.server import Daemon
 from rbtr.domain.models import CollectWork, EmbedWork, GcMode, MigrateWork
 from rbtr.errors import DaemonBusyError, RbtrError
+from rbtr.index.build import build_index
 from rbtr.index.constants import SCHEMA_VERSION
 from rbtr.index.embeddings import Embedder, EmbedResult
 from rbtr.index.index import Index
@@ -318,9 +319,30 @@ def test_a_failing_migration_stops_the_daemon_and_keeps_the_old_file(
     assert list((tmp_path / "data" / "index").glob("*.duckdb")) == [old_file]
 
 
+@pytest.fixture
+def index_missing_fts(tmp_path: Path, fake_repo: str, daemon_commit: str) -> Generator[Index]:
+    db_path = tmp_path / "index.duckdb"
+    seeded = Index(db_path, writable=True)
+    try:
+        build_index(fake_repo, daemon_commit, seeded)
+    finally:
+        seeded.close()
+
+    [project] = (tmp_path / "index").glob("*.duckdb")
+    with duckdb.connect(str(project)) as connection:
+        connection.load_extension("fts")
+        connection.execute("PRAGMA drop_fts_index('chunks')").fetchall()
+
+    index = Index(db_path, writable=True)
+    try:
+        yield index
+    finally:
+        index.close()
+
+
 def test_an_idle_daemon_runs_maintenance(
     runtime_dir: Path,
-    seeded_index: Index,
+    index_missing_fts: Index,
     fake_repo: str,
     daemon_commit: str,
     stub_embedding_model: None,
@@ -335,12 +357,10 @@ def test_an_idle_daemon_runs_maintenance(
     """
     # Held off until the subscription is confirmed, so none of the pass is missed.
     monkeypatch.setattr(config, "maintenance_idle_s", float("inf"))
-    gone = seeded_index.register(str(tmp_path / "gone"))
-    live = seeded_index.repo(fake_repo)
-    with seeded_index.reader(live) as cur:
-        cur.execute("PRAGMA drop_fts_index('chunks')")
+    gone = index_missing_fts.register(str(tmp_path / "gone"))
+    live = index_missing_fts.repo(fake_repo)
     server = Daemon(
-        runtime_dir, index=seeded_index, idle_poll_interval=1.0, busy_poll_interval=60.0
+        runtime_dir, index=index_missing_fts, idle_poll_interval=1.0, busy_poll_interval=60.0
     )
     with serving(server), subscribed(server, fake_repo) as sub:
         monkeypatch.setattr(config, "maintenance_idle_s", 0.0)
@@ -359,8 +379,10 @@ def test_an_idle_daemon_runs_maintenance(
         ProgressNotification(work=CollectWork(), phase="collecting", current=1, total=1),
         GcEndedNotification(),
     ]
-    assert gone in seeded_index.missing_since()
-    assert len(seeded_index.fulltext_matches("load_config", within=[live.at(daemon_commit)])) > 0
+    assert gone in index_missing_fts.missing_since()
+    assert (
+        len(index_missing_fts.fulltext_matches("load_config", within=[live.at(daemon_commit)])) > 0
+    )
 
 
 @parametrize_with_cases("message", cases=".cases_server", prefix="message_")

@@ -9,6 +9,7 @@ Also registration, watched refs, and a read-only index refusing writes.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 from collections.abc import Callable
 from pathlib import Path
@@ -27,6 +28,7 @@ from rbtr.errors import RepoNotFoundError
 from rbtr.index.build import build_index
 from rbtr.index.embed import embed_index
 from rbtr.index.embeddings import Embedder
+from rbtr.index.files import Registry, WriteSession
 from rbtr.index.index import Index
 from rbtr.languages.manager import get_manager
 from rbtr.languages.registration import QueryExtraction
@@ -76,29 +78,107 @@ def test_a_read_only_index_refuses_every_write(
         index.close()
 
 
-def test_a_read_only_index_cannot_write_through_a_reader(tmp_path: Path) -> None:
-    """A read-only index attaches its files read-only, so DuckDB refuses a write the caller runs itself."""
+def test_a_read_only_index_attaches_the_project_and_registry_read_only(tmp_path: Path) -> None:
     db = tmp_path / "index.duckdb"
     seed = Index(db, writable=True)
     repo = seed.register("/repo")
     seed.close()
     index = Index(db, writable=False)
     try:
-        with index.reader(repo) as cur, pytest.raises(duckdb.InvalidInputException):
-            cur.execute("DELETE FROM watched_refs")
+        with index._store.read(index._store.project_file(repo)) as cur:
+            rows = cur.sql(
+                """\
+SELECT readonly FROM duckdb_databases()
+WHERE database_name IN ('registry', current_database())
+"""
+            )
+            assert rows.fetchall() == [(True,), (True,)]
     finally:
         index.close()
 
 
-def test_a_query_that_fails_in_a_reader_leaves_no_view_behind(index: Index) -> None:
-    """The frames a reader registered are dropped when the caller's query fails, so the thread's cursor holds none of them."""
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM watched_refs",
+        "DROP TABLE watched_refs",
+        "DELETE FROM registry.main.repos",
+        "SELECT 1; DELETE FROM watched_refs",
+        "SELECT nextval('registry.main.repos_id_seq')",
+    ],
+    ids=["row", "schema", "registry", "multiple", "sequence"],
+)
+def test_a_read_cannot_change_a_writable_index(index: Index, sql: str) -> None:
+    """DuckDB refuses every write in a read's transaction, a `SELECT` that advances a sequence included."""
+    repo = index.register("/repo")
+    with index.session(repo) as session:
+        session.add_watched_refs(["main"])
+
+    with (
+        index._store.read(index._store.project_file(repo)) as cur,
+        pytest.raises(duckdb.TransactionException),
+    ):
+        cur.sql(sql).fetchall()
+
+    assert index.watched_refs(repo) == ["main"]
+    assert index.repos() == [repo]
+    assert index.register("/second").repo_id == repo.repo_id + 1
+
+
+def test_a_project_write_requires_an_active_session(index: Index) -> None:
+    repo = index.register("/repo")
+    session = index.session(repo)
+    with pytest.raises(RuntimeError, match="No active write session"):
+        session.add_watched_refs(["before"])
+    with session:
+        session.add_watched_refs(["inside"])
+    with pytest.raises(RuntimeError, match="No active write session"):
+        session.add_watched_refs(["after"])
+    assert index.watched_refs(repo) == ["inside"]
+
+
+def test_a_write_session_whose_statement_failed_raises_instead_of_committing() -> None:
+    """A failure caught inside the block aborts DuckDB's transaction, which `commit()` would end as a silent rollback."""
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE repos (path VARCHAR)")
+        session = WriteSession(connection, Registry())
+        with (
+            pytest.raises(duckdb.TransactionException, match="aborted"),
+            session,
+            contextlib.suppress(duckdb.CatalogException),
+        ):
+            session.cursor.execute(
+                "INSERT INTO repos VALUES ('/repo'); INSERT INTO no_such_table VALUES (1)"
+            )
+        assert connection.sql("SELECT count(*) FROM repos").fetchall() == [(0,)]
+
+
+def test_a_read_during_a_write_session_sees_committed_rows_and_keeps_the_write(
+    index: Index,
+) -> None:
+    repo = index.register("/repo")
+    with index.session(repo) as session:
+        session.add_watched_refs(["main"])
+        assert index.watched_refs(repo) == []
+    assert index.watched_refs(repo) == ["main"]
+
+
+def test_a_query_that_fails_in_a_read_leaves_no_view_behind(index: Index) -> None:
+    """A failing query's temporary input is dropped with its transaction, and the cursor reads again."""
     repo = index.register("/repo")
     names = pl.DataFrame({"name": ["a"]})
-    with pytest.raises(duckdb.CatalogException), index.reader(repo, _names=names) as cur:
-        cur.sql("SELECT name FROM no_such_table").fetchall()
-
-    with index.reader(repo) as cur, pytest.raises(duckdb.CatalogException):
+    with index._store.read(index._store.project_file(repo)) as cur:
+        cur.register("_names", names)
+        with pytest.raises(duckdb.CatalogException, match="no_such_table"):
+            cur.sql("SELECT name FROM no_such_table").fetchall()
+    with (
+        index._store.read(index._store.project_file(repo)) as cur,
+        pytest.raises(duckdb.CatalogException, match="_names"),
+    ):
         cur.sql("SELECT name FROM _names").fetchall()
+    with index._store.read(index._store.project_file(repo)) as cur:
+        cur.register("_names", names)
+        assert cur.sql("SELECT name FROM _names").pl().equals(names)
 
 
 def test_buffer_flushes_at_batch_size(

@@ -6,8 +6,7 @@ ARCHITECTURE's "Data model" describes the files and tables.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -141,17 +140,6 @@ class Index:
         """Open the database at the central DB path."""
         return cls(config.db_path, writable=writable, migrate=migrate)
 
-    @contextmanager
-    def reader(self, repo: Repo, **frames: pl.DataFrame) -> Iterator[duckdb.DuckDBPyConnection]:
-        """A cursor on *repo*'s project file, with *frames* registered as temp views.
-
-        The query a caller writes decides what it reads; *frames* bind the
-        values it joins against, each under its keyword name, and are
-        dropped when the block ends.
-        """
-        with registered_views(self._store.cursor(self._store.project_file(repo)), **frames) as cur:
-            yield cur
-
     def session(self, repo: Repo) -> ProjectSession:
         """Return a transaction context manager for rows belonging to `repo`.
 
@@ -243,32 +231,21 @@ class Index:
 
     def watched_refs(self, repo: Repo) -> list[str]:
         """Return the repo's watched refs (symbolic names), sorted by name."""
-        rows = (
-            self._store.cursor(self._store.project_file(repo))
-            .sql(LIST_WATCHED_REFS_SQL, params={"repo_id": repo.repo_id})
-            .fetchall()
-        )
+        with self._store.read(self._store.project_file(repo)) as cur:
+            rows = cur.sql(LIST_WATCHED_REFS_SQL, params={"repo_id": repo.repo_id}).fetchall()
         return [str(r[0]) for r in rows]
 
     def has_indexed(self, *, at: SnapshotRef) -> bool:
         """Return whether the snapshot at *at* was fully indexed."""
-        rows = (
-            self._store.cursor(self._store.project_file(at.repo))
-            .sql(
-                HAS_INDEXED_SQL,
-                params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .fetchall()
-        )
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        with self._store.read(self._store.project_file(at.repo)) as cur:
+            rows = cur.sql(HAS_INDEXED_SQL, params=params).fetchall()
         return bool(rows)
 
     def indexed_snapshots(self, repo: Repo) -> list[IndexedSnapshot]:
         """Return the repo's indexed snapshots, newest first."""
-        rows = (
-            self._store.cursor(self._store.project_file(repo))
-            .sql(LIST_INDEXED_COMMITS_SQL, params={"repo_id": repo.repo_id})
-            .fetchall()
-        )
+        with self._store.read(self._store.project_file(repo)) as cur:
+            rows = cur.sql(LIST_INDEXED_COMMITS_SQL, params={"repo_id": repo.repo_id}).fetchall()
         return [IndexedSnapshot(snapshot_sha=str(r[0]), indexed_at=r[1]) for r in rows]
 
     def count_file_snapshots(self, *, at: SnapshotRef) -> int:
@@ -276,14 +253,9 @@ class Index:
 
         Read-only. Used by dry-run GC reporting.
         """
-        rows = (
-            self._store.cursor(self._store.project_file(at.repo))
-            .sql(
-                COUNT_FILE_SNAPSHOTS_SQL,
-                params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .fetchall()
-        )
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        with self._store.read(self._store.project_file(at.repo)) as cur:
+            rows = cur.sql(COUNT_FILE_SNAPSHOTS_SQL, params=params).fetchall()
         return int(rows[0][0]) if rows else 0
 
     def count_edges(self, *, at: SnapshotRef) -> int:
@@ -291,14 +263,9 @@ class Index:
 
         Read-only. Used by dry-run GC reporting.
         """
-        rows = (
-            self._store.cursor(self._store.project_file(at.repo))
-            .sql(
-                COUNT_EDGES_SQL,
-                params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .fetchall()
-        )
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        with self._store.read(self._store.project_file(at.repo)) as cur:
+            rows = cur.sql(COUNT_EDGES_SQL, params=params).fetchall()
         return int(rows[0][0]) if rows else 0
 
     def count_orphan_chunks(self) -> int:
@@ -324,11 +291,8 @@ class Index:
         if not drop_shas:
             return ChunkSplit(dropped=0, kept=0)
         params = {"repo_id": repo.repo_id, "drop_shas": drop_shas}
-        rows = (
-            self._store.cursor(self._store.project_file(repo))
-            .sql(COUNT_GC_CHUNK_SPLIT_SQL, params=params)
-            .fetchall()
-        )
+        with self._store.read(self._store.project_file(repo)) as cur:
+            rows = cur.sql(COUNT_GC_CHUNK_SPLIT_SQL, params=params).fetchall()
         if not rows:
             return ChunkSplit(dropped=0, kept=0)
         return ChunkSplit(dropped=int(rows[0][0]), kept=int(rows[0][1]))
@@ -366,11 +330,11 @@ class Index:
         def count(cur: duckdb.DuckDBPyConnection) -> pl.DataFrame:
             return cur.sql(CHUNK_COUNTS_BY_SNAPSHOT_SQL, params=params).pl()
 
-        frames = (
-            [count(self._store.cursor(self._store.project_file(repo)))]
-            if repo is not None
-            else self._store.each_file(count)
-        )
+        if repo is None:
+            frames = self._store.each_file(count)
+        else:
+            with self._store.read(self._store.project_file(repo)) as cur:
+                frames = [count(cur)]
         if not frames:
             return SnapshotCountsRow.create_empty()
         return (
@@ -420,14 +384,9 @@ class Index:
         path that touches `chunks.embedding`, and the caller fetches the
         chunks themselves by id.
         """
-        rows = (
-            self._store.cursor(self._store.project_file(at.repo))
-            .sql(
-                UNEMBEDDED_CHUNK_IDS_SQL,
-                params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .fetchall()
-        )
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        with self._store.read(self._store.project_file(at.repo)) as cur:
+            rows = cur.sql(UNEMBEDDED_CHUNK_IDS_SQL, params=params).fetchall()
         return [str(r[0]) for r in rows]
 
     def chunks_by_id(
@@ -442,10 +401,10 @@ class Index:
         if not chunk_ids:
             return ChunkResultRow.create_empty()
         params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
-        with registered_views(
-            self._store.cursor(self._store.project_file(at.repo)),
-            _chunk_ids=chunk_ids_view(chunk_ids),
-        ) as cur:
+        with (
+            self._store.read(self._store.project_file(at.repo)) as read,
+            registered_views(read, _chunk_ids=chunk_ids_view(chunk_ids)) as cur,
+        ):
             return (
                 cur.sql(GET_CHUNKS_BY_ID_SQL, params=params)
                 .pl()
@@ -483,12 +442,10 @@ class Index:
             "kind": kind_val,
             "name": name,
         }
-        return (
-            self._store.cursor(self._store.project_file(at.repo))
-            .sql(GET_CHUNKS_SQL, params=params)
-            .pl()
-            .pipe(ChunkResultRow.validate, cast=True)
-        )
+        with self._store.read(self._store.project_file(at.repo)) as cur:
+            return (
+                cur.sql(GET_CHUNKS_SQL, params=params).pl().pipe(ChunkResultRow.validate, cast=True)
+            )
 
     def inbound_refs(
         self, target_ids: list[str], *, at: SnapshotRef
@@ -500,10 +457,10 @@ class Index:
         """
         if not target_ids:
             return InboundRefResultRow.create_empty()
-        with registered_views(
-            self._store.cursor(self._store.project_file(at.repo)),
-            _snapshot_refs=snapshot_refs_view([at]),
-        ) as cur:
+        with (
+            self._store.read(self._store.project_file(at.repo)) as read,
+            registered_views(read, _snapshot_refs=snapshot_refs_view([at])) as cur,
+        ):
             return (
                 cur.sql(INBOUND_REFS_SQL, params={"target_ids": target_ids})
                 .pl()
@@ -525,7 +482,7 @@ class Index:
             "target_id": target_id,
             "kind": kind_val,
         }
-        return validated_concat(self.read_each_file(within, GET_EDGES_SQL, params), EdgeResultRow)
+        return validated_concat(self._read_each_file(within, GET_EDGES_SQL, params), EdgeResultRow)
 
     def changed_symbols(
         self,
@@ -557,9 +514,10 @@ class Index:
             "scope_all": not file_paths,
         }
         paths = file_paths_view(file_paths or [])
-        with registered_views(
-            self._store.cursor(self._store.project_file(between.repo)), _file_paths=paths
-        ) as cur:
+        with (
+            self._store.read(self._store.project_file(between.repo)) as read,
+            registered_views(read, _file_paths=paths) as cur,
+        ):
             return (
                 cur.sql(CHANGED_SYMBOLS_SQL, params=params)
                 .pl()
@@ -577,7 +535,7 @@ class Index:
         best = self.name_tiers(pattern, within=within).filter(best_name_match())
         if best.is_empty():
             return ChunkResultRow.create_empty()
-        frames = self.read_each_file(within, GET_CHUNKS_AT_PATHS_SQL, {}, _chunk_paths=best)
+        frames = self._read_each_file(within, GET_CHUNKS_AT_PATHS_SQL, {}, _chunk_paths=best)
         return (
             pl.concat(frames)
             .sort("file_path", "line_start")
@@ -610,7 +568,7 @@ class Index:
             SnapshotFileRow.create_empty()
             if splits.is_empty()
             else validated_concat(
-                self.read_each_file(within, SNAPSHOT_FILE_PATHS_SQL, {}), SnapshotFileRow
+                self._read_each_file(within, SNAPSHOT_FILE_PATHS_SQL, {}), SnapshotFileRow
             )
         )
         lookups = (
@@ -663,7 +621,7 @@ class Index:
             .unique()
             .pipe(NameReadingRow.validate, cast=True)
         )
-        frames = self.read_each_file(
+        frames = self._read_each_file(
             within,
             NAME_TIERS_SQL,
             {"steps": config.follow_steps, "request": request},
@@ -697,7 +655,7 @@ class Index:
             "lexical_n": lexical_n,
             "semantic_n": semantic_n,
         }
-        frames = self.read_each_file(
+        frames = self._read_each_file(
             within,
             SEARCH_CANDIDATES_SQL,
             params,
@@ -753,7 +711,7 @@ class Index:
         if not tokenised_query:
             return ScoredChunkResultRow.create_empty()
         params = {"tokenised_query": tokenised_query, "top_k": top_k}
-        return best_scored(self.read_each_file(within, SEARCH_FULLTEXT_SQL, params), top_k)
+        return best_scored(self._read_each_file(within, SEARCH_FULLTEXT_SQL, params), top_k)
 
     def chunk_paths(
         self, chunk_ids: list[str], *, within: list[SnapshotRef]
@@ -761,10 +719,10 @@ class Index:
         """Return `(id, file_path)` for the given chunk IDs."""
         if not chunk_ids:
             return ChunkPathResultRow.create_empty()
-        frames = self.read_each_file(within, GET_CHUNK_PATHS_SQL, {"chunk_ids": chunk_ids})
+        frames = self._read_each_file(within, GET_CHUNK_PATHS_SQL, {"chunk_ids": chunk_ids})
         return validated_concat(frames, ChunkPathResultRow)
 
-    def read_each_file(
+    def _read_each_file(
         self,
         within: list[SnapshotRef],
         sql: str,
