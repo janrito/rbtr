@@ -197,7 +197,7 @@ describe("in an untrusted project", () => {
     // The recording UI's `custom` throws: the settings dialog must not open.
     await pi.runtime.session.prompt("/rbtr-settings");
     expect(pi.ui.notifications.join("\n")).toMatch(/trusted/);
-    expect(existsSync(join(writableRepo, ".pi", "rbtr-index.json"))).toBe(false);
+    expect(existsSync(join(writableRepo, ".pi", "pi-rbtr.json"))).toBe(false);
   });
 });
 

@@ -448,7 +448,7 @@ export const test = base.extend<{
     git("branch", "scratch");
     if (Object.keys(projectSettings).length > 0) {
       mkdirSync(join(dir, ".pi"));
-      writeFileSync(join(dir, ".pi", "rbtr-index.json"), JSON.stringify(projectSettings));
+      writeFileSync(join(dir, ".pi", "pi-rbtr.json"), JSON.stringify(projectSettings));
     }
     await use(dir);
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -531,7 +531,7 @@ export const test = base.extend<{
           }
         : { kind: "error", code: "internal", message: `the fake daemon serves no ${request.kind}` };
     const fake = await startFakeDaemon({ reply: status });
-    const settings = join(rbtr.agentDir, "rbtr-index.json");
+    const settings = join(rbtr.agentDir, "pi-rbtr.json");
     writeFileSync(settings, JSON.stringify({ command: DAEMON_AT }));
     const report: DaemonStatus = {
       running: true,
@@ -578,7 +578,7 @@ export const test = base.extend<{
     for (const path of [dir, absent]) rmSync(path, { recursive: true, force: true });
   },
 
-  // Which `rbtr-index.json` `heldRbtr` writes: the user's, in the agent
+  // Which `pi-rbtr.json` `heldRbtr` writes: the user's, in the agent
   // directory, or the project's, in `cwd`, which must then be
   // `writableRepo`. Set it with `test.override`.
   settingsScope: "global",
@@ -600,7 +600,7 @@ export const test = base.extend<{
     const release = join(mkdtempSync(join(temp, "rbtr-release-")), "release");
     const dir = settingsScope === "global" ? rbtr.agentDir : join(cwd, ".pi");
     mkdirSync(dir, { recursive: true });
-    const settings = join(dir, "rbtr-index.json");
+    const settings = join(dir, "pi-rbtr.json");
     writeFileSync(settings, JSON.stringify({ command: join(FIXTURES, "held-rbtr.ts") }));
     process.env.RBTR_RELEASE = release;
     process.env.RBTR_HOLD_ON = holdOn;

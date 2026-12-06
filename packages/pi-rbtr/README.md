@@ -32,7 +32,7 @@ pi-rbtr asks a model a yes-or-no question, such as whether code
 the agent just wrote is worth searching for. A decision model is
 made for such questions and answers with a probability; without
 one, the session's model answers. To use Jev through OpenRouter,
-put this in `~/.pi/agent/rbtr-index.json`:
+put this in `~/.pi/agent/pi-rbtr.json`:
 
 ```json
 { "decider": { "kind": "classifier", "model": "openrouter/~typesafe/jev-latest" } }
@@ -47,7 +47,7 @@ For development from a local clone (no global install):
 pi install -l ./packages/pi-rbtr
 
 # Point the extension at the local rbtr source
-# (in .pi/rbtr-index.json)
+# (in .pi/pi-rbtr.json)
 { "command": "uvx --from ./packages/rbtr" }
 ```
 
@@ -291,10 +291,10 @@ Settings are read from JSON config files. Project-local
 overrides global. The project file is read only when pi
 trusts the project (`/trust`), like pi's own `.pi/` files:
 
-| File                          | Scope         |
-| ----------------------------- | ------------- |
-| `~/.pi/agent/rbtr-index.json` | Global        |
-| `.pi/rbtr-index.json`         | Project-local |
+| File                       | Scope         |
+| -------------------------- | ------------- |
+| `~/.pi/agent/pi-rbtr.json` | Global        |
+| `.pi/pi-rbtr.json`         | Project-local |
 
 ```json
 {

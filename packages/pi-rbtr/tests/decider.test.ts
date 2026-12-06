@@ -21,7 +21,7 @@ import {
   type JsonObject,
 } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { test as base, describe, expect } from "vitest";
+import { test as base, beforeEach, describe, expect, vi } from "vitest";
 
 import { DECIDE_TIMEOUT_MS, decide, onceEach, STATE_STRING_LIMIT } from "../extensions/rbtr/decider.js";
 import { type Decider, loadSettings, parseDecider } from "../extensions/rbtr/settings.js";
@@ -170,6 +170,12 @@ describe("with a chat model", () => {
 });
 
 describe("the decider setting", () => {
+  // The settings files read are the test's own, not the user's.
+  beforeEach(() => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", mkdtempSync(join(tmpdir(), "rbtr-agent-")));
+    return () => vi.unstubAllEnvs();
+  });
+
   test.for<[string, unknown, Decider, boolean]>([
     ["absent is the session's model", undefined, { kind: "llm" }, false],
     ["a named chat model", { kind: "llm", model: "a/b" }, { kind: "llm", model: "a/b" }, false],
@@ -187,9 +193,30 @@ describe("the decider setting", () => {
   test("a malformed setting in the project file is reported, and the others are read", () => {
     const cwd = mkdtempSync(join(tmpdir(), "rbtr-settings-"));
     mkdirSync(join(cwd, ".pi"));
-    writeFileSync(join(cwd, ".pi", "rbtr-index.json"), JSON.stringify({ autoIndex: false, decider: { kind: "none" } }));
+    writeFileSync(join(cwd, ".pi", "pi-rbtr.json"), JSON.stringify({ autoIndex: false, decider: { kind: "none" } }));
     const { settings, problems } = loadSettings(cwd, true);
     expect(settings).toMatchObject({ autoIndex: false, decider: { kind: "llm" } });
     expect(problems).toHaveLength(1);
+  });
+
+  test.for<[string, string[], boolean, RegExp[]]>([
+    [
+      "a file under the old name alone is not read, and is reported",
+      ["rbtr-index.json"],
+      true,
+      [/rename it to pi-rbtr\.json/],
+    ],
+    ["a file under the old name beside the new one is ignored", ["rbtr-index.json", "pi-rbtr.json"], true, []],
+  ])("%s", ([, files, autoIndex, expected]) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rbtr-settings-"));
+    mkdirSync(join(cwd, ".pi"));
+    for (const file of files) {
+      const autoIndex = file === "pi-rbtr.json";
+      writeFileSync(join(cwd, ".pi", file), JSON.stringify({ autoIndex }));
+    }
+    const { settings, problems } = loadSettings(cwd, true);
+    expect(settings.autoIndex).toBe(autoIndex);
+    expect(problems).toHaveLength(expected.length);
+    for (const [i, pattern] of expected.entries()) expect(problems[i]).toMatch(pattern);
   });
 });

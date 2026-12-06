@@ -2,8 +2,11 @@
  * Settings for the rbtr extension.
  *
  * Config files (project overrides global):
- * - ~/.pi/agent/rbtr-index.json
- * - <cwd>/.pi/rbtr-index.json, read only when pi trusts the project
+ * - ~/.pi/agent/pi-rbtr.json
+ * - <cwd>/.pi/pi-rbtr.json, read only when pi trusts the project
+ *
+ * A file under the old name, `rbtr-index.json`, is not read; a problem asks
+ * for it to be renamed.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,7 +34,8 @@ export const DEFAULTS: RbtrIndexSettings = {
   decider: { kind: "llm" },
 };
 
-const CONFIG_FILENAME = "rbtr-index.json";
+const CONFIG_FILENAME = "pi-rbtr.json";
+const OLD_CONFIG_FILENAME = "rbtr-index.json";
 
 /** A settings file as read: every setting but `decider` as the file has it, `decider` still to parse. */
 type SettingsFile = Partial<Omit<RbtrIndexSettings, "decider">> & { decider?: unknown };
@@ -59,7 +63,7 @@ export function parseDecider(value: unknown): { decider: Decider; problem?: stri
   if (value === undefined) return { decider: DEFAULTS.decider };
   const wrong = (why: string) => ({
     decider: DEFAULTS.decider,
-    problem: `rbtr-index.json: decider ${why}; using the session's model.`,
+    problem: `${CONFIG_FILENAME}: decider ${why}; using the session's model.`,
   });
   if (typeof value !== "object" || value === null || !("kind" in value)) return wrong("is not an object with a kind");
   const model = "model" in value && isModelName(value.model) ? value.model : undefined;
@@ -74,21 +78,22 @@ export function parseDecider(value: unknown): { decider: Decider; problem?: stri
 /**
  * The settings for *cwd*: defaults, then the global file, then the
  * project file when *projectTrusted*; and what is wrong with them, each
- * setting that is wrong left at its default.
+ * setting that is wrong left at its default, and each file under the old
+ * name with none under the new one beside it.
  */
 export function loadSettings(
   cwd: string,
   projectTrusted: boolean,
 ): { settings: RbtrIndexSettings; problems: string[] } {
-  const globalPath = join(getAgentDir(), CONFIG_FILENAME);
-  const projectPath = join(cwd, ".pi", CONFIG_FILENAME);
-
-  const global = loadJsonFile(globalPath);
-  const project = projectTrusted ? loadJsonFile(projectPath) : {};
+  const dirs = projectTrusted ? [getAgentDir(), join(cwd, ".pi")] : [getAgentDir()];
+  const [global = {}, project = {}] = dirs.map((dir) => loadJsonFile(join(dir, CONFIG_FILENAME)));
   const { decider: rawDecider, ...rest } = { ...global, ...project };
   const { decider, problem } = parseDecider(rawDecider);
+  const renames = dirs
+    .filter((dir) => existsSync(join(dir, OLD_CONFIG_FILENAME)) && !existsSync(join(dir, CONFIG_FILENAME)))
+    .map((dir) => `${join(dir, OLD_CONFIG_FILENAME)} is no longer read; rename it to ${CONFIG_FILENAME}.`);
 
-  return { settings: { ...DEFAULTS, ...rest, decider }, problems: problem ? [problem] : [] };
+  return { settings: { ...DEFAULTS, ...rest, decider }, problems: [...renames, ...(problem ? [problem] : [])] };
 }
 
 export function saveProjectSettings(cwd: string, settings: Partial<RbtrIndexSettings>): void {

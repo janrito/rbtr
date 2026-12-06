@@ -334,7 +334,7 @@ because pi's theme may not exist there.
 
 The `command` setting is run at session start, so an
 untrusted checkout must not choose it. The project's
-`.pi/rbtr-index.json` is read only when pi trusts the
+`.pi/pi-rbtr.json` is read only when pi trusts the
 project, as pi treats its own `.pi/` files.
 `/rbtr-settings` writes only that project file: project
 settings are visible and versioned, and global ones are

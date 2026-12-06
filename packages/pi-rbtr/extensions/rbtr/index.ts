@@ -494,7 +494,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
           ? `rbtr did not answer within ${PROBE_TIMEOUT_MS / 1000} s (${found.command.description}).`
           : `rbtr could not be run (${found.command.description}: ${found.reason}). ` +
               "It may not be installed: uv tool install rbtr\n" +
-              'Or set command in .pi/rbtr-index.json to "uvx" or "uvx --from <path>"',
+              'Or set command in .pi/pi-rbtr.json to "uvx" or "uvx --from <path>"',
         "warning",
       );
       return;
