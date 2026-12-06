@@ -189,12 +189,13 @@ Language-plugin conventions (queries, chunkers, captures,
 
 ## Git
 
-- **Never rewrite history.** No `git commit --amend`,
-  no `git rebase`, no `git push --force`. Every commit
-  is final. If a commit is wrong, fix it in a new commit.
 - **Commit messages are short.** One summary sentence;
   optional body of ≤ 5 sentences. Describe _what_ changed
   and _why_. Never reference TODO files or plan content.
+- **Check a rebase only at its breakpoints.** Never run
+  `just ci` on each rebased commit. Run it once where it
+  means something: the tip of each rebased branch and the
+  final head.
 
 ## Dependencies & tooling
 
