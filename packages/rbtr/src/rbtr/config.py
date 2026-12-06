@@ -340,13 +340,13 @@ Disable in tests or resource-constrained environments.",
         default=50,
         ge=1,
         description="Candidates the BM25 channel gathers for every search, whatever its \
-limit; the semantic channel is trimmed to as many after its cosine cutoff.",
+limit.",
     )
     retrieval_candidates_semantic: int = Field(
-        default=100,
+        default=50,
         ge=1,
-        description="Candidates the semantic channel fetches for every search, whatever \
-its limit, before its cosine cutoff.",
+        description="Candidates the semantic channel gathers for every search, whatever \
+its limit.",
     )
     max_expansion_keywords: int = Field(
         default=10,

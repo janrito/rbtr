@@ -17,7 +17,6 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import dataframely as dy
-import duckdb
 import polars as pl
 import structlog
 
@@ -27,11 +26,9 @@ from rbtr.domain.tokenise import search_tokens
 from rbtr.index.classify import classify_query
 from rbtr.index.results import (
     ChunkPathResultRow,
-    ChunkResultRow,
     EdgeResultRow,
     FusedRow,
     FusionInputRow,
-    ScoredChunkResultRow,
     reply_imports,
 )
 
@@ -42,23 +39,6 @@ if TYPE_CHECKING:
     from rbtr.index.reranker import Reranker
 
 log = structlog.get_logger(__name__)
-
-# Import and doc_section chunks produce misleadingly high cosine
-# scores due to short, keyword-dense content.  Filtering them
-# from the semantic pool lets real definitions surface.
-_SEMANTIC_EXCLUDE = frozenset({ChunkKind.IMPORT, ChunkKind.DOC_SECTION})
-
-
-def _filter_semantic(
-    frame: pl.DataFrame,
-    pool_size: int,
-) -> dy.DataFrame[ScoredChunkResultRow]:
-    """Remove excluded chunk kinds and limit to `pool_size`."""
-    return ScoredChunkResultRow.cast(
-        frame.filter(
-            ~pl.col("kind").cast(pl.String).is_in([k.value for k in _SEMANTIC_EXCLUDE])
-        ).head(pool_size)
-    )
 
 
 def _name_score_expr(query: str) -> pl.Expr:
@@ -574,71 +554,34 @@ def _retrieve(
     *,
     changed_files: set[str] | None = None,
 ) -> dy.DataFrame[FusionInputRow]:
-    """Three-channel retrieval + merge + importance + proximity.
+    """The candidates for *query* in the snapshots *refs* name, each scored on the keyword and meaning channels.
 
-    *refs* is the list of `(repo_id, snapshot_sha)` snapshots to
-    search.  A single-repo search passes one ref; cross-repo
-    search passes one per indexed repo and the channels span all
-    of them in a single query each.
-
-    `lex_query` is the BM25 query (already augmented with
-    expansion keywords if applicable).  `query_vecs` are the
-    pre-embedded query vectors for the semantic channel (empty
-    to skip semantic).  Each channel gathers the candidate count
-    its config sets (`retrieval_candidates_lexical`,
-    `retrieval_candidates_semantic`), whatever the search's limit.
+    A candidate is a chunk the name, keyword or meaning channel
+    gathered. Each carries its BM25 for *lex_query* (the query with any
+    expansion keywords) and its best cosine against *query_vecs*,
+    whichever channel gathered it; a score is 0 only where the chunk
+    lacks the signal. Each also carries its importance, and its
+    proximity to *changed_files* (1 without them). An empty
+    *query_vecs* searches without meaning.
     """
-    # Channel 1: BM25 lexical
-    pool_size = config.retrieval_candidates_lexical
-    lex_frame = index.fulltext_matches(lex_query, within=refs, top_k=pool_size)
-
-    # Channel 2: semantic (embedding cosine)
-    sem_frame = ScoredChunkResultRow.create_empty()
-    if query_vecs:
-        try:
-            sem_fetch = config.retrieval_candidates_semantic
-            raw_sem = index.similar_matches(query_vecs, within=refs, top_k=sem_fetch)
-            sem_frame = _filter_semantic(raw_sem, pool_size)
-        except duckdb.OutOfMemoryException:
-            raise
-        except duckdb.Error:
-            pass
-
-    # Channel 3: name match
-    name_frame = index.name_matches(query, within=refs)
-
-    # Merge candidates with scores via outer joins
-    chunk_cols = list(ChunkResultRow.columns())
-    scored = (
-        lex_frame.rename({"score": "lexical"})
-        .join(
-            sem_frame.rename({"score": "semantic"}),
-            on=chunk_cols,
-            how="full",
-            coalesce=True,
-        )
-        .join(name_frame, on=chunk_cols, how="full", coalesce=True)
-        .with_columns(
-            pl.col("lexical").fill_null(0.0),
-            pl.col("semantic").fill_null(0.0),
-        )
+    # The name channel, shared with read-symbol and find-refs, then one read
+    # that gathers the other channels' candidates and scores every
+    # candidate on every channel.
+    named = index.name_matches(query, within=refs)["id"].unique().to_list()
+    candidates = index.search_candidates(
+        lex_query,
+        query_vecs,
+        named,
+        within=refs,
+        lexical_n=config.retrieval_candidates_lexical,
+        semantic_n=config.retrieval_candidates_semantic,
+        edge_weights=config.edge_weights,
     )
-
-    # Importance (inbound-degree, each edge weighted by its kind)
-    candidate_ids = scored["id"].to_list()
-    degree_frame = index.inbound_degrees(candidate_ids, within=refs)
-    if not degree_frame.is_empty():
-        imp = (
-            degree_frame.group_by("chunk_id")
-            .agg((pl.col("degree") * edge_weight()).sum())
-            .with_columns(_importance_expr().alias("importance"))
-            .select(pl.col("chunk_id").alias("id"), "importance")
-        )
-        scored = scored.join(imp, on="id", how="left").with_columns(
-            pl.col("importance").fill_null(1.0),
-        )
-    else:
-        scored = scored.with_columns(pl.lit(1.0).alias("importance"))
+    scored = candidates.with_columns(
+        pl.col("lexical").fill_null(0.0),
+        pl.col("semantic").fill_null(0.0),
+        _importance_expr().alias("importance"),
+    )
 
     # Proximity (diff distance)
     if changed_files:

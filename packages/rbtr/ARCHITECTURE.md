@@ -1248,7 +1248,7 @@ names a join a read or write makes, which no table declares.
 | **Keys**                                      |                     |     |                                                                                        |
 | `PRIMARY KEY (id)`                            |                     |     | one row per edge; insert_edges de-duplicates with ON CONFLICT DO NOTHING               |
 | **Joins**                                     |                     |     |                                                                                        |
-| `chunks ON source_id = id, ON target_id = id` |                     |     | inbound_refs names the referring chunk; inbound_degree counts a target's edges         |
+| `chunks ON source_id = id, ON target_id = id` |                     |     | inbound_refs names the referring chunk; search weighs a target's edges by kind         |
 | `file_snapshots ON repo_id, snapshot_sha`     |                     |     | clean-up deletes the edges of a snapshot with no file list                             |
 
 #### Project file: `indexed_snapshots`
@@ -1276,7 +1276,7 @@ names a join a read or write makes, which no table declares.
 is a property of the configured embedding model, not the schema,
 so the column is not fixed-size: the table is created before any
 model loads (indexing without embeddings is a supported fast
-path), and `search_similar.sql` scores with
+path), and search scores with
 `LIST_COSINE_SIMILARITY`, which works on any length. Consistency
 is maintained without a stored dimension:
 
@@ -1744,12 +1744,26 @@ register/unregister pattern used for multi-vector semantic scan,
 and needs no scalar `repo_id`/`snapshot_sha` bind params in the
 search SQL.
 
-Each channel runs on every project file the refs span, all at
+A search reads every project file the refs span twice, all files at
 once, with that file's refs in its view (see
-[Index files](#index-files)). The store merges what the files
-return: the lexical and semantic channels keep the best *k* of
-each file's best *k*, the name channel keeps the best match tier
-any file found, and a chunk's inbound degree is summed over files.
+[Index files](#index-files)). The first read is the name channel: the
+chunks whose name matches the query. The second scores every chunk
+once, by BM25 for the query and by its best cosine over the query
+vectors. It keeps the best *k* rows by each score, *k* set in config
+whatever the search's limit, adds the named chunks, and returns each
+candidate once with both scores and its incoming edges weighted by
+kind. The files' candidates are then merged: each channel keeps its
+best rows over all files, the name channel keeps the best match tier
+any file found, and a chunk's edges are summed.
+
+Every candidate carries every channel's score, whichever channel found
+it: a chunk found by meaning alone still carries its BM25, and one
+found by keyword its cosine. A score is 0 only when the chunk lacks
+the signal itself: none of the query's words, or no embedding. Imports
+and doc sections are gathered by meaning like any chunk, though their
+short, keyword-dense text can score high cosines: the fusion weights,
+not an exclusion from the channel, decide how far that carries them.
+
 Each file scores BM25 against its own document lengths, so lexical
 scores differ slightly from those of one shared index.
 

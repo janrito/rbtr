@@ -40,11 +40,13 @@ from rbtr.index.db import registered_views
 from rbtr.index.migrations import Migrate
 from rbtr.index.progress import ProgressCallback, _noop_progress
 from rbtr.index.results import (
+    CandidateRow,
     ChangedSymbolRow,
     ChunkPathResultRow,
     ChunkResultRow,
     EdgeResultRow,
-    InboundDegreeResultRow,
+    EdgeWeightRow,
+    FileCandidateRow,
     InboundRefResultRow,
     IndexedSnapshotRow,
     NameMatchRow,
@@ -70,11 +72,10 @@ GET_EDGES_SQL = load_sql("get_edges.sql")
 INBOUND_REFS_SQL = load_sql("inbound_refs.sql")
 CHANGED_SYMBOLS_SQL = load_sql("changed_symbols.sql")
 SEARCH_BY_NAME_SQL = load_sql("search_by_name.sql")
-SEARCH_SIMILAR_SQL = load_sql("search_similar.sql")
 SEARCH_FULLTEXT_SQL = load_sql("search_fulltext.sql")
+SEARCH_CANDIDATES_SQL = load_sql("search_candidates.sql")
 COUNT_ORPHAN_CHUNKS_SQL = load_sql("count_orphan_chunks.sql")
 COUNT_GC_CHUNK_SPLIT_SQL = load_sql("count_gc_chunk_split.sql")
-INBOUND_DEGREE_SQL = load_sql("inbound_degree.sql")
 QUALIFIER_BASES_SQL = load_sql("qualifier_bases.sql")
 GET_CHUNK_PATHS_SQL = load_sql("get_chunk_paths.sql")
 CHUNK_COUNTS_BY_SNAPSHOT_SQL = load_sql("chunk_counts_by_snapshot.sql")
@@ -510,26 +511,6 @@ class Index:
         }
         return validated_concat(self.read_each_file(within, GET_EDGES_SQL, params), EdgeResultRow)
 
-    def inbound_degrees(
-        self, chunk_ids: list[str], *, within: list[SnapshotRef]
-    ) -> dy.DataFrame[InboundDegreeResultRow]:
-        """Return inbound edge counts for the given chunk IDs, per edge kind.
-
-        A chunk two projects share has edges in each file; its degree is
-        their sum.
-        """
-        if not chunk_ids:
-            return InboundDegreeResultRow.create_empty()
-        frames = self.read_each_file(within, INBOUND_DEGREE_SQL, {"chunk_ids": chunk_ids})
-        if not frames:
-            return InboundDegreeResultRow.create_empty()
-        return (
-            pl.concat(frames)
-            .group_by("chunk_id", "kind")
-            .agg(pl.col("degree").sum())
-            .pipe(InboundDegreeResultRow.validate, cast=True)
-        )
-
     def changed_symbols(
         self,
         *,
@@ -681,31 +662,77 @@ class Index:
             .pipe(QualifierRow.validate, cast=True)
         )
 
-    def similar_matches(
+    def search_candidates(
         self,
+        lex_query: str,
         query_embeddings: list[list[float]],
+        named_ids: list[str],
         *,
         within: list[SnapshotRef],
-        top_k: int = 10,
-    ) -> dy.DataFrame[ScoredChunkResultRow]:
-        """Return cosine-similar chunks across multiple query vectors.
+        lexical_n: int,
+        semantic_n: int,
+        edge_weights: Mapping[EdgeKind, float],
+    ) -> dy.DataFrame[CandidateRow]:
+        """A search's candidates in every file *within* spans, each scored on every channel.
 
-        Registers a temporary polars frame of vectors, cross-joins
-        it with the chunks table, and keeps the best (MAX) cosine
-        similarity per chunk.  One table scan regardless of the
-        number of query vectors.
-
-        Thread-safe: `register`/`unregister` are cursor-scoped —
-        the views are invisible to other cursors, so concurrent
-        calls on different thread-local cursors cannot collide.
-        Each file returns its best *top_k*; the merge keeps the best
-        *top_k* of those.
+        A candidate is a row (a chunk at a path) among the best *lexical_n*
+        by BM25 for *lex_query*, the best *semantic_n* by cosine against
+        *query_embeddings* (none without them), or a chunk *named_ids* names.
+        Each carries its BM25 and its best cosine whichever channel chose it,
+        and its inbound edges weighted by kind (*edge_weights*, 1 for a kind
+        not listed), summed over the files.
         """
-        vecs_frame = pl.DataFrame({"vec": query_embeddings}).cast({"vec": pl.List(pl.Float32)})
+        tokenised_query = pl.select(search_tokens(pl.lit(lex_query))).item()
+        params = {
+            "tokenised_query": tokenised_query,
+            "lexical_n": lexical_n,
+            "semantic_n": semantic_n,
+        }
+        weights = pl.DataFrame(
+            {
+                "kind": [kind.value for kind in EdgeKind],
+                "weight": [edge_weights.get(kind, 1.0) for kind in EdgeKind],
+            }
+        ).pipe(EdgeWeightRow.validate, cast=True)
         frames = self.read_each_file(
-            within, SEARCH_SIMILAR_SQL, {"top_k": top_k}, _qvecs=vecs_frame
+            within,
+            SEARCH_CANDIDATES_SQL,
+            params,
+            _qvecs=pl.DataFrame({"vec": query_embeddings}, schema={"vec": pl.List(pl.Float32)}),
+            _named=chunk_ids_view(named_ids),
+            _edge_weights=weights,
         )
-        return best_scored(frames, top_k)
+        if not frames:
+            return CandidateRow.create_empty()
+        per_file = [frame.pipe(FileCandidateRow.validate, cast=True) for frame in frames]
+        # Each file counts its own edges; a chunk's degree is their sum.
+        degree = (
+            pl.concat([frame.select("id", "degree").unique("id") for frame in per_file])
+            .group_by("id")
+            .agg(pl.col("degree").sum())
+        )
+        rows = pl.concat(per_file).drop("degree").join(degree, on="id", how="left")
+        # Each file kept its best rows per channel; keep the best over all
+        # files, ties broken by chunk id then path, as each file broke them.
+        keys = ["id", "repo_id", "file_path"]
+        kept = pl.concat(
+            [
+                rows.filter("by_keyword")
+                .sort("lexical", "id", "file_path", descending=[True, False, False])
+                .head(lexical_n)
+                .select(keys),
+                rows.filter("by_meaning")
+                .sort("semantic", "id", "file_path", descending=[True, False, False])
+                .head(semantic_n)
+                .select(keys),
+                rows.filter("named").select(keys),
+            ]
+        ).unique()
+        return (
+            rows.join(kept, on=keys, how="semi")
+            .drop("by_keyword", "by_meaning", "named")
+            .pipe(CandidateRow.validate, cast=True)
+        )
 
     def fulltext_matches(
         self,

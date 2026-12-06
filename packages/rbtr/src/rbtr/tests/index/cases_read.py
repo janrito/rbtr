@@ -244,7 +244,15 @@ def case_isolated_names() -> PathsRead:
 @case(tags=["isolation"])
 def case_isolated_similar() -> PathsRead:
     return lambda index, at: set(
-        index.similar_matches([[1.0, 0.0, 0.0, 0.0]], within=[at])["file_path"]
+        index.search_candidates(
+            "",
+            [[1.0, 0.0, 0.0, 0.0]],
+            [],
+            within=[at],
+            lexical_n=10,
+            semantic_n=10,
+            edge_weights={},
+        )["file_path"]
     )
 
 

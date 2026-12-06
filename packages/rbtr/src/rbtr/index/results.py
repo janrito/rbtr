@@ -215,6 +215,38 @@ class ScoredChunkResultRow(ChunkResultRow):
     score = dy.Float64(nullable=False)
 
 
+class CandidateRow(ChunkResultRow):
+    """Returned by `Index.search_candidates`: a search candidate, scored on every channel.
+
+    `lexical` and `semantic` are null for a chunk with none of the query's
+    terms, or with no embedding; `degree` is the chunk's inbound edges
+    weighted by kind, summed over every project file the search spans.
+    """
+
+    lexical = dy.Float64(nullable=True)
+    semantic = dy.Float64(nullable=True)
+    degree = dy.Float64(nullable=False)
+
+
+class FileCandidateRow(CandidateRow):
+    """Projected by `search_candidates.sql`: one project file's candidate.
+
+    `by_keyword`, `by_meaning` and `named` say which channels chose the
+    row among that file's rows; `degree` counts that file's edges only.
+    """
+
+    by_keyword = dy.Bool(nullable=False)
+    by_meaning = dy.Bool(nullable=False)
+    named = dy.Bool(nullable=False)
+
+
+class EdgeWeightRow(dy.Schema):
+    """Backs the cursor-registered `_edge_weights` view: how much an edge of each kind counts."""
+
+    kind = dy.String(primary_key=True)
+    weight = dy.Float64(nullable=False)
+
+
 class ChangedSymbolRow(ChunkResultRow):
     """Chunk projection plus a `change_kind` label from `changed_symbols.sql`.
 
@@ -236,14 +268,6 @@ class EdgeResultRow(dy.Schema):
     kind = dy.Enum(k.value for k in EdgeKind)
     source_path = dy.String(nullable=False)
     target_path = dy.String(nullable=False)
-
-
-class InboundDegreeResultRow(dy.Schema):
-    """Columns projected by `inbound_degree.sql`: a target's referrers of one edge kind."""
-
-    chunk_id = dy.String(nullable=False)
-    kind = dy.Enum(k.value for k in EdgeKind)
-    degree = dy.Int64(nullable=False)
 
 
 class InboundRefResultRow(dy.Schema):
