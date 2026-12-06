@@ -14,6 +14,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pytest
+from pytest_cases import case
+
 from rbtr.testing.assertions import Referrer, Target
 
 
@@ -73,6 +76,30 @@ helpers = 1
 """,
         },
         reached={("pkg/__init__.py", "helpers"): set()},
+    )
+
+
+@case(
+    marks=pytest.mark.xfail(
+        strict=True,
+        reason="a file reaches itself only when its module as written ends in the file's \
+name, so `lib` never names `lib.py`; held, a wrapper's `from redis import Redis` in \
+`redis.py` would reach its own `Redis` instead of the library's",
+    )
+)
+def case_a_file_importing_a_name_from_its_own_module_reaches_it() -> ImportWayScenario:
+    """`from lib import f` in `lib.py` names `lib.py` and `f` in it, so it reaches `f`."""
+    return ImportWayScenario(
+        files={
+            "lib.py": """\
+from lib import f
+
+
+def f():
+    pass
+""",
+        },
+        reached={("lib.py", "f"): {("lib.py", "from lib import f", "imports")}},
     )
 
 
