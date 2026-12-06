@@ -236,9 +236,13 @@ The opinion includes a diff from real code and belongs to you across
 repositories. You can also ask the agent to list, replace or retract it.
 
 With automatic capture on, pi-rbtr sends your reply and the agent's
-preceding reply to the configured [decider](#the-decider). A reply
-judged to be feedback adds a session note the agent sees and the
-terminal does not show. The agent still decides what to record. See
+preceding reply to the configured [decider](#the-decider). When there are
+working-tree edits between turns, a separate check also receives a short
+diff, which can include new files Git does not ignore. If the model
+judges the edits to be feedback, pi saves the diff in a session note
+that the agent sees but the terminal does not show. The note prompts
+the agent to consider recording a lasting preference during the same
+turn. The agent still decides what to record. See
 [Configuration](#configuration) to turn automatic capture off.
 
 ### Footer
@@ -308,7 +312,7 @@ trusts the project (`/trust`), like pi's own `.pi/` files:
 | `command`         | `"rbtr"`            | How to invoke the CLI (see below)                                                          |
 | `autoIndex`       | `true`              | Index this repository when it is not indexed, at session start and when the daemon returns |
 | `annotate`        | `true`              | Append index facts to the agent's `bash`, `read`, `write` and `edit` results (see above)   |
-| `captureOpinions` | `true`              | Ask the decider about feedback in messages                                                 |
+| `captureOpinions` | `true`              | Ask the decider about feedback in messages and edits between turns                         |
 | `decider`         | `{ "kind": "llm" }` | The model that answers pi-rbtr's yes-or-no questions (see below)                           |
 
 To stop automatic opinion hints, turn off **Suggest opinions from

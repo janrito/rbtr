@@ -19,7 +19,7 @@ export type Judgement = { probability: number } | "error" | "silent";
 
 /** The judge's script and what it saw: its next answer, each context it was asked, and whether a call was aborted. */
 export interface Judge {
-  next: Judgement;
+  next: Judgement | ((context: ClassifierContext) => Judgement);
   asked: ClassifierContext[];
   aborted: boolean;
 }
@@ -53,14 +53,15 @@ export function judgeProvider(script: Judge): Provider {
       "judge-api": {
         classify: async (asked, context, options): Promise<ClassifierResult> => {
           script.asked.push(context);
+          const next = typeof script.next === "function" ? script.next(context) : script.next;
           const result = { api: asked.api, provider: asked.provider, model: asked.id, timestamp: Date.now() };
-          if (script.next === "error") return { ...result, answers: {}, stopReason: "error" };
-          if (script.next === "silent") {
+          if (next === "error") return { ...result, answers: {}, stopReason: "error" };
+          if (next === "silent") {
             await new Promise<void>((resolve) => options?.signal?.addEventListener("abort", () => resolve()));
             script.aborted = true;
             return { ...result, answers: {}, stopReason: "aborted" };
           }
-          const answer = { type: "bool" as const, probability: script.next.probability };
+          const answer = { type: "bool" as const, probability: next.probability };
           return { ...result, answers: { answer }, stopReason: "stop" };
         },
       },

@@ -99,7 +99,7 @@ export const HEALTH_CHECK_MS = 30_000;
 import { block, type IndexLookups, outlinedIn, readFacts, searchesOutside, searchFacts } from "./annotate.js";
 import { commandRefs, prepareStringLists } from "./args.js";
 import { chatModel, decide, onceEach, type Report } from "./decider.js";
-import { FEEDBACK, HINT, HINT_TYPE, lastReply } from "./feedback.js";
+import { EDIT_FEEDBACK, editHint, FEEDBACK, HINT, HINT_TYPE, lastReply } from "./feedback.js";
 import { modelText, OUTLINE_EXCLUDES, SEARCH_PREVIEW_LINES } from "./model-text.js";
 import { replySchema } from "./output-schema.js";
 import { pickQuery, similarFacts, totalUsage, WORTH_SEARCHING, WRITE_NOTE_MS, writtenCode } from "./post-write.js";
@@ -126,6 +126,7 @@ import {
 } from "./render.js";
 import { DEFAULTS, loadSettings, type RbtrIndexSettings, saveProjectSettings } from "./settings.js";
 import { LOADER, ON_REQUEST, withOnRequest } from "./tool-set.js";
+import { type WorkingTree, workingTree, workingTreeDiff } from "./worktree.js";
 
 type ToolReturn = AgentToolResult<Record<string, unknown>>;
 
@@ -212,6 +213,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   let settings: RbtrIndexSettings = DEFAULTS;
   // Warns, once each per session, of a model the `decider` setting names that cannot be called.
   let reportDecider: Report = () => {};
+  let feedbackBaseline: WorkingTree | undefined;
   // What startup found out about the CLI; "unknown" until it has.
   let cli: "unknown" | "available" | "missing" = "unknown";
   let footer: Footer | null = null;
@@ -476,6 +478,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     settings = loaded.settings;
     for (const problem of loaded.problems) ctx.ui.notify(problem, "warning");
     reportDecider = onceEach((message) => ctx.ui.notify(message, "warning"));
+    feedbackBaseline = undefined;
     repoRoot = null;
     inRepository = true;
     migrating = false;
@@ -587,6 +590,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   }
 
   pi.on("session_shutdown", async () => {
+    feedbackBaseline = undefined;
     generation++;
     if (healthTimer !== null) {
       clearInterval(healthTimer);
@@ -743,15 +747,22 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       "This repository has an rbtr code index. Use the rbtr_* tools to find code by meaning, structure or name; use grep for exact strings.";
   });
 
-  // The decider judges each message the user writes after the agent has
-  // replied; one that reads as feedback on the agent's work gets a hint, so
-  // the agent considers recording an opinion. No answer adds nothing.
+  pi.on("agent_settled", async (_event, ctx) => {
+    feedbackBaseline = settings.captureOpinions && inRepository ? await workingTree(pi, ctx.cwd) : undefined;
+  });
+
+  pi.on("session_tree", () => {
+    feedbackBaseline = undefined;
+  });
+
+  // Judge the message and any edits made since the agent settled separately.
+  // Only a yes about the edits puts their diff in the same-turn hint.
   pi.on("before_agent_start", async (event, ctx) => {
     if (!settings.captureOpinions || event.messageType !== "user") return;
     const reply = lastReply(ctx.sessionManager.getBranch());
     if (reply === undefined) return;
     const state = { message: event.prompt, last_reply: reply };
-    const decision = await decide(
+    const messageDecision = decide(
       ctx.modelRegistry,
       settings.decider,
       ctx.model,
@@ -760,8 +771,21 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       reportDecider,
       ctx.signal,
     );
-    if (!decision?.yes) return;
-    return { message: { customType: HINT_TYPE, content: HINT, display: false } };
+    const diff = feedbackBaseline ? await workingTreeDiff(pi, ctx.cwd, feedbackBaseline, ctx.signal) : "";
+    const editDecision = diff
+      ? await decide(
+          ctx.modelRegistry,
+          settings.decider,
+          ctx.model,
+          EDIT_FEEDBACK,
+          { ...state, diff },
+          reportDecider,
+          ctx.signal,
+        )
+      : null;
+    const message = await messageDecision;
+    const content = editDecision?.yes ? editHint(diff) : message?.yes ? HINT : undefined;
+    if (content) return { message: { customType: HINT_TYPE, content, display: false } };
   });
 
   /**
@@ -1034,6 +1058,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
               saveProjectSettings(ctx.cwd, { autoIndex: settings.autoIndex });
             } else if (id === "captureOpinions") {
               settings.captureOpinions = newValue === "on";
+              if (!settings.captureOpinions) feedbackBaseline = undefined;
               saveProjectSettings(ctx.cwd, { captureOpinions: settings.captureOpinions });
             }
           },

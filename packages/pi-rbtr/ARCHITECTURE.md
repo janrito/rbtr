@@ -51,8 +51,9 @@ appends it to the result. After a write or an edit, it first
 asks a model whether the code is worth searching for, and if
 so appends code in the repository like it.
 
-When the user replies, [opinion capture](#opinion-capture) can add
-a feedback hint to the model's context for the new turn.
+After the run settles, [opinion capture](#opinion-capture) can use
+changes to the working tree and the user's next message to put a feedback
+hint in the model's context for the next run.
 
 ---
 
@@ -293,10 +294,22 @@ correction contains a lasting preference and how to state it. The tool
 uses the [repository root](#the-repository-root-comes-from-rbtr) as
 provenance when recording an opinion.
 
+At `agent_settled`, pi-rbtr keeps a bounded baseline of changed text
+files in memory. Capturing it after the run includes the agent's own
+edits, regardless of which tool made them. On the next user turn,
+`worktree.ts` compares that baseline with the working tree, reading
+HEAD for files that were clean. A change of HEAD skips the comparison.
+Each settle replaces the baseline in memory, and session or branch
+changes discard it. The comparison needs neither Git object writes
+nor saved snapshots in the session.
+
 In `before_agent_start`, pi-rbtr asks whether the new message gives
-feedback on the previous reply. A yes adds a note to the turn already
-starting. The note prompts the agent to consider recording an opinion;
-the decision alone records nothing. Switching capture off skips the check.
+feedback on the previous reply. It asks separately whether any patch
+between turns looks like a correction: the same file can change for
+an unrelated task. Either yes can add a note to the turn already
+starting, but only a yes about the patch includes it in the note.
+The note prompts the agent; it does not record an opinion. Switching
+capture off clears the baseline and skips both checks.
 
 ### No build state in the extension
 
