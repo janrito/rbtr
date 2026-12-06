@@ -19,26 +19,28 @@ from rbtr.daemon.messages import (
     notification_adapter,
 )
 from rbtr.daemon.server import Daemon
+from rbtr.domain.models import BuildWork, EmbedWork
+from rbtr.index.activity import Activity, ActivityEvent, EmbeddingEnded
 from rbtr.index.build import build_index
 from rbtr.index.embed import embed_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
-from rbtr.index.indexer import BuildJob, EmbeddingEnded, EmbedJob, Indexer, IndexerOutput
+from rbtr.index.indexer import Indexer
 
 from ..conftest import make_commit
-from .cases_work_queue import NextJobScenario
+from .cases_work_queue import NextWorkScenario
 from .conftest import serving, subscribed
 
 
 @fixture
-@parametrize_with_cases("scenario", cases=".cases_work_queue", has_tag="next_job")
-def next_job(scenario: NextJobScenario) -> NextJobScenario:
+@parametrize_with_cases("scenario", cases=".cases_work_queue", has_tag="next_work")
+def next_work(scenario: NextWorkScenario) -> NextWorkScenario:
     return scenario
 
 
 @pytest.fixture
-def next_job_shas(
-    next_job: NextJobScenario,
+def next_work_shas(
+    next_work: NextWorkScenario,
     index: Index,
     fake_repo: str,
     second_repo: str,
@@ -50,7 +52,7 @@ def next_job_shas(
     """
     repos = {"a": fake_repo, "b": second_repo}
     shas: dict[str, str] = {}
-    for n, snap in enumerate(next_job.snapshots):
+    for n, snap in enumerate(next_work.snapshots):
         path = repos[snap.repo]
         source = f"""\
 def fn{n}():
@@ -66,22 +68,22 @@ def fn{n}():
 
 
 @pytest.fixture
-def index_for_indexer(next_job_shas: dict[str, str], index: Index) -> Index:
+def index_for_indexer(next_work_shas: dict[str, str], index: Index) -> Index:
     return index
 
 
 def test_startup_recovery_runs_the_selected_embed_work(
-    next_job: NextJobScenario,
-    next_job_shas: dict[str, str],
+    next_work: NextWorkScenario,
+    next_work_shas: dict[str, str],
     index: Index,
     indexer: Indexer,
-    indexer_outputs: list[IndexerOutput],
+    indexer_outputs: list[ActivityEvent],
     indexer_loop: asyncio.AbstractEventLoop,
 ) -> None:
     """Recovery selects the newest eligible snapshot and embeds it without a wake."""
-    expected = None if next_job.expected_ref is None else next_job_shas[next_job.expected_ref]
-    job = indexer.next_job()
-    assert (job.at.snapshot_sha if isinstance(job, EmbedJob) else job) == expected
+    expected = None if next_work.expected_ref is None else next_work_shas[next_work.expected_ref]
+    work = indexer.next_work()
+    assert (work.ref if isinstance(work, EmbedWork) else work) == expected
 
     async def run() -> None:
         if expected is None:
@@ -92,8 +94,9 @@ def test_startup_recovery_runs_the_selected_embed_work(
     asyncio.run_coroutine_threadsafe(run(), indexer_loop).result()
     ended = [event for event in indexer_outputs if isinstance(event, EmbeddingEnded)]
     assert [event.at.snapshot_sha for event in ended] == ([] if expected is None else [expected])
-    if isinstance(job, EmbedJob):
-        assert index.chunk_counts_for_snapshot(at=job.at).unembedded == 0
+    if isinstance(work, EmbedWork):
+        at = index.repo(work.repo_path).at(work.ref)
+        assert index.chunk_counts_for_snapshot(at=at).unembedded == 0
 
 
 def test_startup_backfills_a_head_watch_for_every_repo(
@@ -134,21 +137,18 @@ def dirty_index(dirty_unindexed_repo: str, index: Index) -> Index:
     return index
 
 
-def test_find_next_job_prefers_stale_watched_ref(
+def test_find_next_work_prefers_stale_watched_ref(
     dirty_index: Index,
     dirty_unindexed_repo: str,
     indexer_loop: asyncio.AbstractEventLoop,
 ) -> None:
-    """`_find_next_job` derives a build from the stale watched ref.
+    """`next_work` derives a build from the stale watched ref.
 
     The repo's HEAD (watched) is un-indexed *and* its worktree
     is dirty, so both are stale; returning HEAD's SHA proves the build
     is derived from `watched_refs` and that watched refs win over the
     dirty worktree (the core regression — impossible before).
     """
-
-    async def output(_event: IndexerOutput) -> None:
-        pass
 
     async def build() -> Indexer:
         return Indexer(
@@ -157,14 +157,14 @@ def test_find_next_job_prefers_stale_watched_ref(
             gpu_lock=asyncio.Lock(),
             write_sem=asyncio.Semaphore(1),
             stop=threading.Event(),
-            on_output=output,
+            activity=Activity(),
         )
 
     service = asyncio.run_coroutine_threadsafe(build(), indexer_loop).result(timeout=10)
     head = str(pygit2.Repository(dirty_unindexed_repo).head.target)
-    job = service.next_job()
-    assert isinstance(job, BuildJob)
-    assert job.refs == (head,)
+    work = service.next_work()
+    assert isinstance(work, BuildWork)
+    assert work.ref == head
 
 
 def test_a_build_that_fails_is_reported_once_and_not_retried(

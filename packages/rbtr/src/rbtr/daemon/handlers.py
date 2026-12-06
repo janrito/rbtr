@@ -13,7 +13,7 @@ them.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
@@ -69,7 +69,10 @@ from rbtr.daemon.messages import (
 )
 from rbtr.daemon.rpc import RpcResource
 from rbtr.domain.models import (
+    BuildWork,
     ChunkKind,
+    CollectWork,
+    EmbedWork,
     GcCounts,
     QueryKind,
     RefSource,
@@ -85,8 +88,8 @@ from rbtr.git import (
     resolve_ref,
     untracked_file_count,
 )
+from rbtr.index.activity import Activity
 from rbtr.index.gc import run_gc, run_gc_all
-from rbtr.index.indexer import CollectJob, Track, untracked
 from rbtr.index.refs import ensure_indexed, latest_refs, resolve_read_ref
 from rbtr.index.results import ChunkResultRow, SymbolRefRow, reply_imports
 from rbtr.index.search import search
@@ -297,8 +300,24 @@ class ChangedSymbolsHandler:
         )
 
 
-type ActiveJobsFn = Callable[[str | None], list[ActiveJob]]
-"""The work running for the repository at a path, or for every one at `None`."""
+def _active_jobs(activity: Activity, path: str | None) -> list[ActiveJob]:
+    """The work running for the repository at *path*, or every one at `None`, and work naming none.
+
+    Work on a snapshot names its repository; other work concerns every one.
+    """
+    return [
+        ActiveJob(
+            work=run.work,
+            phase=run.phase,
+            current=run.current,
+            total=run.total,
+            elapsed_seconds=run.elapsed_seconds,
+        )
+        for run in activity.running()
+        if path is None
+        or not isinstance(run.work, BuildWork | EmbedWork)
+        or run.work.repo_path == path
+    ]
 
 
 def _indexed_refs(counted: Mapping[SnapshotRef, SnapshotCounts]) -> list[IndexedRef]:
@@ -359,7 +378,7 @@ class StatusHandler:
 
     resource: ClassVar[RpcResource] = RpcResource.READ
     index: Index
-    active_jobs: ActiveJobsFn | None = None
+    activity: Activity
 
     def __call__(self, request: StatusRequest) -> StatusResponse:
         repos: list[Repo] = []
@@ -378,7 +397,7 @@ class StatusHandler:
             request.repo_path,
             repos,
             counted,
-            self.active_jobs(request.repo_path) if self.active_jobs is not None else [],
+            _active_jobs(self.activity, request.repo_path),
         )
 
 
@@ -391,7 +410,7 @@ class StatusAllHandler:
 
     resource: ClassVar[RpcResource] = RpcResource.READ
     index: Index
-    active_jobs: ActiveJobsFn | None = None
+    activity: Activity
 
     def __call__(self, _request: StatusAllRequest) -> StatusResponse:
         repos: list[Repo] = []
@@ -410,7 +429,7 @@ class StatusAllHandler:
             None,
             repos,
             counted,
-            self.active_jobs(None) if self.active_jobs is not None else [],
+            _active_jobs(self.activity, None),
         )
 
 
@@ -491,10 +510,10 @@ class GcHandler:
 
     resource: ClassVar[RpcResource] = RpcResource.WRITE
     index: Index
-    track: Track = untracked
+    activity: Activity
 
     def __call__(self, request: GcRequest) -> GcResponse:
-        with self.track(CollectJob(), "collecting"):
+        with self.activity.track(CollectWork(), "collecting"):
             t0 = time.monotonic()
             size_before = self.index.disk_size_bytes()
             # Compaction switches the repo's project to a rewritten file, which a
@@ -520,10 +539,10 @@ class GcAllHandler:
 
     resource: ClassVar[RpcResource] = RpcResource.WRITE
     index: Index
-    track: Track = untracked
+    activity: Activity
 
     def __call__(self, request: GcAllRequest) -> GcResponse:
-        with self.track(CollectJob(), "collecting") as report:
+        with self.activity.track(CollectWork(), "collecting") as progress:
             t0 = time.monotonic()
             size_before = self.index.disk_size_bytes()
             counts, repos_collected = run_gc_all(
@@ -531,7 +550,7 @@ class GcAllHandler:
                 mode=request.mode,
                 dry_run=request.dry_run,
                 compact=request.compact and not request.dry_run,
-                on_progress=lambda _repo_path, done, total: report("collecting", done, total),
+                on_progress=progress,
             )
             return _gc_response(
                 request,

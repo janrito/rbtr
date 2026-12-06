@@ -481,16 +481,14 @@ def test_run_gc_all_skips_a_repo_with_no_commits(
 def test_run_gc_all_reports_each_repo_as_it_is_collected(
     global_gc: GlobalGcFixture,
 ) -> None:
-    """Progress names the repo under collection and how far through the
-    pass it is, so a long run is not silent."""
+    """Progress says how far through the pass it is, a repo at a time, so a long run is not silent."""
     seen: list[tuple[str, int, int]] = []
 
     run_gc_all(
         global_gc.index,
         mode=GcMode.WATCHED_ONLY,
         dry_run=False,
-        on_progress=lambda repo_path, done, total: seen.append((repo_path, done, total)),
+        on_progress=lambda phase, done, total: seen.append((phase, done, total)),
     )
 
-    assert [(done, total) for _repo, done, total in seen] == [(1, 2), (2, 2)]
-    assert len({repo for repo, _done, _total in seen}) == 2
+    assert seen == [("collecting", 1, 2), ("collecting", 2, 2)]

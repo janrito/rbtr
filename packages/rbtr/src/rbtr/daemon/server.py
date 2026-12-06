@@ -8,6 +8,7 @@ import contextlib
 import os
 import signal
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Never, assert_never
 
@@ -37,7 +38,6 @@ from rbtr.daemon.handlers import (
     WatchHandler,
 )
 from rbtr.daemon.messages import (
-    ActiveJob,
     AutoRebuildNotification,
     EmbedEndedNotification,
     ErrorCode,
@@ -51,38 +51,60 @@ from rbtr.daemon.messages import (
 )
 from rbtr.daemon.rpc import RPC, Handler
 from rbtr.daemon.status import remove_status, write_status
-from rbtr.domain.models import BuildWork, CollectWork, EmbedWork, MigrateWork, Work
+from rbtr.domain.models import BuildWork, CollectWork, MigrateWork
 from rbtr.errors import IndexNotBuiltError, MissingSnapshot
 from rbtr.index import watcher
+from rbtr.index.activity import (
+    Activity,
+    ActivityEvent,
+    BuildReady,
+    EmbeddingEnded,
+    IndexingError,
+    WorkEnded,
+    WorkProgress,
+)
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
-from rbtr.index.indexer import (
-    BuildJob,
-    BuildReady,
-    CollectJob,
-    EmbeddingEnded,
-    Indexer,
-    IndexerOutput,
-    IndexingError,
-    RunningJob,
-    WorkEnded,
-)
+from rbtr.index.indexer import Indexer
 from rbtr.index.reranker import Reranker
 from rbtr.languages.manager import get_manager
 
 log = structlog.get_logger(__name__)
 
 
-def _concerns(work: Work, path: str | None) -> bool:
-    """Whether *work* concerns the repository at *path*, or any one at `None`.
+@dataclass(frozen=True)
+class MissingIndexReply:
+    """The reply to a read that found a snapshot missing: building it, or not built.
 
-    Work on a snapshot names its repository; other work concerns every one.
+    It is building when the daemon will index it unasked: it is building that
+    commit of that repo, or the repo watches the ref the read named. With no
+    snapshot named, the index's tables were missing, and any build creates
+    them. Runs on a request's pool thread: it reads the store.
     """
-    match work:
-        case BuildWork(repo_path=repo_path) | EmbedWork(repo_path=repo_path):
-            return path is None or repo_path == path
-        case CollectWork() | MigrateWork():
+
+    index: Index
+    activity: Activity
+
+    def __call__(self, error: IndexNotBuiltError) -> ErrorResponse:
+        if self._will_index(error.missing):
+            return ErrorResponse(
+                code=ErrorCode.INDEX_IN_PROGRESS,
+                message="Index is building. Try again shortly.",
+            )
+        return ErrorResponse(code=ErrorCode(error.error_code), message=str(error))
+
+    def _will_index(self, missing: MissingSnapshot | None) -> bool:
+        builds = [run.work for run in self.activity.running() if isinstance(run.work, BuildWork)]
+        if missing is None:
+            return bool(builds)
+        building_it = any(
+            build.ref == missing.snapshot_sha and build.repo_path == missing.repo_path
+            for build in builds
+        )
+        if building_it:
             return True
+        repo = self.index.find_repo(missing.repo_path)
+        return repo is not None and missing.ref in self.index.watched_refs(repo)
 
 
 class Daemon:
@@ -199,44 +221,6 @@ class Daemon:
         """
         return self._ready.wait(timeout=timeout)
 
-    def _will_index(self, missing: MissingSnapshot | None) -> bool:
-        """Whether the daemon will index what a read found missing, unasked.
-
-        It will when it is building that commit of that repo, or when the
-        repo watches the ref the read named. With no snapshot named, the
-        index's tables were missing, and any build creates them.  Called
-        from `to_thread`: it reads the store.
-        """
-        runs = self._indexer.snapshot() if self._indexer is not None else []
-        builds = [run.job for run in runs if isinstance(run.job, BuildJob)]
-        if missing is None:
-            return bool(builds)
-        index = self._index
-        building_it = any(
-            missing.snapshot_sha in build.refs and build.repo_path == missing.repo_path
-            for build in builds
-        )
-        if building_it:
-            return True
-        repo = index.find_repo(missing.repo_path)
-        return repo is not None and missing.ref in index.watched_refs(repo)
-
-    def _active_jobs(self, path: str | None) -> list[ActiveJob]:
-        """The work running for the repository at *path*, or every one at `None`, and work naming none."""
-        runs = self._indexer.snapshot() if self._indexer is not None else []
-        described = [(run, run.job.work) for run in runs]
-        return [
-            ActiveJob(
-                work=work,
-                phase=run.phase,
-                current=run.current,
-                total=run.total,
-                elapsed_seconds=run.elapsed_seconds,
-            )
-            for run, work in described
-            if _concerns(work, path)
-        ]
-
     def request_shutdown(self) -> None:
         """Request stop without waiting; safe to call repeatedly from any thread.
 
@@ -246,15 +230,6 @@ class Daemon:
         self._stopping.set()
         if self._indexer is not None:
             self._indexer.wake()
-
-    def _index_error(self, error: IndexNotBuiltError) -> ErrorResponse:
-        """Map a missing target to an in-progress or not-built response, off the loop."""
-        if self._will_index(error.missing):
-            return ErrorResponse(
-                code=ErrorCode.INDEX_IN_PROGRESS,
-                message="Index is building. Try again shortly.",
-            )
-        return ErrorResponse(code=ErrorCode(error.error_code), message=str(error))
 
     def _stop_when_it_fails(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (exc := task.exception()) is not None:
@@ -305,17 +280,17 @@ class Daemon:
         index_tasks: list[asyncio.Task[None]] = []
         index = self._index
 
-        async def publish(output: IndexerOutput) -> None:
-            # The indexer awaits this on the loop, so notifications leave in order.
-            await pub.send(notification_of(output).model_dump_json().encode())
-
+        loop = asyncio.get_running_loop()
+        # Events reach the loop in the order they are made, and only the
+        # loop sends on PUB; a send that fails is logged by the loop.
+        activity = Activity(report=lambda event: loop.call_soon_threadsafe(publish, pub, event))
         indexer = Indexer(
             index,
             embedder=self._embedder,
             gpu_lock=self._gpu_lock,
             write_sem=self._write_sem,
             stop=self._stopping,
-            on_output=publish,
+            activity=activity,
             idle_poll_interval=self._idle_poll_interval,
             busy_poll_interval=self._busy_poll_interval,
         )
@@ -326,11 +301,11 @@ class Daemon:
             ListSymbolsHandler(index),
             FindRefsHandler(index),
             ChangedSymbolsHandler(index),
-            StatusHandler(index, self._active_jobs),
-            StatusAllHandler(index, self._active_jobs),
+            StatusHandler(index, activity),
+            StatusAllHandler(index, activity),
             DaemonConfigHandler(),
-            GcHandler(index, track=indexer.track),
-            GcAllHandler(index, track=indexer.track),
+            GcHandler(index, activity),
+            GcAllHandler(index, activity),
             UnwatchHandler(index),
             UnwatchStaleHandler(index),
             UnwatchStaleAllHandler(index),
@@ -347,7 +322,7 @@ class Daemon:
                 handlers=handlers,
                 gpu_lock=self._gpu_lock,
                 write_sem=self._write_sem,
-                index_error=self._index_error,
+                index_error=MissingIndexReply(index, activity),
                 stop=self._stopping,
                 on_write=indexer.wake,
             )
@@ -398,13 +373,20 @@ class Daemon:
                 log.info("daemon_stopped")
 
 
-def notification_of(output: IndexerOutput) -> Notification:
-    """The protocol notification that publishes *output*."""
+def publish(pub: zmq.asyncio.Socket, event: ActivityEvent) -> None:
+    """Send *event*'s notification on *pub*, on the loop that owns it."""
+    notification = notification_of(event)
+    if notification is not None:
+        pub.send(notification.model_dump_json().encode())
+
+
+def notification_of(output: ActivityEvent) -> Notification | None:
+    """The protocol notification that publishes *output*; `None` for one with no notification."""
     notification: Notification
     match output:
-        case RunningJob():
+        case WorkProgress():
             notification = ProgressNotification(
-                work=output.job.work,
+                work=output.work,
                 phase=output.phase,
                 current=output.current,
                 total=output.total,
@@ -434,10 +416,13 @@ def notification_of(output: IndexerOutput) -> Notification:
             notification = AutoRebuildNotification(
                 repo_path=output.repo_path, new_ref=output.snapshot_sha
             )
-        case WorkEnded(work=CollectJob()):
+        case WorkEnded(work=CollectWork()):
             notification = GcEndedNotification()
-        case WorkEnded():  # the end of a `MigrateJob`
+        case WorkEnded(work=MigrateWork()):
             notification = MigrationEndedNotification()
+        case WorkEnded():
+            # A build ends with `BuildReady`, an embed with `EmbeddingEnded`.
+            return None
         case _:
             assert_never(output)
     return notification

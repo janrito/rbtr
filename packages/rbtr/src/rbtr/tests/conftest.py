@@ -18,9 +18,10 @@ from pytest_mock import MockerFixture
 
 from rbtr.config import config
 from rbtr.git import normalise_repo_path
+from rbtr.index.activity import Activity, ActivityEvent, EmbeddingEnded
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
-from rbtr.index.indexer import EmbeddingEnded, Indexer, IndexerOutput
+from rbtr.index.indexer import Indexer
 
 
 class StubModel:
@@ -391,8 +392,27 @@ def stubbed_embedder(stub_embedding_model: None) -> Generator[Embedder]:
 
 
 @pytest.fixture
-def indexer_outputs() -> list[IndexerOutput]:
+def indexer_outputs() -> list[ActivityEvent]:
     return []
+
+
+@pytest.fixture
+def indexer_stop() -> threading.Event:
+    return threading.Event()
+
+
+@pytest.fixture
+def indexer_activity(
+    indexer_outputs: list[ActivityEvent], indexer_stop: threading.Event
+) -> Activity:
+    """Records every event in `indexer_outputs`; the end of an embedding run stops the indexer."""
+
+    def report(event: ActivityEvent) -> None:
+        indexer_outputs.append(event)
+        if isinstance(event, EmbeddingEnded):
+            indexer_stop.set()
+
+    return Activity(report=report)
 
 
 @pytest.fixture
@@ -415,19 +435,14 @@ def indexer_loop() -> Generator[asyncio.AbstractEventLoop]:
 @pytest.fixture
 def indexer(
     index_for_indexer: Index,
-    indexer_outputs: list[IndexerOutput],
+    indexer_activity: Activity,
+    indexer_stop: threading.Event,
     indexer_loop: asyncio.AbstractEventLoop,
     stub_embedding_model: None,
 ) -> Generator[Indexer]:
     """A standalone service over the caller's dataset, on `indexer_loop`, stopping after one embed run."""
-    stop = threading.Event()
     gpu_lock = asyncio.Lock()
-    embedder = Embedder(gpu_lock=gpu_lock, abort=stop)
-
-    async def output(event: IndexerOutput) -> None:
-        indexer_outputs.append(event)
-        if isinstance(event, EmbeddingEnded):
-            service.request_shutdown()
+    embedder = Embedder(gpu_lock=gpu_lock, abort=indexer_stop)
 
     async def build() -> Indexer:
         return Indexer(
@@ -435,8 +450,8 @@ def indexer(
             embedder=embedder,
             gpu_lock=gpu_lock,
             write_sem=asyncio.Semaphore(1),
-            stop=stop,
-            on_output=output,
+            stop=indexer_stop,
+            activity=indexer_activity,
         )
 
     service = asyncio.run_coroutine_threadsafe(build(), indexer_loop).result(timeout=10)

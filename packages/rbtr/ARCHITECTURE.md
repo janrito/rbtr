@@ -912,7 +912,7 @@ poll_worktree → worktree_tree_sha = tree_A (≠ HEAD tree)
              → has_indexed(tree_A) = False
              → returns DirtyWorktree(tree_sha=tree_A)
 
-Indexer.next_job → BuildJob(refs=(tree_A,))
+Indexer.next_work → BuildWork(ref=tree_A)
 build_index(tree_A):
   list_files(tree_A) → walks tree object
   foo.py: dirty blob_sha → not current → extract
@@ -938,7 +938,7 @@ that; the [rules](#rules) cover the rest.
 State: HEAD=abc123, tree_A indexed. User commits → HEAD=def456.
 
 poll_watched → WatchedTarget(ref=HEAD, sha=def456)
-Indexer.next_job → BuildJob(refs=(def456,))  # watched refs first
+Indexer.next_work → BuildWork(ref=def456)  # watched refs first
 
 build_index(def456) completes.
 drop_stale_worktree_shas → drops tree_A.
@@ -1532,7 +1532,9 @@ instead, so it can report ready first (see
 [Daemon startup](#daemon-startup)); until `Index.migrate` runs, a read
 or write of a waiting file raises `IndexMigratingError`
 (`index_in_progress`). The open logs `index_file_migrated` and
-`index_replaced`.
+`index_replaced`. The CLI migrates right after opening and draws the
+progress as a bar on stderr; the daemon's migration runs as tracked
+work (see [State and progress](#state-and-progress)), so `status` shows it.
 
 A migration keeps every column it does not change, vectors included.
 DuckDB cannot add a constraint with `ALTER`, so such a migration
@@ -2201,9 +2203,13 @@ background worker is currently trying to do. A build can be selected but
 still waiting for writer access, so an active job is not proof that its
 native computation has begun.
 
-The indexer keeps an immutable record of each running job: the build or
-embed it selected, and any gc or migration run through `track`. A gc can
-run beside an embed, which writes only between batches. A record's
+One `Activity` (`index/activity.py`) keeps an immutable record of each
+piece of running work, named by the domain's `Work`: the indexer's
+builds, embeds, maintenance and migrations,
+and every gc, whether maintenance or a client asked for it. Work outside
+the indexer reports the same way, so a gc a client requested shows in
+every client's `status` and notifications. A gc can run beside an embed,
+which writes only between batches. A record's
 identity, start time and progress are replaced together, allowing a status reader on
 another thread to capture a coherent answer under a short lock. Holding
 that lock only for capture and replacement keeps status independent of
@@ -2212,13 +2218,14 @@ run, so a late report cannot overwrite a newer run's progress.
 
 State changes happen before output is published. A subscriber can be slow,
 absent or newly connected without becoming the source of truth for status.
-The producer nevertheless waits for its output callback and channel send
-to finish. That wait lets shutdown account for both native work and the
-output it can still produce before disposing of the transport.
+Every event goes through `Activity.report`, which the daemon hands to its
+event loop, in order, to publish; the reporter does not wait for delivery,
+and a failed send does not fail the work. Shutdown waits for every worker
+and request before closing the loop, so no report arrives after it.
 
-Indexer reports internal typed values rather than public wire messages.
-Daemon translates them for the notification channel; each job describes
-its work as the domain's `Work`, which the protocol carries as it is. This
+Activity reports internal typed values rather than public wire messages.
+Daemon translates them for the notification channel; running work is
+named by the domain's `Work`, which the protocol carries as it is. This
 boundary lets
 background indexing have a different output consumer while leaving the
 public protocol under the runtime's control. The protocol reference below
@@ -2338,9 +2345,10 @@ processes. A losing start can encounter the lock before the winner has
 published discovery. Clients therefore allow the winner time to become
 ready instead of treating that lock failure as immediate startup failure.
 
-The indexer and the RPC belong to the event loop: the indexer reports
-and wakes through it, and the RPC binds its socket on it as it is made.
-So the daemon creates both in `serve`, then publishes discovery once its
+The indexer, the RPC and the daemon's `Activity` belong to the event
+loop: the indexer wakes through it, the RPC binds its socket on it as it
+is made, and every report reaches the PUB socket through it. So the
+daemon creates all three in `serve`, then publishes discovery once its
 sockets are bound. The indexer's `run` seeds a HEAD watch for every
 registered repo before selecting work.
 
@@ -3279,6 +3287,21 @@ and the DuckDB writer, which the indexer takes through asyncio too. The
 guide's form would give those resources threads of their own and have the
 indexer send them its batches and builds as messages.
 
+**One record of running work, outside the indexer.** Builds, embeds,
+gc, maintenance and migrations all run inside `Activity.track`, which
+takes the `Work` they do: the indexer selects `BuildWork` or `EmbedWork`
+and an embed finds its snapshot from the registry, so no job type wraps
+the work the record, status and notifications describe. Every
+event goes through `Activity.report`, so a gc a client asks for shows in
+every client's `status` and notifications as maintenance's does. The
+record had been the indexer's, and work outside it could report only by
+borrowing the indexer's tracking. It cannot live on the indexer, the
+daemon or the RPC, because the CLI runs the gc handlers with no daemon
+and none of those exists there; it does not belong on `Index`, the
+storage API. Leaving a requested gc untracked would hide it from every
+other client, and the tests would lose the dry-run gc they use to know a
+subscription is live.
+
 **One form for background work, one end per kind.** Status
 (`ActiveJob`) and `progress` notifications carry a `work` union with one
 member per kind, saying what the work does and to what, so a gc on a
@@ -3344,9 +3367,6 @@ observe model-call overlap and stored writes;
 [lifecycle tests](src/rbtr/tests/daemon/test_server.py) cover failure and stop;
 [standalone indexing](src/rbtr/tests/index/test_indexer.py) leaves its borrowed
 Index usable after joining.
-[Progress regressions](src/rbtr/tests/daemon/test_progress.py) hold real
-notification delivery while querying actual status, establishing state
-correctness separately from publication timing.
 
 **Test location.** In-package: `src/rbtr/tests/`. The
 pi-rbtr tests live at `packages/pi-rbtr/tests/`. They exercise the

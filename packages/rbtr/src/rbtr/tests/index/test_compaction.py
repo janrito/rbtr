@@ -25,6 +25,7 @@ from rbtr.config import config
 from rbtr.daemon.handlers import GcHandler
 from rbtr.daemon.messages import GcRequest, GcResponse
 from rbtr.domain.models import GcMode, SnapshotRef
+from rbtr.index.activity import Activity
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
 
@@ -76,7 +77,7 @@ def calculate_retry_backoff_{m * 40 + i}(attempt):
     index = Index.from_config(writable=True)
     build_index(fake_repo, str(first), index)
     build_index(fake_repo, str(head), index)
-    GcHandler(index)(GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, compact=False))
+    GcHandler(index, Activity())(GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, compact=False))
     index.close()
     # Reopen so the delete is checkpointed in a separate pass, as across
     # daemon restarts.
@@ -105,7 +106,7 @@ def test_gc_compaction_respects_flag(
     before_count = ci.index.chunk_counts_for_snapshot(at=ci.ref).total
 
     request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=scenario.compact)
-    GcHandler(ci.index)(request)
+    GcHandler(ci.index, Activity())(request)
 
     assert ci.index.chunk_counts_for_snapshot(at=ci.ref).total == before_count
     if scenario.expect_shrink:
@@ -117,7 +118,7 @@ def test_gc_compaction_respects_flag(
 def test_gc_reports_size_change_when_compacting(churned_index: ChurnedIndex) -> None:
     """A compacting gc reports the on-disk footprint before and after."""
     ci = churned_index
-    response = GcHandler(ci.index)(
+    response = GcHandler(ci.index, Activity())(
         GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
     )
     assert response.size_before_bytes > 0
@@ -138,7 +139,7 @@ def test_fts_index_survives_compaction(churned_index: ChurnedIndex) -> None:
     """
     ci = churned_index
     request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
-    GcHandler(ci.index)(request)
+    GcHandler(ci.index, Activity())(request)
 
     hits = ci.index.fulltext_matches(ci.query, within=[ci.ref], top_k=5)
     assert len(hits) > 0, "search returned nothing after compaction"
@@ -162,7 +163,7 @@ def test_gc_compaction_failure_is_non_fatal(
     mocker.patch("rbtr.index.store.Store._attach", side_effect=OSError("disk full"))
 
     request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
-    response = GcHandler(ci.index)(request)
+    response = GcHandler(ci.index, Activity())(request)
 
     assert isinstance(response, GcResponse)  # swallowed, not raised
     assert ci.index.disk_size_bytes() == before_size  # rewrite did not take effect
@@ -211,7 +212,7 @@ def test_search_survives_concurrent_compaction(churned_index: ChurnedIndex) -> N
     try:
         for _ in range(3):
             request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
-            GcHandler(ci.index)(request)
+            GcHandler(ci.index, Activity())(request)
     finally:
         stop.set()
         for t in threads:

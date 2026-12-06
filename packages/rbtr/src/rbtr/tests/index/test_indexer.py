@@ -13,6 +13,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from rbtr.git import normalise_repo_path
+from rbtr.index.activity import Activity
 from rbtr.index.index import Index
 from rbtr.index.indexer import Indexer
 
@@ -127,6 +128,7 @@ def running_indexer(
 @pytest.mark.parametrize("stopped", [False, True])
 def test_initial_work_keeps_its_borrowed_index_open(
     indexer: Indexer,
+    indexer_activity: Activity,
     indexer_loop: asyncio.AbstractEventLoop,
     index_for_indexer: Index,
     git_repo: pygit2.Repository,
@@ -146,7 +148,7 @@ def test_initial_work_keeps_its_borrowed_index_open(
         counts = index_for_indexer.chunk_counts_for_snapshot(at=at)
         assert counts.total > 0
         assert counts.unembedded == 0
-    assert indexer.snapshot() == []
+    assert indexer_activity.running() == []
 
 
 def test_a_wake_racing_startup_runs_stored_work(

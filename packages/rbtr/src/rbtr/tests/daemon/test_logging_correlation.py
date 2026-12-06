@@ -15,8 +15,9 @@ from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import DaemonConfigRequest, StatusRequest, WatchRequest
 from rbtr.daemon.server import Daemon
+from rbtr.domain.models import BuildWork, EmbedWork
 from rbtr.index.index import Index
-from rbtr.index.indexer import BuildJob, EmbedJob, Indexer
+from rbtr.index.indexer import Indexer
 
 from .conftest import serving
 
@@ -112,14 +113,14 @@ def selection_released() -> Generator[threading.Event]:
 
 @pytest.fixture
 def held_selection(selection_released: threading.Event, mocker: MockerFixture) -> None:
-    select = Indexer.next_job
+    select = Indexer.next_work
 
-    def next_job(service: Indexer) -> BuildJob | EmbedJob | None:
-        job = select(service)
+    def next_work(service: Indexer) -> BuildWork | EmbedWork | None:
+        work = select(service)
         assert selection_released.wait(20), "selection was not released"
-        return job
+        return work
 
-    mocker.patch.object(Indexer, "next_job", next_job)
+    mocker.patch.object(Indexer, "next_work", next_work)
 
 
 def test_watched_ref_build_is_observable(

@@ -16,17 +16,15 @@ from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import WatchRequest
 from rbtr.daemon.server import Daemon
+from rbtr.index.activity import Activity
 from rbtr.index.index import Index
-from rbtr.index.indexer import Indexer, IndexerOutput
+from rbtr.index.indexer import Indexer
 
 from .conftest import serving
 
 
 @pytest.fixture
 def service(empty_index: Index, indexer_loop: asyncio.AbstractEventLoop) -> Indexer:
-    async def output(_event: IndexerOutput) -> None:
-        pass
-
     async def build() -> Indexer:
         return Indexer(
             empty_index,
@@ -34,7 +32,7 @@ def service(empty_index: Index, indexer_loop: asyncio.AbstractEventLoop) -> Inde
             gpu_lock=asyncio.Lock(),
             write_sem=asyncio.Semaphore(1),
             stop=threading.Event(),
-            on_output=output,
+            activity=Activity(),
         )
 
     return asyncio.run_coroutine_threadsafe(build(), indexer_loop).result(timeout=10)

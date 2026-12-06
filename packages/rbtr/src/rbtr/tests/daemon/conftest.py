@@ -36,7 +36,7 @@ from rbtr.domain.models import EveryRepoGcMode, GcCounts, GcMode, IndexResult, R
 from rbtr.index.build import build_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
-from rbtr.index.progress import ProgressCallback, RepoProgressCallback
+from rbtr.index.progress import ProgressCallback
 
 from ..conftest import make_commit
 
@@ -144,9 +144,9 @@ def held_gc(
         mode: EveryRepoGcMode,
         dry_run: bool,
         compact: bool = False,
-        on_progress: RepoProgressCallback,
+        on_progress: ProgressCallback,
     ) -> tuple[GcCounts, int]:
-        on_progress(fake_repo, 1, 2)
+        on_progress("collecting", 1, 2)
         gc_started.set()
         if not gc_released.wait(20):
             msg = "gc was not released"

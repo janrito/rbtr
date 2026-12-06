@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import threading
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -46,7 +46,7 @@ from rbtr.index import maintenance
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
 from rbtr.index.indexer import Indexer
-from rbtr.index.progress import RepoProgressCallback
+from rbtr.index.progress import ProgressCallback
 from rbtr.languages import extract
 from rbtr.tests.conftest import StubModel
 
@@ -219,15 +219,16 @@ def case_shutdown_during_maintenance(
     cleanup_seen: list[bool] = []
     loop_seen: Future[asyncio.AbstractEventLoop] = Future()
     submit = asyncio.run_coroutine_threadsafe
+    to_thread = asyncio.to_thread
 
-    def capture[Result](
-        coroutine: Coroutine[None, None, Result], loop: asyncio.AbstractEventLoop
-    ) -> Future[Result]:
+    async def capture[**Params, Result](
+        function: Callable[Params, Result], /, *args: Params.args, **kwargs: Params.kwargs
+    ) -> Result:
         if not loop_seen.done():
-            loop_seen.set_result(loop)
-        return submit(coroutine, loop)
+            loop_seen.set_result(asyncio.get_running_loop())
+        return await to_thread(function, *args, **kwargs)
 
-    def work(index: Index, *, now: datetime, on_progress: RepoProgressCallback) -> None:
+    def work(index: Index, *, now: datetime, on_progress: ProgressCallback) -> None:
         write_started.set()
         assert write_released.wait(20), "maintenance was not released"
         maintenance.run_maintenance(index, now=now, on_progress=on_progress)
@@ -238,7 +239,7 @@ def case_shutdown_during_maintenance(
         for _ in range(4):
             await asyncio.sleep(0)
 
-    mocker.patch.object(asyncio, "run_coroutine_threadsafe", side_effect=capture)
+    mocker.patch.object(asyncio, "to_thread", side_effect=capture)
     mocker.patch("rbtr.index.indexer.run_maintenance", side_effect=work)
 
     def stop() -> None:
@@ -262,7 +263,7 @@ def case_job_worker_fails(
     server = Daemon(
         runtime_dir, index=empty_index, idle_poll_interval=60.0, busy_poll_interval=60.0
     )
-    mocker.patch.object(Indexer, "next_job", side_effect=RuntimeError("unexpected"))
+    mocker.patch.object(Indexer, "next_work", side_effect=RuntimeError("unexpected"))
     # The worker looks for its first job as it starts, so nothing else is needed.
     return StopScenario(
         server=server, stop=lambda: None, raised=["unexpected"], logged=["task_failed"]
@@ -274,15 +275,15 @@ def case_rejected_watch_does_not_wake_worker(
 ) -> StopScenario:
     server = Daemon(runtime_dir, empty_index, idle_poll_interval=60.0)
     initial_selection = threading.Event()
-    select = Indexer.next_job
+    select = Indexer.next_work
 
-    def next_job(service: Indexer) -> None:
+    def next_work(service: Indexer) -> None:
         if initial_selection.is_set():
             raise RuntimeError("unexpected")
         assert select(service) is None
         initial_selection.set()
 
-    mocker.patch.object(Indexer, "next_job", next_job)
+    mocker.patch.object(Indexer, "next_work", next_work)
 
     def stop() -> None:
         assert initial_selection.wait(10), "initial empty selection did not finish"

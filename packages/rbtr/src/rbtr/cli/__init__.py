@@ -39,6 +39,7 @@ from pydantic_settings import (
 from rich_argparse import RichHelpFormatter
 
 from rbtr.cli.output import (
+    draw_progress,
     emit,
     fail,
     print_banner,
@@ -46,7 +47,6 @@ from rbtr.cli.output import (
     print_json_schema,
     progress_reporter,
     reject_arguments,
-    stderr_track,
 )
 from rbtr.config import Config, WeightTriple, config
 from rbtr.daemon import handlers
@@ -120,6 +120,7 @@ from rbtr.daemon.status import DaemonStatusReport, uptime_seconds as _uptime_sec
 from rbtr.domain.models import ChunkKind, GcMode, Scope
 from rbtr.errors import ExitCode, IndexLockedError, IndexNotBuiltError, RbtrError
 from rbtr.git import HEAD_REF, normalise_repo_path, resolve_ref
+from rbtr.index.activity import Activity
 from rbtr.index.build import build_index
 from rbtr.index.embed import embed_index
 from rbtr.index.embeddings import Embedder
@@ -371,7 +372,7 @@ class Watch(BaseModel):
         resolved_refs: list[str],
     ) -> None:
         """Run indexing inline (blocking)."""
-        index = Index.from_config(writable=True)
+        index = open_writable_index()
         # Refuse to rebuild languages whose plugin isn't loaded -- that
         # would re-extract raw chunks and churn embeddings -- unless the
         # caller overrides with --allow-missing-plugins.
@@ -479,7 +480,7 @@ class Unwatch(BaseModel):
             )
         resp = try_daemon(request) if self.daemon else None
         if resp is None:
-            index = Index.from_config(writable=True)
+            index = open_writable_index()
             try:
                 match request:
                     case UnwatchStaleAllRequest():
@@ -536,7 +537,7 @@ class Forget(BaseModel):
         )
         resp = try_daemon(request) if self.daemon else None
         if resp is None:
-            index = Index.from_config(writable=True)
+            index = open_writable_index()
             try:
                 resp = (
                     ForgetStaleHandler(index)(request)
@@ -869,9 +870,9 @@ class Status(BaseModel):
                 try:
                     match request:
                         case StatusAllRequest():
-                            emit(StatusAllHandler(index)(request))
+                            emit(StatusAllHandler(index, Activity())(request))
                         case StatusRequest():
-                            emit(StatusHandler(index)(request))
+                            emit(StatusHandler(index, Activity())(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -967,7 +968,7 @@ class Gc(BaseModel):
             case None:
                 # No daemon: this process holds DuckDB's exclusive lock, so
                 # compaction's connection swap is safe here.
-                index = Index.from_config(writable=True)
+                index = open_writable_index()
 
                 try:
                     self._run_inline(request, index)
@@ -988,9 +989,23 @@ class Gc(BaseModel):
         """
         match request:
             case GcRequest():
-                emit(GcHandler(index)(request))
+                emit(GcHandler(index, Activity())(request))
             case GcAllRequest():
-                emit(GcAllHandler(index, track=stderr_track)(request))
+                with progress_reporter("Collecting repos") as (on_repo,):
+                    activity = Activity(report=lambda event: draw_progress(on_repo, event))
+                    emit(GcAllHandler(index, activity)(request))
+
+
+def open_writable_index() -> Index:
+    """The index, writable, with its waiting files migrated under a bar on stderr."""
+    index = Index.from_config(writable=True, migrate=Migrate.LATER)
+    try:
+        with progress_reporter("Migrating index files") as (on_migrated,):
+            index.migrate(lambda _phase, done, total: on_migrated(done, total))
+    except BaseException:
+        index.close()
+        raise
+    return index
 
 
 def reply_kind_by_request_kind() -> dict[str, str]:

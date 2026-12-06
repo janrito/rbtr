@@ -42,7 +42,7 @@ from rbtr.git import (
     worktree_tree_sha,
 )
 from rbtr.index.index import Index
-from rbtr.index.progress import RepoProgressCallback, _noop_repo_progress
+from rbtr.index.progress import ProgressCallback, _noop_progress
 
 log = structlog.get_logger(__name__)
 
@@ -53,7 +53,7 @@ def run_gc_all(
     mode: EveryRepoGcMode,
     dry_run: bool,
     compact: bool = False,
-    on_progress: RepoProgressCallback = _noop_repo_progress,
+    on_progress: ProgressCallback = _noop_progress,
 ) -> tuple[GcCounts, int]:
     """Run `run_gc` over every registered repo; sum counts, count repos.
 
@@ -64,8 +64,9 @@ def run_gc_all(
     counts and the number of repos actually collected (skipped ones
     excluded).
 
-    `on_progress` is called with each repo as it is collected, so a pass
-    over many repos can be watched rather than waited on.
+    `on_progress` is called with `("collecting", done, total)` as each repo
+    is collected, so a pass over many repos can be watched rather than
+    waited on.
 
     A repo whose path no longer resolves (a removed worktree/clone) is
     **skipped** with a hint, never purged — forgetting it is a separate,
@@ -82,7 +83,7 @@ def run_gc_all(
         # Never compact per repo: a project's checkouts share its file, so
         # each file is rewritten once, after every repo's deletes commit.
         total = total + run_gc(index, repo.repo_path, mode=mode, refs=[], dry_run=dry_run)
-        on_progress(repo.repo_path, collected, len(live))
+        on_progress("collecting", collected, len(live))
     if compact and not dry_run:
         index.compact_all()
     return total, len(live)

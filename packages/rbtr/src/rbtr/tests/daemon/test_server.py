@@ -7,6 +7,7 @@ send → dispatch → respond path through the actual ZMQ socket.
 from __future__ import annotations
 
 import asyncio
+import errno
 import threading
 import time
 from collections.abc import Generator
@@ -17,6 +18,7 @@ import duckdb
 import pytest
 import structlog
 import zmq
+import zmq.asyncio
 from pytest_cases import parametrize_with_cases
 from pytest_mock import MockerFixture
 
@@ -33,12 +35,14 @@ from rbtr.daemon.messages import (
     GcAllRequest,
     GcEndedNotification,
     GcRequest,
+    GcResponse,
     IndexState,
     ListSymbolsRequest,
     Notification,
     OkResponse,
     ProgressNotification,
     ReadSymbolRequest,
+    ReadyNotification,
     Request,
     SearchAllRequest,
     SearchRequest,
@@ -55,14 +59,14 @@ from rbtr.daemon.messages import (
     response_adapter,
 )
 from rbtr.daemon.server import Daemon
-from rbtr.domain.models import CollectWork, EmbedWork, GcMode, MigrateWork
+from rbtr.domain.models import BuildWork, CollectWork, EmbedWork, GcMode, MigrateWork
 from rbtr.errors import DaemonBusyError, RbtrError
 from rbtr.index.build import build_index
 from rbtr.index.constants import SCHEMA_VERSION
 from rbtr.index.embeddings import Embedder, EmbedResult
 from rbtr.index.index import Index
 from rbtr.index.migrations import Migrate
-from rbtr.index.progress import ProgressCallback, RepoProgressCallback
+from rbtr.index.progress import ProgressCallback
 from rbtr.tests.daemon.cases_server import MalformedMessage, StopScenario
 
 from .conftest import serving, subscribed
@@ -165,6 +169,38 @@ def test_gc_publishes_its_start_progress_and_end(running_daemon: Daemon, fake_re
     ]
 
 
+def test_a_build_publishes_its_start_before_its_progress(
+    running_daemon: Daemon, fake_repo: str, second_repo: str
+) -> None:
+    """Every tracked job publishes its start, so a build is seen as soon as it is selected."""
+    with subscribed(running_daemon, fake_repo) as sub:
+        with DaemonClient(running_daemon.runtime_dir) as client:
+            client.send(WatchRequest(repo_path=second_repo))
+        phases: list[str] = []
+        while sub.poll(5000):
+            match notification_adapter.validate_json(sub.recv()):
+                case ProgressNotification(work=BuildWork(repo_path=repo), phase=phase) if (
+                    repo == second_repo
+                ):
+                    phases.append(phase)
+                case ReadyNotification(repo_path=repo) if repo == second_repo:
+                    break
+
+    assert phases[0] == "starting"
+    assert len(phases) > 1
+
+
+def test_a_notification_that_cannot_be_sent_leaves_the_work_it_reports(
+    running_daemon: Daemon, mocker: MockerFixture
+) -> None:
+    """Publishing is the loop's; a failed send is logged there, and the gc it reports still replies."""
+    mocker.patch.object(zmq.asyncio.Socket, "send", side_effect=zmq.ZMQError(errno.EIO))
+    with DaemonClient(running_daemon.runtime_dir) as client:
+        reply = client.send(GcAllRequest(mode=GcMode.WATCHED, dry_run=True))
+
+    assert isinstance(reply, GcResponse)
+
+
 @pytest.mark.usefixtures("held_gc")
 def test_status_lists_a_running_gc_for_every_repository(
     running_daemon: Daemon,
@@ -209,8 +245,8 @@ def test_status_lists_the_gc_maintenance_runs(
 ) -> None:
     """Maintenance's gc is tracked as a request's is, so status lists it while it runs."""
 
-    def maintain(index: Index, *, now: datetime, on_progress: RepoProgressCallback) -> None:
-        on_progress(fake_repo, 1, 2)
+    def maintain(index: Index, *, now: datetime, on_progress: ProgressCallback) -> None:
+        on_progress("collecting", 1, 2)
         gc_started.set()
         assert gc_released.wait(20), "maintenance was not released"
 

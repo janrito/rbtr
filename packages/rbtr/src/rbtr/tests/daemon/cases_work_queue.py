@@ -1,7 +1,7 @@
 """Cases for which job the daemon picks up next.
 
 Scenarios describe what is indexed and what is embedded; the test
-asserts which embed job `_find_next_job` hands back, naming `None`
+asserts which embed job `next_work` hands back, naming `None`
 when the answer is that no job is due.
 """
 
@@ -28,7 +28,7 @@ class BuiltSnapshot:
 
 
 @dataclass(frozen=True)
-class NextJobScenario:
+class NextWorkScenario:
     """Snapshots to build, and the label of the one the embed job should name.
 
     `expected_ref` of `None` means no job at all is due.
@@ -38,32 +38,32 @@ class NextJobScenario:
     expected_ref: str | None
 
 
-@case(tags=["next_job"])
-def case_an_unembedded_snapshot_yields_an_embed_job() -> NextJobScenario:
+@case(tags=["next_work"])
+def case_an_unembedded_snapshot_yields_an_embed_job() -> NextWorkScenario:
     """Indexed, chunks written, no vectors yet — the plain case."""
-    return NextJobScenario(
+    return NextWorkScenario(
         snapshots=[BuiltSnapshot("a", "sha1")],
         expected_ref="sha1",
     )
 
 
-@case(tags=["next_job"])
-def case_a_fully_embedded_snapshot_yields_no_job() -> NextJobScenario:
+@case(tags=["next_work"])
+def case_a_fully_embedded_snapshot_yields_no_job() -> NextWorkScenario:
     """Every chunk already carries a vector."""
-    return NextJobScenario(
+    return NextWorkScenario(
         snapshots=[BuiltSnapshot("a", "sha1", embedded=True)],
         expected_ref=None,
     )
 
 
-@case(tags=["next_job"])
-def case_the_most_recently_indexed_wins_across_repos() -> NextJobScenario:
+@case(tags=["next_work"])
+def case_the_most_recently_indexed_wins_across_repos() -> NextWorkScenario:
     """The most recently indexed snapshot wins, whichever repo holds it.
 
     So a build you just ran is embedded next, ahead of an older backlog
     in a repo that happens to have been registered first.
     """
-    return NextJobScenario(
+    return NextWorkScenario(
         snapshots=[
             BuiltSnapshot("a", "older"),
             BuiltSnapshot("b", "newer"),

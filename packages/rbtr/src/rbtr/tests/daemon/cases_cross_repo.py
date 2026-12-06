@@ -26,6 +26,7 @@ from rbtr.daemon.messages import (
     StatusRequest,
     StatusResponse,
 )
+from rbtr.index.activity import Activity
 from rbtr.index.index import Index
 
 
@@ -48,7 +49,7 @@ def case_workspace() -> ScopeScenario:
         search=lambda index, path: SearchHandler(index)(
             SearchRequest(repo_path=path, query="load")
         ),
-        status=lambda index, path: StatusHandler(index)(StatusRequest(repo_path=path)),
+        status=lambda index, path: StatusHandler(index, Activity())(StatusRequest(repo_path=path)),
         expected_repos=frozenset({1}),
         attributed=False,
     )
@@ -59,7 +60,7 @@ def case_all() -> ScopeScenario:
     """Every indexed repo, attributed by path."""
     return ScopeScenario(
         search=lambda index, _path: SearchAllHandler(index)(SearchAllRequest(query="load")),
-        status=lambda index, _path: StatusAllHandler(index)(StatusAllRequest()),
+        status=lambda index, _path: StatusAllHandler(index, Activity())(StatusAllRequest()),
         expected_repos=frozenset({1, 2}),
         attributed=True,
     )

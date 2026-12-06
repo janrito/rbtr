@@ -19,13 +19,13 @@ from rbtr.config import config
 from rbtr.domain.models import GcMode
 from rbtr.index.gc import run_gc_all
 from rbtr.index.index import Index
-from rbtr.index.progress import RepoProgressCallback
+from rbtr.index.progress import ProgressCallback
 from rbtr.index.watch import forget_missing_repos, remove_stale_refs
 
 log = structlog.get_logger(__name__)
 
 
-def run_maintenance(index: Index, *, now: datetime, on_progress: RepoProgressCallback) -> None:
+def run_maintenance(index: Index, *, now: datetime, on_progress: ProgressCallback) -> None:
     """Run one maintenance pass over the whole index; log what it did.
 
     *now* is when the pass runs, the time a checkout found missing is

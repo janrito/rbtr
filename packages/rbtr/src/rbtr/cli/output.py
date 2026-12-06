@@ -54,8 +54,7 @@ from rbtr.daemon.messages import (
 from rbtr.daemon.status import DaemonStatusReport
 from rbtr.domain.models import BuildWork, ChangeKind, CollectWork, EmbedWork, MigrateWork
 from rbtr.errors import ExitCode, RbtrError
-from rbtr.index.indexer import CollectJob, MigrateJob
-from rbtr.index.progress import ProgressCallback as PhaseProgressCallback
+from rbtr.index.activity import ActivityEvent, WorkProgress
 
 # Shared change vocabulary with the pi/TUI renderer: sigil + rich
 # style per change kind, and the added→modified→removed order.
@@ -210,11 +209,10 @@ def progress_reporter(*labels: str) -> Iterator[list[ProgressCallback]]:
         yield [_make_progress_callback(progress, tid) for tid in task_ids]
 
 
-@contextmanager
-def stderr_track(_job: CollectJob | MigrateJob, phase: str) -> Iterator[PhaseProgressCallback]:
-    """A `Track` that draws *phase*'s progress as a bar on stderr."""
-    with progress_reporter(phase.capitalize()) as (on_progress,):
-        yield lambda _phase, done, total: on_progress(done, total)
+def draw_progress(bar: ProgressCallback, event: ActivityEvent) -> None:
+    """Draw *event* on *bar* when it reports the progress of running work."""
+    if isinstance(event, WorkProgress):
+        bar(event.current, event.total)
 
 
 def _short_path(file_path: str) -> str:

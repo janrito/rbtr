@@ -65,6 +65,7 @@ from rbtr.domain.models import (
     RefSource,
 )
 from rbtr.git import normalise_repo_path
+from rbtr.index.activity import Activity
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
 from rbtr.index.progress import ProgressCallback
@@ -107,7 +108,7 @@ def test_gc_all_accepts_a_retention_every_repo_can_answer(
 ) -> None:
     """Both retentions are expressed in each repo's own terms — its HEAD,
     its watch set — so either can be applied to every repo at once."""
-    resp = GcAllHandler(index)(GcAllRequest(mode=mode))
+    resp = GcAllHandler(index, Activity())(GcAllRequest(mode=mode))
 
     assert resp.repos_collected == 0  # nothing registered, but not refused
 
@@ -509,9 +510,9 @@ def test_status_reports_what_the_index_holds(scenario: IndexStateScenario) -> No
     """The index missing, the repo missing from it, and the read ref missing from the repo are told apart."""
     match scenario.request:
         case StatusAllRequest():
-            resp = StatusAllHandler(scenario.index)(scenario.request)
+            resp = StatusAllHandler(scenario.index, Activity())(scenario.request)
         case StatusRequest():
-            resp = StatusHandler(scenario.index)(scenario.request)
+            resp = StatusHandler(scenario.index, Activity())(scenario.request)
     assert resp.state is scenario.expected
 
 
@@ -559,7 +560,7 @@ def test_status_reports_watch_set_states(seeded_index: Index, fake_repo: str) ->
     pending_sha = "0" * 40  # a bare SHA: resolves to itself, never indexed
     with seeded_index.session(repo) as ws:
         ws.add_watched_refs(["main", pending_sha, "nonexistent-branch"])
-    resp = StatusHandler(seeded_index)(StatusRequest(repo_path=fake_repo))
+    resp = StatusHandler(seeded_index, Activity())(StatusRequest(repo_path=fake_repo))
     watched = {w.ref: w for w in resp.watched}
     assert watched["main"].indexed is True  # resolves to the indexed HEAD
     assert watched[pending_sha].indexed is False
