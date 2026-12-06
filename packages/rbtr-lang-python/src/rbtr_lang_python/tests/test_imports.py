@@ -10,6 +10,12 @@
   `packages/*/src` layout by its full path suffix.
 - `suffix-in-two-packages`: A full path suffix two packages share is
   ambiguous, so it reaches neither.
+- `package-roots`: A directory holding `__init__.py` is a package, and the
+  parent of the outermost one an import root, so `from pkg import make`
+  reaches `packages/a/src/pkg/__init__.py`.
+- `package-roots-in-two-fixtures`: Of two roots holding the module, the one
+  above the importing file wins; from elsewhere the import is ambiguous and
+  reaches neither.
 - `imports-that-reach-nothing`: Imports whose module the repository does not
   hold reach nothing.
 - `import-with-no-module`: An import its extractor records nothing for
@@ -97,6 +103,28 @@ an import names one of them, which matches no chunk's name",
                 ("packages/b/src/core/models.py", "Model"): set(),
             },
             id="suffix-in-two-packages",
+        ),
+        pytest.param(
+            "package-roots",
+            {
+                ("packages/a/src/pkg/__init__.py", "make"): {
+                    ("app/main.py", "from pkg import make", "imports")
+                },
+                ("packages/a/src/pkg/sub.py", "helper"): {
+                    ("app/main.py", "from pkg.sub import helper", "imports")
+                },
+            },
+            id="package-roots",
+        ),
+        pytest.param(
+            "package-roots-in-two-fixtures",
+            {
+                ("fixtures/one/pkg/__init__.py", "make"): {
+                    ("fixtures/one/use.py", "from pkg import make", "imports")
+                },
+                ("fixtures/two/pkg/__init__.py", "make"): set(),
+            },
+            id="package-roots-in-two-fixtures",
         ),
         pytest.param(
             "imports-that-reach-nothing",

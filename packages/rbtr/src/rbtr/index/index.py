@@ -624,6 +624,7 @@ class Index:
                             "language",
                             attempt=pl.lit(0),
                             path="module",
+                            importer_path=pl.lit(""),
                             importer_extension=pl.lit(""),
                         )
                         .pipe(ModulePathRow.validate, cast=True),

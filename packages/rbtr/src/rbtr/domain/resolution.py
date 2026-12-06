@@ -63,6 +63,26 @@ def under_root() -> pl.Expr:
     )
 
 
+def above_importer() -> pl.Expr:
+    """Whether a derived `root` is a directory above the importing file (`importer_path`)."""
+    return (pl.col("root") == "") | pl.col("importer_path").str.starts_with(pl.col("root") + "/")
+
+
+def derived_root_order() -> pl.Expr:
+    """A derived root's place after the declared ones, per lookup attempt.
+
+    The roots above the importing file come first, nearest first; every
+    other comes after them all, in one shared place.
+    """
+    key = ["lookup", "attempt"]
+    nearest_first = pl.col("root").str.len_chars().rank("dense", descending=True)
+    return (
+        pl.when("above")
+        .then(nearest_first.over(*key, "above").cast(pl.Int64) - 1)
+        .otherwise(pl.len().over(key).cast(pl.Int64))
+    )
+
+
 def importer_preference() -> pl.Expr:
     """Rank a candidate file: 0 for the referring file's extension, 1 for another of its language's, else 2."""
     extension = path_extension(pl.col("target_path"))
@@ -87,7 +107,11 @@ def module_files(
 
     1. Under each source root in turn: as written, with an extension, or as
        a directory's index file. The first root that holds one wins; within
-       it, as written beats an extension beats an index file.
+       it, as written beats an extension beats an index file. After the
+       declared `source_roots` come the roots a dotted language's index files
+       derive from *repo_files* (the parent of each outermost package): those above
+       the importing file, nearest first, then the others, where two holding
+       the module are ambiguous and name nothing.
     2. Otherwise, as a full-path suffix of two or more segments anywhere.
        Candidates with different paths are ambiguous and name nothing.
     3. Otherwise, for a language whose package is its directory, every file
@@ -117,12 +141,52 @@ def module_files(
     attempts = attempts.join(rewritten, on=key, how="left").with_columns(
         resolved=rewritten_module()
     )
-    rooted = (
+    # In a dotted language a directory holding one of its index files is a
+    # package (Python's `__init__.py`); the parent of each outermost package is
+    # a derived root, tried only for a module starting with its package's name.
+    packages = (
+        resolutions.filter(pl.col("module_style") == ModuleStyle.DOTTED)
+        .select("language", marker=pl.col("index_files"))
+        .explode("marker")
+        .drop_nulls("marker")
+        .join(
+            paths.select(
+                marker=path_name(pl.col("target_path")),
+                directory=parent_directory(pl.col("target_path")),
+            ),
+            on="marker",
+        )
+        .select("language", "directory")
+        .unique()
+    )
+    derived_roots = (
+        packages.with_columns(parent=parent_directory(pl.col("directory")))
+        .join(packages.rename({"directory": "parent"}), on=["language", "parent"], how="anti")
+        .select(
+            "language",
+            root=pl.col("parent").fill_null(""),
+            head=path_name(pl.col("directory")),
+        )
+        .unique()
+    )
+    declared = (
         attempts.with_columns(root_order=pl.int_ranges(0, pl.col("source_roots").list.len()))
         .explode("source_roots", "root_order")
-        .with_columns(base=under_root())
+        .with_columns(outside=pl.lit(False))
     )
-    candidate = [*key, "root_order"]
+    derived = (
+        attempts.with_columns(head=pl.col("resolved").str.split("/").list.first())
+        .join(derived_roots, on=["language", "head"])
+        .with_columns(above=above_importer())
+        .with_columns(
+            root_order=pl.col("source_roots").list.len().cast(pl.Int64) + derived_root_order(),
+            outside=~pl.col("above"),
+            source_roots="root",
+        )
+        .select(declared.columns)
+    )
+    rooted = pl.concat([declared, derived]).with_columns(base=under_root())
+    candidate = [*key, "root_order", "outside", "source_roots"]
     in_roots = (
         pl.concat(
             [
@@ -157,6 +221,10 @@ def module_files(
             ]
         )
         .join(paths, on="target_path")
+        # The first root that holds one wins; of the derived roots outside the
+        # importing file's, two holding it are ambiguous and name nothing.
+        .filter(pl.col("root_order") == pl.col("root_order").min().over(key))
+        .filter(~pl.col("outside") | (pl.col("source_roots").n_unique().over(key) == 1))
         .with_columns(preference=importer_preference())
         .sort("root_order", "tier", "preference", "position")
         .unique(key, keep="first")
@@ -355,6 +423,7 @@ def resolved_files(
         "attempt",
         "language",
         "path",
+        importer_path="source_path",
         importer_extension=path_extension(pl.col("source_path")),
     ).pipe(ModulePathRow.validate, cast=True)
     by_module = (

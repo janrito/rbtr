@@ -509,13 +509,19 @@ then as a *suffix* of a candidate file path (so `rbtr.index.index` →
 directory. A `ModuleStyle.PATH` reference found nowhere from the root is tried beside
 the importing file: `@import "b.css"` in `css/a.css` means `css/b.css`, and the root
 comes first so a reference that already resolves keeps the file it resolved to. Source
-roots are tried in the order the plugin declares them. When two candidates differ only
-by extension, the importer's own extension wins, then another of its language's, then
-the first in the language's compiled extension list. A suffix that matches files in
-different directories is ambiguous and resolves to nothing. A file resolves to itself
-only for a reference that names that file and something in it (`#usage`, or
-`guide.md#usage` in `guide.md`): `from . import x` in an `__init__.py` reaches it
-through its directory's stand-in, which names the directory, not the file.
+roots are tried in the order the plugin declares them. A dotted language also derives
+roots from the repository's files: a directory holding one of its index files (Python's
+`__init__.py`) is a package, and the parent of each outermost package is a root, tried
+for a module that starts with one of its packages' names. The roots above the importing
+file come first, nearest first, as a test runner or a `src` layout puts them on the
+import path; another root is used only when it alone holds the module, so two fixtures
+each holding a `pkg` reach their own from inside and neither from elsewhere. When two
+candidates differ only by extension, the importer's own extension wins, then another of
+its language's, then the first in the language's compiled extension list. A suffix that
+matches files in different directories is ambiguous and resolves to nothing. A file
+resolves to itself only for a reference that names that file and something in it
+(`#usage`, or `guide.md#usage` in `guide.md`): `from . import x` in an `__init__.py`
+reaches it through its directory's stand-in, which names the directory, not the file.
 
 Some references name a directory rather than a file. Where the
 language names a directory's stand-in — `__init__.py`,

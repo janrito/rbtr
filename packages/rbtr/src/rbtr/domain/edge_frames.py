@@ -133,14 +133,15 @@ class ModulePathRow(dy.Schema):
     """One attempt of a module lookup: a path, looked up by one language's resolution.
 
     A lookup's attempts are tried in order and the first that finds a file
-    wins. `importer_extension` is the referring file's extension, empty
-    when nothing refers.
+    wins. `importer_path` is the referring file's path and
+    `importer_extension` its extension, both empty when nothing refers.
     """
 
     lookup = dy.UInt32(nullable=False)
     attempt = dy.UInt32(nullable=False)
     language = dy.String(nullable=False)
     path = dy.String(nullable=False)
+    importer_path = dy.String(nullable=False)
     importer_extension = dy.String(nullable=False)
 
 
