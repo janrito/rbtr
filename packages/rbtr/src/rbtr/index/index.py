@@ -42,7 +42,7 @@ from rbtr.errors import (
     RepoNotFoundError,
 )
 from rbtr.index import load_sql
-from rbtr.index.db import registered_views
+from rbtr.index.db import frame_of, registered_views
 from rbtr.index.migrations import Migrate
 from rbtr.index.progress import ProgressCallback, _noop_progress
 from rbtr.index.results import (
@@ -327,8 +327,8 @@ class Index:
         repo_id = repo.repo_id if repo is not None else None
         params = {"repo_id": repo_id, "snapshot_sha": snapshot_sha}
 
-        def count(cur: duckdb.DuckDBPyConnection) -> pl.DataFrame:
-            return cur.sql(CHUNK_COUNTS_BY_SNAPSHOT_SQL, params=params).pl()
+        def count(cur: duckdb.DuckDBPyConnection) -> dy.DataFrame[SnapshotCountsRow]:
+            return frame_of(cur.sql(CHUNK_COUNTS_BY_SNAPSHOT_SQL, params=params), SnapshotCountsRow)
 
         if repo is None:
             frames = self._store.each_file(count)
@@ -351,7 +351,9 @@ class Index:
         is left out.
         """
         frame = validated_concat(
-            self._store.each_file(lambda cur: cur.sql(SNAPSHOTS_TO_EMBED_SQL).pl()),
+            self._store.each_file(
+                lambda cur: frame_of(cur.sql(SNAPSHOTS_TO_EMBED_SQL), IndexedSnapshotRow)
+            ),
             IndexedSnapshotRow,
         ).sort(["indexed_at", "snapshot_sha"], descending=[True, False])
         repos = {r.repo_id: r for r in self._store.repos()}
@@ -405,11 +407,7 @@ class Index:
             self._store.read(self._store.project_file(at.repo)) as read,
             registered_views(read, _chunk_ids=chunk_ids_view(chunk_ids)) as cur,
         ):
-            return (
-                cur.sql(GET_CHUNKS_BY_ID_SQL, params=params)
-                .pl()
-                .pipe(ChunkResultRow.validate, cast=True)
-            )
+            return frame_of(cur.sql(GET_CHUNKS_BY_ID_SQL, params=params), ChunkResultRow)
 
     def distinct_chunk_languages(self) -> set[str]:
         """Return every real language present in any project's file.
@@ -443,9 +441,7 @@ class Index:
             "name": name,
         }
         with self._store.read(self._store.project_file(at.repo)) as cur:
-            return (
-                cur.sql(GET_CHUNKS_SQL, params=params).pl().pipe(ChunkResultRow.validate, cast=True)
-            )
+            return frame_of(cur.sql(GET_CHUNKS_SQL, params=params), ChunkResultRow)
 
     def inbound_refs(
         self, target_ids: list[str], *, at: SnapshotRef
@@ -461,10 +457,8 @@ class Index:
             self._store.read(self._store.project_file(at.repo)) as read,
             registered_views(read, _snapshot_refs=snapshot_refs_view([at])) as cur,
         ):
-            return (
-                cur.sql(INBOUND_REFS_SQL, params={"target_ids": target_ids})
-                .pl()
-                .pipe(InboundRefResultRow.validate, cast=True)
+            return frame_of(
+                cur.sql(INBOUND_REFS_SQL, params={"target_ids": target_ids}), InboundRefResultRow
             )
 
     def edges(
@@ -482,7 +476,9 @@ class Index:
             "target_id": target_id,
             "kind": kind_val,
         }
-        return validated_concat(self._read_each_file(within, GET_EDGES_SQL, params), EdgeResultRow)
+        return validated_concat(
+            self._read_each_file(within, GET_EDGES_SQL, params, EdgeResultRow), EdgeResultRow
+        )
 
     def changed_symbols(
         self,
@@ -518,11 +514,7 @@ class Index:
             self._store.read(self._store.project_file(between.repo)) as read,
             registered_views(read, _file_paths=paths) as cur,
         ):
-            return (
-                cur.sql(CHANGED_SYMBOLS_SQL, params=params)
-                .pl()
-                .pipe(ChangedSymbolRow.validate, cast=True)
-            )
+            return frame_of(cur.sql(CHANGED_SYMBOLS_SQL, params=params), ChangedSymbolRow)
 
     def name_matches(
         self, pattern: str, *, within: list[SnapshotRef]
@@ -535,7 +527,9 @@ class Index:
         best = self.name_tiers(pattern, within=within).filter(best_name_match())
         if best.is_empty():
             return ChunkResultRow.create_empty()
-        frames = self._read_each_file(within, GET_CHUNKS_AT_PATHS_SQL, {}, _chunk_paths=best)
+        frames = self._read_each_file(
+            within, GET_CHUNKS_AT_PATHS_SQL, {}, ChunkResultRow, _chunk_paths=best
+        )
         return (
             pl.concat(frames)
             .sort("file_path", "line_start")
@@ -568,7 +562,8 @@ class Index:
             SnapshotFileRow.create_empty()
             if splits.is_empty()
             else validated_concat(
-                self._read_each_file(within, SNAPSHOT_FILE_PATHS_SQL, {}), SnapshotFileRow
+                self._read_each_file(within, SNAPSHOT_FILE_PATHS_SQL, {}, SnapshotFileRow),
+                SnapshotFileRow,
             )
         )
         lookups = (
@@ -625,6 +620,7 @@ class Index:
             within,
             NAME_TIERS_SQL,
             {"steps": config.follow_steps, "request": request},
+            NameTierRow,
             _readings=readings,
         )
         return validated_concat(frames, NameTierRow)
@@ -659,20 +655,20 @@ class Index:
             within,
             SEARCH_CANDIDATES_SQL,
             params,
+            FileCandidateRow,
             _qvecs=pl.DataFrame({"vec": query_embeddings}, schema={"vec": pl.List(pl.Float32)}),
             _named=chunk_ids_view(named_ids),
             _edge_weights=edge_weights_view(edge_weights),
         )
         if not frames:
             return CandidateRow.create_empty()
-        per_file = [frame.pipe(FileCandidateRow.validate, cast=True) for frame in frames]
         # Each file counts its own edges; a chunk's degree is their sum.
         degree = (
-            pl.concat([frame.select("id", "degree").unique("id") for frame in per_file])
+            pl.concat([frame.select("id", "degree").unique("id") for frame in frames])
             .group_by("id")
             .agg(pl.col("degree").sum())
         )
-        rows = pl.concat(per_file).drop("degree").join(degree, on="id", how="left")
+        rows = pl.concat(frames).drop("degree").join(degree, on="id", how="left")
         # Each file kept its best rows per channel; keep the best over all
         # files, ties broken by chunk id then path, as each file broke them.
         keys = ["id", "repo_id", "file_path"]
@@ -711,7 +707,9 @@ class Index:
         if not tokenised_query:
             return ScoredChunkResultRow.create_empty()
         params = {"tokenised_query": tokenised_query, "top_k": top_k}
-        return best_scored(self._read_each_file(within, SEARCH_FULLTEXT_SQL, params), top_k)
+        return best_scored(
+            self._read_each_file(within, SEARCH_FULLTEXT_SQL, params, ScoredChunkResultRow), top_k
+        )
 
     def chunk_paths(
         self, chunk_ids: list[str], *, within: list[SnapshotRef]
@@ -719,37 +717,44 @@ class Index:
         """Return `(id, file_path)` for the given chunk IDs."""
         if not chunk_ids:
             return ChunkPathResultRow.create_empty()
-        frames = self._read_each_file(within, GET_CHUNK_PATHS_SQL, {"chunk_ids": chunk_ids})
+        frames = self._read_each_file(
+            within, GET_CHUNK_PATHS_SQL, {"chunk_ids": chunk_ids}, ChunkPathResultRow
+        )
         return validated_concat(frames, ChunkPathResultRow)
 
-    def _read_each_file(
+    def _read_each_file[S: dy.Schema](
         self,
         within: list[SnapshotRef],
         sql: str,
         params: Mapping[str, object],
+        schema: type[S],
         **frames: pl.DataFrame,
-    ) -> list[pl.DataFrame]:
+    ) -> list[dy.DataFrame[S]]:
         """Run *sql* on each file *within* spans, with its refs as `_snapshot_refs`.
 
-        *frames* are registered beside the refs.  One raw frame per file.
+        *frames* are registered beside the refs.  One frame of *schema* per file.
         """
 
-        def read(cur: duckdb.DuckDBPyConnection, refs: list[SnapshotRef]) -> pl.DataFrame:
+        def read(cur: duckdb.DuckDBPyConnection, refs: list[SnapshotRef]) -> dy.DataFrame[S]:
             views = {"_snapshot_refs": snapshot_refs_view(refs), **frames}
             with registered_views(cur, **views) as c:
-                return c.sql(sql, params=params).pl()
+                return frame_of(c.sql(sql, params=params), schema)
 
         return self._store.across(within, read)
 
 
-def validated_concat[S: dy.Schema](frames: list[pl.DataFrame], schema: type[S]) -> dy.DataFrame[S]:
+def validated_concat[S: dy.Schema](
+    frames: list[dy.DataFrame[S]], schema: type[S]
+) -> dy.DataFrame[S]:
     """One validated frame of the per-file *frames*."""
     if not frames:
         return schema.create_empty()
     return pl.concat(frames).pipe(schema.validate, cast=True)
 
 
-def best_scored(frames: list[pl.DataFrame], top_k: int) -> dy.DataFrame[ScoredChunkResultRow]:
+def best_scored(
+    frames: list[dy.DataFrame[ScoredChunkResultRow]], top_k: int
+) -> dy.DataFrame[ScoredChunkResultRow]:
     """The *top_k* best-scored rows of the per-file *frames*."""
     if not frames:
         return ScoredChunkResultRow.create_empty()

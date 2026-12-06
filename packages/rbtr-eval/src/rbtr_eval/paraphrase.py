@@ -203,7 +203,7 @@ async def _paraphrase_one(
     symbol_kind: ChunkKind,
     language: str,
     content: str,
-    model: str | Model,
+    model: str | Model[None],
     semaphore: asyncio.Semaphore,
 ) -> None:
     """Call the LLM for one symbol; append a QueryRow dict on success."""
@@ -255,7 +255,7 @@ def paraphrase_symbols(
     queries: dy.DataFrame[QueryRow],
     index: Index,
     repo: Repo,
-    model: str | Model,
+    model: str | Model[None],
     *,
     concurrency: int = 10,
     on_progress: ProgressCallback | None = None,

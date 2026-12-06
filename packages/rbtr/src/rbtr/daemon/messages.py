@@ -89,9 +89,10 @@ def _decode_json_array(text: str) -> JsonValue:
     if not text.strip().startswith("["):
         return text
     try:
-        return from_json(text)
+        decoded: JsonValue = from_json(text)
     except ValueError:
         return text
+    return decoded
 
 
 def _unwrap_json_list(value: JsonValue) -> JsonValue:
@@ -127,7 +128,7 @@ type RefList = Annotated[list[Ref], BeforeValidator(_unwrap_json_list)]
 type NonEmptyRefList = Annotated[list[Ref], BeforeValidator(_unwrap_json_list), Field(min_length=1)]
 
 
-def _repo_relative(path: str, info: ValidationInfo) -> str:
+def _repo_relative(path: str, info: ValidationInfo[None]) -> str:
     """Normalise a path to repo-root-relative POSIX form.
 
     Chunk `file_path`s are stored repo-root-relative with POSIX
@@ -143,7 +144,7 @@ def _repo_relative(path: str, info: ValidationInfo) -> str:
     return PurePath(os.path.relpath(path, repo_path) if os.path.isabs(path) else path).as_posix()
 
 
-def _to_repo_relative(value: list[str] | None, info: ValidationInfo) -> list[str] | None:
+def _to_repo_relative(value: list[str] | None, info: ValidationInfo[None]) -> list[str] | None:
     """Normalise each scoping path; `None` or an empty list passes through."""
     if not value:
         return value

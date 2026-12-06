@@ -8,8 +8,6 @@ and calls `rerank()`.
 
 from __future__ import annotations
 
-from typing import Any
-
 import dataframely as dy
 import polars as pl
 import pytest
@@ -114,8 +112,8 @@ def _make_reranker(scenario: RerankScenario) -> Reranker:
 
 @fixture
 @parametrize_with_cases("scenario")
-def reranked(scenario: RerankScenario) -> tuple[RerankScenario, list[dict[str, Any]]]:
-    """Run `rerank()` and return (scenario, result rows as dicts)."""
+def reranked(scenario: RerankScenario) -> tuple[RerankScenario, dy.DataFrame[FusedRow]]:
+    """Run `rerank()` and return (scenario, its result)."""
     frame = _build_fused_frame(scenario)
     reranker = _make_reranker(scenario)
     try:
@@ -127,36 +125,36 @@ def reranked(scenario: RerankScenario) -> tuple[RerankScenario, list[dict[str, A
         )
     finally:
         reranker.close()
-    return scenario, result.to_dicts()
+    return scenario, result
 
 
-def test_count(reranked: tuple[RerankScenario, list[dict[str, Any]]]) -> None:
-    scenario, rows = reranked
+def test_count(reranked: tuple[RerankScenario, dy.DataFrame[FusedRow]]) -> None:
+    scenario, result = reranked
     if scenario.expected_count is None:
         return
-    assert len(rows) == scenario.expected_count
+    assert result.height == scenario.expected_count
 
 
-def test_top_ranked_id(reranked: tuple[RerankScenario, list[dict[str, Any]]]) -> None:
-    scenario, rows = reranked
+def test_top_ranked_id(reranked: tuple[RerankScenario, dy.DataFrame[FusedRow]]) -> None:
+    scenario, result = reranked
     if scenario.expected_top is None:
         return
-    assert rows, "expected at least one result"
-    assert rows[0]["id"] == scenario.expected_top
+    assert not result.is_empty(), "expected at least one result"
+    assert result["id"][0] == scenario.expected_top
 
 
-def test_ranked_order(reranked: tuple[RerankScenario, list[dict[str, Any]]]) -> None:
-    scenario, rows = reranked
+def test_ranked_order(reranked: tuple[RerankScenario, dy.DataFrame[FusedRow]]) -> None:
+    scenario, result = reranked
     if scenario.expected_order is None:
         return
-    assert [r["id"] for r in rows] == scenario.expected_order
+    assert result["id"].to_list() == scenario.expected_order
 
 
-def test_score_breakdown(reranked: tuple[RerankScenario, list[dict[str, Any]]]) -> None:
+def test_score_breakdown(reranked: tuple[RerankScenario, dy.DataFrame[FusedRow]]) -> None:
     """Universal invariant: fusion unchanged, reranker ≥ 0, blend correct."""
-    scenario, rows = reranked
+    scenario, result = reranked
     w = scenario.blend_weight
-    for r in rows:
+    for r in result.iter_rows(named=True):
         # fusion column must not be modified by rerank
         assert r["fusion"] == scenario.candidates[r["id"]][0]
         assert r["reranker"] >= 0.0

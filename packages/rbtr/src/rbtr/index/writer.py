@@ -14,7 +14,7 @@ from rbtr.config import config
 from rbtr.domain.edge_frames import EdgeChunkRow, InferredEdgeRow
 from rbtr.domain.models import FileSnapshot, GcCounts, Repo, SnapshotRef
 from rbtr.index import load_sql
-from rbtr.index.db import build_fts, registered_views
+from rbtr.index.db import build_fts, frame_of, registered_views
 from rbtr.index.files import Project, WriteSession
 from rbtr.index.staging import (
     ChunkStagingRow,
@@ -317,14 +317,8 @@ class ProjectSession:
         """
         self._session.require_active()
         self._flush_chunks()
-        return (
-            self._session.cursor.sql(
-                _EDGE_CHUNKS_SQL,
-                params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .pl()
-            .pipe(EdgeChunkRow.validate, cast=True)
-        )
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        return frame_of(self._session.cursor.sql(_EDGE_CHUNKS_SQL, params=params), EdgeChunkRow)
 
     def replace_edges(self, edges: dy.DataFrame[InferredEdgeRow], *, at: ProjectSnapshot) -> None:
         """Atomically replace all edges of the snapshot *at*."""

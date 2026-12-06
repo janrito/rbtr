@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
+import dataframely as dy
 import duckdb
 import polars as pl
 
@@ -13,6 +14,13 @@ from rbtr.index.files import Project, WriteSession
 
 _CREATE_FTS_INDEX_SQL = load_sql("create_fts_index.sql")
 _NEUTRALISE_FTS_IDF_SQL = load_sql("neutralise_fts_idf.sql")
+
+
+def frame_of[S: dy.Schema](relation: duckdb.DuckDBPyRelation, schema: type[S]) -> dy.DataFrame[S]:
+    """*relation*'s rows, as a frame of *schema*."""
+    # DuckDB types `.pl()` as Any, since it returns a LazyFrame when asked for one.
+    frame: pl.DataFrame = relation.pl()
+    return schema.validate(frame, cast=True)
 
 
 def build_fts(session: WriteSession[Project]) -> None:

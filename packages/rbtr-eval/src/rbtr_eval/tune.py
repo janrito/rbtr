@@ -308,7 +308,7 @@ def mean_mrr(ranks: dy.DataFrame[DetailedOutcome]) -> float:
     rank, matching the `mrr` the benchmark reports. Unlike a harmonic
     mean over buckets, a single weak bucket cannot collapse it.
     """
-    return ranks.select(*search_metric_aggs()).get_column("mrr").item()
+    return float(ranks.select(*search_metric_aggs()).get_column("mrr").item())
 
 
 def paired_delta_se(

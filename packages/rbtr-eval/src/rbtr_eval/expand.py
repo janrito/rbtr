@@ -196,7 +196,7 @@ async def _expand_one(
     provenance: str,
     text: str,
     kind: QueryKind,
-    model: str | Model,
+    model: str | Model[None],
     semaphore: asyncio.Semaphore,
 ) -> None:
     """Call the LLM for one query; append an ExpansionRow dict on success."""
@@ -243,7 +243,7 @@ async def _expand_one(
 
 def expand_queries(
     queries: dy.DataFrame[QueryRow],
-    model: str | Model,
+    model: str | Model[None],
     *,
     concurrency: int = 10,
     on_progress: ProgressCallback | None = None,
