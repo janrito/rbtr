@@ -112,9 +112,12 @@ class SearchOutcome(SearchQuery):
 
 
 class TruncatedTarget(dy.Schema):
-    """A chunk whose embedding input was truncated, keyed like a query's target."""
+    """A chunk whose embedding input was truncated.
 
-    slug = dy.String(primary_key=True)
+    Keyed by `id` alone: an id names its bytes, so the chunk is truncated
+    in every repo that holds it.
+    """
+
     id = dy.String(primary_key=True)
 
 
@@ -170,18 +173,15 @@ class MetricsFile(BaseModel):
 
 
 def truncated_targets(index: Index, corpus: Corpus) -> dy.DataFrame[TruncatedTarget]:
-    """The chunks at *corpus*'s refs whose embedding input was truncated, keyed like a query's target.
+    """The chunks at *corpus*'s refs whose embedding input was truncated.
 
     The measure stage runs after `gc --keep head-only`, so each repo's
     corpus ref is its only snapshot.
     """
-    located = pl.concat(
-        index.chunks(at=ref).with_columns(slug=pl.lit(ref.repo.repo_path.rsplit("/", 1)[-1]))
-        for ref in corpus.refs
-    )
     return (
-        located.filter(pl.col("embedding_state") == EmbeddingState.TRUNCATED)
-        .select("slug", "id")
+        pl.concat(index.chunks(at=ref) for ref in corpus.refs)
+        .filter(pl.col("embedding_state") == EmbeddingState.TRUNCATED)
+        .select("id")
         .unique()
         .pipe(TruncatedTarget.validate, cast=True)
     )
@@ -316,7 +316,7 @@ def score_outcomes(
         .join(ranks, on=keys, how="left")
         .join(
             truncated.with_columns(pl.lit(True).alias("target_truncated")),
-            on=["slug", "id"],
+            on="id",
             how="left",
         )
         .with_columns(pl.col("target_truncated").fill_null(False))
