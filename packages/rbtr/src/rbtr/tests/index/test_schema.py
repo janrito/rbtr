@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import duckdb
+import polars as pl
 import pygit2
 import pytest
 import structlog
@@ -622,6 +623,70 @@ def fn():
                 "SELECT (SELECT count(*) FROM chunks), (SELECT count(*) FROM edges)"
             ).fetchall()
         assert counts == [(0, 0)]
+    finally:
+        index.close()
+
+
+def test_a_project_file_from_2026_11_2_keeps_its_edges_keyed_by_one_fingerprint(
+    tmp_path: Path, git_repo: pygit2.Repository, repo_path: str
+) -> None:
+    """From 2026.11.3 an edge's only key is `edge_id`: an older file, keyed by all seven columns, keeps every edge."""
+    path = tmp_path / "data" / "index.duckdb"
+    files = {
+        "m.py": b"""\
+def fn():
+    return 1
+""",
+        "app.py": b"""\
+from m import fn
+
+
+def run():
+    return fn()
+""",
+    }
+    sha = str(make_commit(git_repo, files, parents=[git_repo.head.peel(pygit2.Commit).id]))
+    seed = Index(path, writable=True)
+    build_index(repo_path, sha, seed)
+    repo = seed.register(repo_path)
+    before = seed.edges(within=[repo.at(sha)]).sort(pl.all())
+    seed.close()
+    assert not before.is_empty()
+    (project_file,) = (tmp_path / "data" / "index").glob("*.duckdb")
+    with duckdb.connect(str(project_file)) as con:
+        con.execute("""\
+CREATE TABLE seven_column_edges (
+  repo_id INTEGER NOT NULL,
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  snapshot_sha TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT NOT NULL,
+  PRIMARY KEY (
+    repo_id, snapshot_sha, source_id, target_id, kind, source_path, target_path
+  )
+);
+INSERT INTO seven_column_edges BY NAME
+SELECT repo_id, source_id, target_id, kind, snapshot_sha, source_path, target_path
+FROM edges;
+DROP TABLE edges;
+ALTER TABLE seven_column_edges RENAME TO edges;
+""")
+    for file in (project_file, path):
+        with duckdb.connect(str(file)) as con:
+            con.execute("UPDATE meta SET value = '2026.11.2' WHERE key = 'schema_version'")
+
+    index = Index(path, writable=True)
+    try:
+        [repo] = index.repos()
+        assert index.edges(within=[repo.at(sha)]).sort(pl.all()).equals(before)
+        with index.reader(repo) as cur:
+            keys = cur.sql("""\
+SELECT constraint_column_names FROM duckdb_constraints()
+WHERE table_name = 'edges' AND constraint_type = 'PRIMARY KEY'
+""").fetchall()
+        assert keys == [(["edge_id"],)]
     finally:
         index.close()
 

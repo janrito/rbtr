@@ -86,7 +86,12 @@ CREATE TABLE IF NOT EXISTS edges (
   -- An edge relates content at a location to content at a location:
   -- chunks are content-addressed, so a duplicated file's import chunk
   -- is one row in `chunks` but imports a different sibling from each
-  -- of its paths.  The paths are therefore part of the key.
+  -- of its paths.  The paths are therefore part of what an edge is.
+  -- `edge_id` is the first 128 bits of the sha256 of the seven columns
+  -- below, computed by `insert_edges.sql`: one narrow key, which a
+  -- deleted snapshot's rows leave quickly (ARCHITECTURE.md, "Edges are
+  -- keyed by a fingerprint").
+  edge_id UHUGEINT NOT NULL,
   repo_id INTEGER NOT NULL,
   source_id TEXT NOT NULL,
   target_id TEXT NOT NULL,
@@ -94,9 +99,7 @@ CREATE TABLE IF NOT EXISTS edges (
   snapshot_sha TEXT NOT NULL,
   source_path TEXT NOT NULL,
   target_path TEXT NOT NULL,
-  PRIMARY KEY (
-    repo_id, snapshot_sha, source_id, target_id, kind, source_path, target_path
-  )
+  PRIMARY KEY (edge_id)
 );
 
 CREATE TABLE IF NOT EXISTS indexed_snapshots (
