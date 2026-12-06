@@ -154,9 +154,13 @@ def test_search_hit_keeps_single_score_only(scored_chunk: ScoredChunk) -> None:
         assert internal not in data
 
 
+def test_search_hit_carries_the_chunk_id(scored_chunk: ScoredChunk) -> None:
+    data = json.loads(SearchHitOut.from_scored(scored_chunk).model_dump_json())
+    assert data["id"] == scored_chunk.id
+
+
 def test_search_hit_drops_storage_internals(scored_chunk: ScoredChunk) -> None:
     data = json.loads(SearchHitOut.from_scored(scored_chunk).model_dump_json())
-    assert "id" not in data
     assert "blob_sha" not in data
     assert "embedding" not in data
 

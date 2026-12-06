@@ -140,10 +140,14 @@ class SearchHitOut(BaseModel):
     the query, and a flag when there is more. A result set is a dozen
     hits, so whole bodies here cost an agent more context than the
     answer is worth.
+
+    `id` is the chunk's identity (`rbtr.domain.identity.chunk_id`), so
+    a client can tell two hits apart when every other field agrees.
     """
 
     model_config = _STRICT
 
+    id: str
     name: str
     kind: ChunkKind
     file_paths: list[str]
@@ -166,6 +170,7 @@ class SearchHitOut(BaseModel):
         """The hit for *sc*, previewing *preview_lines* lines (default: the config's)."""
         limit = config.search_preview_lines if preview_lines is None else preview_lines
         return cls(
+            id=sc.id,
             name=sc.name,
             kind=sc.kind,
             file_paths=sc.file_paths,

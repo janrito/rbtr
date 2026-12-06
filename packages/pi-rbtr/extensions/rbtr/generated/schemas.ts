@@ -774,8 +774,9 @@ export const PROTOCOL_DEFS = {
   SearchHitOut: {
     additionalProperties: false,
     description:
-      "A search result: a symbol plus its fused score.\n\nCarries the single final `score`. The ranking-signal breakdown\n(`signals`) is included only when the search requests `explain`,\nkeeping the default payload low-noise.\n\nThe body arrives as a `Preview` — enough to judge the hit against\nthe query, and a flag when there is more. A result set is a dozen\nhits, so whole bodies here cost an agent more context than the\nanswer is worth.",
+      "A search result: a symbol plus its fused score.\n\nCarries the single final `score`. The ranking-signal breakdown\n(`signals`) is included only when the search requests `explain`,\nkeeping the default payload low-noise.\n\nThe body arrives as a `Preview` — enough to judge the hit against\nthe query, and a flag when there is more. A result set is a dozen\nhits, so whole bodies here cost an agent more context than the\nanswer is worth.\n\n`id` is the chunk's identity (`rbtr.domain.identity.chunk_id`), so\na client can tell two hits apart when every other field agrees.",
     properties: {
+      id: { type: "string" },
       name: { type: "string" },
       kind: { $ref: "#/$defs/ChunkKind" },
       file_paths: { items: { type: "string" }, type: "array" },
@@ -791,7 +792,7 @@ export const PROTOCOL_DEFS = {
       score: { type: "number" },
       signals: { anyOf: [{ $ref: "#/$defs/SearchSignals" }, { type: "null" }], default: null },
     },
-    required: ["name", "kind", "file_paths", "preview", "line_start", "line_end", "score"],
+    required: ["id", "name", "kind", "file_paths", "preview", "line_start", "line_end", "score"],
     title: "SearchHitOut",
     type: "object",
   },

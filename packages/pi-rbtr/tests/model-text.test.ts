@@ -46,6 +46,7 @@ describe("modelText", () => {
         resolved: head,
         results: [
           {
+            id: "c49",
             name: "load_config",
             kind: "function",
             file_paths: ["src/config.py", "vendor/config.py"],
@@ -57,6 +58,7 @@ describe("modelText", () => {
             score: 0.9,
           },
           {
+            id: "c60",
             name: "MAX",
             kind: "variable",
             file_paths: ["src/config.py"],
@@ -84,6 +86,7 @@ describe("modelText", () => {
         resolved: null,
         results: [
           {
+            id: "c87",
             name: "f",
             kind: "function",
             file_paths: ["a.py"],

@@ -142,6 +142,7 @@ const INDEX = {
   matches: (query: string) =>
     ["app/a.py", "app/b.py", "app/c.py", "app/d.py"].map(
       (file): SearchHitOut => ({
+        id: "c145",
         name: query,
         kind: "doc_section",
         file_paths: [file],

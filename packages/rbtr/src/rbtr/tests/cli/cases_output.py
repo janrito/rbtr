@@ -40,6 +40,7 @@ class RenderScenario:
 def _hit(*, repo_path: str | None) -> SearchHitOut:
     """A search hit for one file, optionally repo-attributed."""
     return SearchHitOut(
+        id="c1",
         repo_path=repo_path,
         file_paths=["src/main.py"],
         kind=ChunkKind.FUNCTION,
@@ -92,6 +93,7 @@ e = 6
 f = 7
 """
     hit = SearchHitOut(
+        id="c1",
         file_paths=["src/big.py"],
         kind=ChunkKind.FUNCTION,
         name="big",
@@ -118,6 +120,7 @@ def visible_top():
     return 1
 """
     hit = SearchHitOut(
+        id="c1",
         file_paths=["src/top.py"],
         kind=ChunkKind.FUNCTION,
         name="top",

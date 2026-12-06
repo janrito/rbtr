@@ -30,6 +30,7 @@ import { test } from "./session.fixtures.js";
 type ToolResult = Parameters<typeof extractPayload>[0];
 
 const hit: SearchHitOut = {
+  id: "c33",
   name: "load_config",
   kind: "function",
   file_paths: ["src/config.py"],
@@ -357,6 +358,7 @@ describe("a running read's row", () => {
 
 describe("renderSearchResult", () => {
   const previewHit: SearchHitOut = {
+    id: "c360",
     name: "load_config",
     kind: "function",
     file_paths: ["src/config.py"],
@@ -369,6 +371,7 @@ describe("renderSearchResult", () => {
   };
 
   const plainHit: SearchHitOut = {
+    id: "c372",
     name: "helper",
     kind: "function",
     file_paths: ["src/util.py"],
@@ -379,6 +382,7 @@ describe("renderSearchResult", () => {
   };
 
   const windowHit: SearchHitOut = {
+    id: "c382",
     name: "big",
     kind: "function",
     file_paths: ["src/big.py"],

@@ -457,8 +457,12 @@ export interface SearchResponse {
  * the query, and a flag when there is more. A result set is a dozen
  * hits, so whole bodies here cost an agent more context than the
  * answer is worth.
+ *
+ * `id` is the chunk's identity (`rbtr.domain.identity.chunk_id`), so
+ * a client can tell two hits apart when every other field agrees.
  */
 export interface SearchHitOut {
+  id: string;
   name: string;
   kind: ChunkKind;
   file_paths: string[];
