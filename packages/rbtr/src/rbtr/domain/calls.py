@@ -319,6 +319,8 @@ def exports(
             .drop("file_path")
             .with_columns(directory=parent_directory(pl.col("def_path"))),
             on=["directory", "language"],
+            # The repository root is a directory too: its files' is null.
+            nulls_equal=True,
         )
         .filter(pl.col("def_path") != pl.col("file_path"))
         .select(known.columns)

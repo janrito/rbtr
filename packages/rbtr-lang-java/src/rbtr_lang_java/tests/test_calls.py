@@ -5,6 +5,7 @@
 - `member-order`: which inherited member a call reaches: a class's own
   chain before any interface's default method, and of interfaces the most
   specific (one extending another overrides it).
+- `root-package`: classes at the repository root are one (unnamed) package, each seeing the others.
 """
 
 from __future__ import annotations
@@ -20,6 +21,12 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        # `Main.java` and `Util.java` at the repository root, one package: `Util.helper()` calls `Util.java`'s.
+        pytest.param(
+            "root-package",
+            {("Util.java", "helper"): {("Main.java", "run", "calls")}},
+            id="classes-at-the-root-see-each-other",
+        ),
         # `import static util.Strings.shout` then `shout("hi")` calls `Strings.shout`.
         pytest.param(
             "static-import",

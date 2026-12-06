@@ -7,6 +7,7 @@
 - `member-order`: which promoted method a call on an embedding struct
   reaches: the shallowest embedding wins, whatever the field order, and a
   struct's own method hides a promoted one.
+- `root-package`: files at the repository root are one package, each seeing the others' definitions.
 """
 
 from __future__ import annotations
@@ -22,6 +23,12 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        # `main.go` and `util.go` at the repository root, one package: `helper()` calls `util.go`'s.
+        pytest.param(
+            "root-package",
+            {("util.go", "helper"): {("main.go", "run", "calls")}},
+            id="files-at-the-root-see-each-others-definitions",
+        ),
         # `o.check()` in `func (o *Order) Save()` calls `Order.check`.
         pytest.param(
             "receiver",
