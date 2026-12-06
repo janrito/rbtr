@@ -311,7 +311,8 @@ class Store:
                 run(session, step, current=SCHEMA_VERSION)
                 self._check_embedding_version(session)
                 # A migration that replaced a table leaves the FTS index naming the old one.
-                build_fts(session)
+                with session:
+                    build_fts(session)
                 self._cursor(session.file).execute("CHECKPOINT")
             except BaseException:
                 self._detach(new)
@@ -439,7 +440,8 @@ class Store:
         session = self.session(project)
         self._check_embedding_version(session)
         # Built on the empty table, so a search never meets a file without one.
-        build_fts(session)
+        with session:
+            build_fts(session)
         return file
 
     def _file_bytes(self, file: str) -> int:
@@ -577,7 +579,8 @@ class Store:
         """
         self.require_writable()
         for file in self._registry_copy.file_of.values():
-            build_fts(self.session(Project(file)))
+            with self.session(Project(file)) as session:
+                build_fts(session)
         return len(self._registry_copy.file_of)
 
     def missing_since(self) -> dict[Repo, datetime]:

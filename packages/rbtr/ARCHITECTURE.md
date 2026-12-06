@@ -320,8 +320,8 @@ or rolls back.
 A repo's rows are written through a `ProjectSession`, obtained via
 `Index.session(repo)`, which wraps the write session on the repo's
 project file. It buffers chunk writes and flushes them before the commit,
-refuses chunks no file list claims, and after a commit that changed chunks
-rebuilds the file's FTS index; see [FTS index lifecycle](#fts-index-lifecycle).
+refuses chunks no file list claims, and when it changed chunks rebuilds
+the file's FTS index before the commit; see [FTS index lifecycle](#fts-index-lifecycle).
 
 ![A write session: writes and the reads inside a write go through
 one session, which holds one cursor and one repo](docs/diagrams/write-session.png)
@@ -2056,10 +2056,11 @@ term common across chunks is often the one asked for — `config`,
 `model` — and IDF would suppress it.
 
 **Write path** (build, GC): a [write session](#write-path) that
-modified chunks rebuilds its file's FTS index after it commits
-(`overwrite = 1`). The build and the IDF update run in one
-transaction, so a failure leaves the previous index whole and no
-index is left with its IDF in place. Making a file, this and
+modified chunks rebuilds its file's FTS index (`overwrite = 1`) and
+neutralises its IDF in its own transaction, before the commit. A
+failure rolls back the rows and the index together: the previous index
+stays whole, and a snapshot is never marked indexed without the index
+that searches it, so the watcher builds it again. Making a file, this and
 [maintenance](#maintenance) are the only paths that write FTS DDL;
 a compaction copies the index with the rest of the file.
 

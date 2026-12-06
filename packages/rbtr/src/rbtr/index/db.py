@@ -16,13 +16,12 @@ _NEUTRALISE_FTS_IDF_SQL = load_sql("neutralise_fts_idf.sql")
 
 
 def build_fts(session: WriteSession[Project]) -> None:
-    """(Re)create the BM25 index of *session*'s file and neutralise IDF, in that session.
+    """(Re)create the BM25 index of *session*'s file and neutralise IDF, in its open transaction.
 
-    A failure leaves the previous index in place.
+    A failure rolls the transaction back, which leaves the previous index in place.
     """
-    with session:
-        session.cursor.execute(_CREATE_FTS_INDEX_SQL)
-        session.cursor.execute(_NEUTRALISE_FTS_IDF_SQL)
+    session.cursor.execute(_CREATE_FTS_INDEX_SQL)
+    session.cursor.execute(_NEUTRALISE_FTS_IDF_SQL)
 
 
 @contextmanager

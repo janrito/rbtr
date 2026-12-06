@@ -1,8 +1,7 @@
 """Behavioural tests for the write side, through builds and embedding.
 
 What a build's session guarantees: a failure rolls back and leaves the
-thread reading, a failed search-index rebuild keeps the previous one,
-chunks flush in batches, a rebuild replaces only its own commit's rows,
+thread reading, chunks flush in batches, a rebuild replaces only its own commit's rows,
 and stored payloads (embeddings, calls, bases, bindings) read back whole.
 Also registration, watched refs, and a read-only index refusing writes.
 """

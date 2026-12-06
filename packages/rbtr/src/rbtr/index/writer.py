@@ -62,7 +62,7 @@ class ProjectSession:
     with index.session(repo) as ws:
         ws.add_chunks(staged)                      # buffered, content-addressed
         ws.replace_edges(edges, at=ws.snapshot(sha))   # immediate
-    # exit: flush buffer + commit + FTS rebuild; rollback on exception
+    # exit: flush buffer + FTS rebuild + commit; rollback on exception
     ```
 
     Every row a write adds belongs to the session's repo, so no method
@@ -80,8 +80,9 @@ class ProjectSession:
     `RuntimeError`, chunks stored for a `(blob_sha, file_language)` that
     no `file_snapshots` row in the file claims, so a snapshot's chunks and
     its rows are written in one transaction (ARCHITECTURE's "Garbage
-    collection" explains why).  After a commit that changed chunks it
-    rebuilds the FTS index.
+    collection" explains why).  When it changed chunks it rebuilds the FTS
+    index in the same transaction, so a snapshot is never committed
+    without the index that searches it.
     """
 
     def __init__(self, session: WriteSession[Project], repo: Repo) -> None:
@@ -112,6 +113,8 @@ class ProjectSession:
         try:
             self._flush_chunks()
             unclaimed = self._count_unclaimed_blobs()
+            if not unclaimed and self._chunks_modified:
+                build_fts(self._session)
         except BaseException as error:
             self._session.__exit__(type(error), error, error.__traceback__)
             raise
@@ -125,8 +128,6 @@ class ProjectSession:
             self._session.__exit__(RuntimeError, refused, None)
             raise refused
         self._session.__exit__(None, None, None)
-        if self._chunks_modified:
-            build_fts(self._session)
 
     def _count_unclaimed_blobs(self) -> int:
         """How many inserted blobs no `file_snapshots` row claims."""
