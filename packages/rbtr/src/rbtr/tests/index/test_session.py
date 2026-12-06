@@ -84,7 +84,7 @@ def test_a_read_only_index_attaches_the_project_and_registry_read_only(tmp_path:
     seed.close()
     index = Index(db, writable=False)
     try:
-        with index._store.read(index._store.project_file(repo)) as cur:
+        with index._store._read(index._store.project_file(repo)) as cur:
             rows = cur.sql(
                 """\
 SELECT readonly FROM duckdb_databases()
@@ -114,7 +114,7 @@ def test_a_read_cannot_change_a_writable_index(index: Index, sql: str) -> None:
         session.add_watched_refs(["main"])
 
     with (
-        index._store.read(index._store.project_file(repo)) as cur,
+        index._store._read(index._store.project_file(repo)) as cur,
         pytest.raises(duckdb.TransactionException),
     ):
         cur.sql(sql).fetchall()
@@ -166,16 +166,16 @@ def test_a_query_that_fails_in_a_read_leaves_no_view_behind(index: Index) -> Non
     """A failing query's temporary input is dropped with its transaction, and the cursor reads again."""
     repo = index.register("/repo")
     names = pl.DataFrame({"name": ["a"]})
-    with index._store.read(index._store.project_file(repo)) as cur:
+    with index._store._read(index._store.project_file(repo)) as cur:
         cur.register("_names", names)
         with pytest.raises(duckdb.CatalogException, match="no_such_table"):
             cur.sql("SELECT name FROM no_such_table").fetchall()
     with (
-        index._store.read(index._store.project_file(repo)) as cur,
+        index._store._read(index._store.project_file(repo)) as cur,
         pytest.raises(duckdb.CatalogException, match="_names"),
     ):
         cur.sql("SELECT name FROM _names").fetchall()
-    with index._store.read(index._store.project_file(repo)) as cur:
+    with index._store._read(index._store.project_file(repo)) as cur:
         cur.register("_names", names)
         assert cur.sql("SELECT name FROM _names").pl().equals(names)
 

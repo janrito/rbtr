@@ -1075,19 +1075,20 @@ One instance holds every file;
 ![One DuckDB, many files: the daemon's one instance attaches the registry
 and every project's file](docs/diagrams/index-instance.png)
 
-Every read and write is routed by repo. The store looks up the repo's
-project (`Store.project_file(repo)`, a `Project`); `Registry()` names the
-registry. A file is named by these values everywhere, and each gives the
-alias it is attached under. Each thread has one cursor per file, which has
-`USE`d it. `Store.read(file)` runs a read on that cursor in a read-only
-transaction, so DuckDB refuses any write a read attempts, even in a
-writable store; the read finishes its result before the transaction
-ends. `Store.session(file)` opens a write. A DuckDB transaction writes one file, so
-`index.session(repo)` is bound to one project's file and writes for
-that repo alone; registering, forgetting and compacting are the
-store's own registry transactions. A
-read over several projects runs on each file at once, one pool thread
-per file, and merges the results (see
+Every read and write is routed by repo. The store looks up the repo's project
+(`Store.project_file(repo)`, a `Project`); `Registry()` names the registry. A file is
+named by these values everywhere, and each gives the alias it is attached under. Each
+thread has one cursor per file, which has `USE`d it. Every read runs in the store:
+`Index` names it (its SQL, parameters, schema and any views' data) and `Store.sql_in`
+(one repo's file), `Store.sql_within` (the files some refs are in) or
+`Store.sql_in_each_project` (every project) runs it, on a read cursor in a read-only
+transaction, and returns a frame of the schema. DuckDB refuses any write a read
+attempts, even in a writable store, and the read finishes its frame before the
+transaction ends. `Store.session(file)` opens a write. A DuckDB transaction writes one
+file, so `index.session(repo)` is bound to one project's file and writes for that repo
+alone; registering, forgetting and compacting are the store's own registry transactions.
+A read over several projects runs on each file at once, one pool thread per file, and
+merges the results (see
 [Cross-repo search](#cross-repo-search)).
 
 **Switching a project's file.** No open file is ever renamed. To
@@ -2945,7 +2946,11 @@ statement costs 10–30 ms on even a tiny file: in turn, 13 files
 took 3.55 s. They cannot be read as one query, because DuckDB's
 `match_bm25` is a macro whose body names its tables without a
 database, so it reads whichever file the cursor has `USE`d; called
-by another file's name, it silently reads the wrong tables. A file
+by another file's name, it silently reads the wrong tables. Plain
+tables can be: on six projects, one `UNION ALL` query naming each
+file's tables counted chunks as fast as the six files read at once
+(13 ms against 14 ms), so full-text search is what keeps a read
+across projects a query per file. A file
 per checkout, rather than per project, would duplicate every chunk
 a worktree shares with its main checkout, and a name derived from
 the project would be wanted by the old file and the new at once
@@ -2967,6 +2972,17 @@ slice, and a write on the wrong file fails only in DuckDB. A base class
 calling commit hooks its subclasses fill in was rejected too: control
 then jumps between the classes, where wrapping keeps the commit's steps
 in one method.
+
+**Reads are named in `Index` and run in `Store`.** `Index` owns each
+read's SQL, parameters and schema; `Store` opens the read transaction,
+registers its views, runs it and returns a frame of the schema, as a
+book's view hands its SQL to the session. `_snapshot_refs` is the one
+view `Store` provides itself, because only it knows which refs each file
+holds; any read that joins it goes through `Store.sql_within`, even for one
+ref. `Store` taking a function to call on each file was rejected: its
+only use was this one, and every read then built that function as a
+closure. So was `Index` opening reads and registering views itself: both
+sides then ran SQL, and both bound `_snapshot_refs`.
 
 **One store; scope is a value; a session holds its repo.**
 Callers name what they read by value: a `Repo` from the registry,

@@ -292,6 +292,31 @@ class ChunkPathResultRow(dy.Schema):
     file_path = dy.String(nullable=False)
 
 
+class CountRow(dy.Schema):
+    """A count: of one file's orphan chunks, a snapshot's file snapshots or edges, or its completion row."""
+
+    n = dy.Int64(nullable=False)
+
+
+class WatchedRefRow(dy.Schema):
+    """Projected by `list_watched_refs.sql`: a ref a repo watches."""
+
+    ref = dy.String(nullable=False)
+
+
+class ChunkSplitRow(dy.Schema):
+    """Projected by `count_gc_chunk_split.sql`: a drop set's chunks it frees and those another ref keeps."""
+
+    dropped = dy.Int64(nullable=False)
+    kept = dy.Int64(nullable=False)
+
+
+class LanguageRow(dy.Schema):
+    """Projected by `distinct_chunk_languages.sql`: a language a file's chunks are in."""
+
+    language = dy.String(nullable=False)
+
+
 class FusionInputRow(ChunkResultRow, _SignalColumns):
     """Retrieval output: DB chunk columns plus signal scores."""
 

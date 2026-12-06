@@ -10,14 +10,16 @@ import contextlib
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import dataframely as dy
 import duckdb
+import polars as pl
 
 # duckdb requires this imported before any thread uses a connection.
 import pyarrow  # noqa: F401
@@ -34,7 +36,7 @@ from rbtr.errors import (
 from rbtr.git import common_dir
 from rbtr.index import load_sql
 from rbtr.index.constants import EMBEDDING_FORMAT_VERSION, SCHEMA_VERSION
-from rbtr.index.db import build_fts
+from rbtr.index.db import build_fts, frame_of, registered_views
 from rbtr.index.files import IndexFile, Project, Registry, WriteSession
 from rbtr.index.migrations import (
     BringForward,
@@ -48,6 +50,7 @@ from rbtr.index.migrations import (
     run,
 )
 from rbtr.index.progress import ProgressCallback, _noop_progress
+from rbtr.index.results import snapshot_refs_view
 
 log = structlog.get_logger(__name__)
 
@@ -200,7 +203,7 @@ class Store:
         A read-only store refuses a missing registry with `IndexNotBuiltError`.
         """
         try:
-            with self.read(Registry()) as cur:
+            with self._read(Registry()) as cur:
                 rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
         except duckdb.CatalogException:
             if not self._writable:
@@ -232,7 +235,7 @@ class Store:
         """
         waiting: dict[str, BringForward] = {}
         for file in self._registry_copy.file_of.values():
-            with self.read(Project(file)) as cur:
+            with self._read(Project(file)) as cur:
                 rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
             stored = str(rows[0][0]) if rows else opened
             match plan(
@@ -355,7 +358,7 @@ class Store:
         registry row names it (`_new_file`, `_copy`), so this attaches
         nothing.
         """
-        with self.read(Registry()) as cur:
+        with self._read(Registry()) as cur:
             projects = cur.sql(_LIST_PROJECTS_SQL).fetchall()
             repos = cur.sql(_LIST_REPOS_SQL).fetchall()
         registry = RegistryCopy(
@@ -470,7 +473,7 @@ class Store:
         if existing is not None:
             return existing
         shared = common_dir(path) or path
-        with self.read(Registry()) as cur:
+        with self._read(Registry()) as cur:
             rows = cur.sql(_GET_PROJECT_SQL, params={"common_dir": shared}).fetchall()
         project = None
         if not rows:
@@ -565,7 +568,7 @@ class Store:
         compacted.
         """
         self.require_writable()
-        with self.read(Registry()) as cur:
+        with self._read(Registry()) as cur:
             rows = cur.sql(_LIST_PROJECTS_SQL).fetchall()
         grown = [int(r[0]) for r in rows if self._file_bytes(str(r[1])) > ratio * int(r[2])]
         for project_id in grown:
@@ -585,7 +588,7 @@ class Store:
 
     def missing_since(self) -> dict[Repo, datetime]:
         """When each repo whose path was found gone was first found so."""
-        with self.read(Registry()) as cur:
+        with self._read(Registry()) as cur:
             rows = cur.sql(_LIST_MISSING_REPOS_SQL).fetchall()
         # Stored as UTC without a zone: DuckDB needs `pytz` to return one.
         return {
@@ -630,7 +633,7 @@ class Store:
 
     def _check_embedding_version(self, session: WriteSession[Project]) -> None:
         """Clear a file's embeddings if the format version or model changed."""
-        with self.read(session.file) as cur:
+        with self._read(session.file) as cur:
             rows = cur.sql(_GET_EMBEDDING_META_SQL).fetchall()
             count = cur.sql(_COUNT_EMBEDDINGS_SQL).fetchall()[0][0]
         stored: dict[str, str] = {str(r[0]): str(r[1]) for r in rows}
@@ -672,7 +675,7 @@ class Store:
         return Project(file)
 
     @contextlib.contextmanager
-    def read(self, file: IndexFile) -> Iterator[duckdb.DuckDBPyConnection]:
+    def _read(self, file: IndexFile) -> Iterator[duckdb.DuckDBPyConnection]:
         """This thread's read cursor on *file*, in a read-only transaction for the block.
 
         DuckDB refuses any write in it, even on a writable store.  The
@@ -709,55 +712,95 @@ class Store:
             cursors[(file.alias, read_only)] = cur
         return cur
 
-    def across[T](
+    def sql_in[S: dy.Schema](
+        self,
+        repo: Repo,
+        sql: str,
+        params: Mapping[str, object],
+        schema: type[S],
+        **views: pl.DataFrame,
+    ) -> dy.DataFrame[S]:
+        """*sql*'s rows in *repo*'s project file, as a frame of *schema*.
+
+        *sql* names its tables with no database: it runs through a cursor
+        that has `USE`d the file, in a `_read` transaction. *views* are
+        registered under their keyword names for the read and dropped when
+        it ends. Raises `IndexMigratingError` while the file waits for
+        `migrate`. A read at snapshots goes through `sql_within`, which
+        provides `_snapshot_refs`.
+        """
+        with (
+            self._read(self.project_file(repo)) as read,
+            registered_views(read, **views) as cur,
+        ):
+            return frame_of(cur.sql(sql, params=params), schema)
+
+    def sql_within[S: dy.Schema](
         self,
         within: list[SnapshotRef],
-        read: Callable[[duckdb.DuckDBPyConnection, list[SnapshotRef]], T],
-    ) -> list[T]:
-        """Run *read* on each project file *within* spans; one result each.
+        sql: str,
+        params: Mapping[str, object],
+        schema: type[S],
+        **views: pl.DataFrame,
+    ) -> list[dy.DataFrame[S]]:
+        """*sql*'s rows in each project file that holds a ref in *within*, one frame of *schema* each.
 
-        *read* gets that file's cursor, in a `read` transaction, and the
-        refs it holds.  Several files are read at once, each on a pool
-        thread with its own cursor: a statement has a fixed cost on every
-        file, which reading them in turn would pay once per file.  Refs are
-        grouped by project with one registry copy, so a project's refs are
-        read together, and each group reads its project's file as its read
-        starts: a file a compaction replaced while the group waited for a
-        thread is deleted after `retire_delay_s`.
+        *sql* names its tables with no database: it runs on each file on
+        its own, through a cursor that has `USE`d that file, in a `read`
+        transaction, so it sees only that project's rows. The refs a file
+        holds are registered beside them as the view `_snapshot_refs`, and
+        *views* under their keyword names. `_snapshot_refs` is `Store`'s to
+        provide: only it knows which refs each file holds, so every read
+        whose SQL joins it comes through here, even for one ref. Frames come
+        back in the order of each project's first ref in *within*, for the
+        caller to merge.
+
+        Several files are read at once, each on a pool thread with its own
+        cursor: a statement has a fixed cost on every file, which reading
+        them in turn would pay once per file. Refs are grouped by project
+        with one registry copy, and each group reads its project's file as
+        its read starts: a file a compaction replaced while the group waited
+        for a thread is deleted after `retire_delay_s`.
         """
         registry = self._registry_copy
         groups: dict[int, list[SnapshotRef]] = {}
         for ref in within:
             groups.setdefault(self._project(ref.repo, registry), []).append(ref)
 
-        def run(project_id: int, refs: list[SnapshotRef]) -> T:
+        def run(project_id: int, refs: list[SnapshotRef]) -> dy.DataFrame[S]:
             # The project's file as the read starts; a project forgotten
             # since is read from the file it had when the call began.
             file = self._registry_copy.file_of.get(project_id, registry.file_of[project_id])
             if file in self._waiting:
                 raise IndexMigratingError
-            with self.read(Project(file)) as cur:
-                return read(cur, refs)
+            with (
+                self._read(Project(file)) as read,
+                registered_views(read, _snapshot_refs=snapshot_refs_view(refs), **views) as cur,
+            ):
+                return frame_of(cur.sql(sql, params=params), schema)
 
         if len(groups) <= 1:
             return [run(project_id, refs) for project_id, refs in groups.items()]
         return list(self._pool.map(run, groups.keys(), groups.values()))
 
-    def each_file[T](self, read: Callable[[duckdb.DuckDBPyConnection], T]) -> list[T]:
-        """Run *read* on every live project file at once, in a `read` transaction; one result each.
+    def sql_in_each_project[S: dy.Schema](
+        self, sql: str, params: Mapping[str, object], schema: type[S]
+    ) -> list[dy.DataFrame[S]]:
+        """*sql*'s rows in every live project file, one frame of *schema* each, read at once.
 
+        As `sql_within`, for every project rather than the ones some refs name.
         Raises `IndexMigratingError` while any file waits for `migrate`.
         """
         if self._waiting:
             raise IndexMigratingError
         chosen = dict(self._registry_copy.file_of)
 
-        def run(project_id: int, file: str) -> T:
-            # As in `across`: the project's file as the read starts, or the
+        def run(project_id: int, file: str) -> dy.DataFrame[S]:
+            # As in `sql_within`: the project's file as the read starts, or the
             # file it had when the call began if it has been forgotten since.
             current = self._registry_copy.file_of.get(project_id, file)
-            with self.read(Project(current)) as cur:
-                return read(cur)
+            with self._read(Project(current)) as cur:
+                return frame_of(cur.sql(sql, params=params), schema)
 
         return list(self._pool.map(run, chosen.keys(), chosen.values()))
 
