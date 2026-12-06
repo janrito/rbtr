@@ -27,3 +27,55 @@
 
 ; `this` is the enclosing class's instance.
 (this) @_self
+
+; A function's parameters of a named type, by value, reference or pointer,
+; and its declared locals are its locals (`@_local`), with their written
+; type as `@_local_type`: in `int f(const Store& store)`, `store.load()` is
+; a call on a `Store`. An `auto` local made by calling or `new`-ing a class
+; takes that class.
+(parameter_declaration
+  type: [
+    (type_identifier)
+    (qualified_identifier)
+  ] @_local_type
+  declarator: [
+    (identifier) @_local
+    (reference_declarator
+      (identifier) @_local)
+    (pointer_declarator
+      declarator: (identifier) @_local)
+  ])
+
+(declaration
+  type: [
+    (type_identifier)
+    (qualified_identifier)
+  ] @_local_type
+  declarator: [
+    (identifier) @_local
+    (init_declarator
+      declarator: [
+        (identifier) @_local
+        (reference_declarator
+          (identifier) @_local)
+        (pointer_declarator
+          declarator: (identifier) @_local)
+      ])
+  ])
+
+(declaration
+  type: (placeholder_type_specifier)
+  declarator: (init_declarator
+    declarator: (identifier) @_local
+    value: [
+      (call_expression
+        function: [
+          (identifier)
+          (qualified_identifier)
+        ] @_local_type)
+      (new_expression
+        type: [
+          (type_identifier)
+          (qualified_identifier)
+        ] @_local_type)
+    ]))

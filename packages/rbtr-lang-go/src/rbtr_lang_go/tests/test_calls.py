@@ -8,6 +8,9 @@
   reaches: the shallowest embedding wins, whatever the field order, and a
   struct's own method hides a promoted one.
 - `root-package`: files at the repository root are one package, each seeing the others' definitions.
+- `call-forms`: a method reached through its receiver, a typed parameter, a
+  composite literal and a typed `var`; a struct field and a factory's return
+  are not followed.
 """
 
 from __future__ import annotations
@@ -23,6 +26,37 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        pytest.param(
+            "call-forms",
+            {
+                ("store.go", "Store::Load"): {
+                    ("store.go", "Reload", "calls"),
+                    ("app.go", "viaParam", "calls"),
+                    ("app.go", "viaLiteral", "calls"),
+                    ("app.go", "viaVar", "calls"),
+                },
+            },
+            id="each-typed-call-form-reaches-the-method",
+        ),
+        pytest.param(
+            "call-forms",
+            {
+                ("store.go", "Store::Load"): {
+                    ("store.go", "Reload", "calls"),
+                    ("app.go", "viaParam", "calls"),
+                    ("app.go", "viaLiteral", "calls"),
+                    ("app.go", "viaVar", "calls"),
+                    ("app.go", "Run", "calls"),
+                    ("app.go", "viaFactory", "calls"),
+                }
+            },
+            id="a-struct-field-and-a-factorys-return-reach-the-method",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="names only: a field's and a function's written types are not "
+                "recorded (call-graph coverage plan, Phase 4)",
+            ),
+        ),
         # `main.go` and `util.go` at the repository root, one package: `helper()` calls `util.go`'s.
         pytest.param(
             "root-package",

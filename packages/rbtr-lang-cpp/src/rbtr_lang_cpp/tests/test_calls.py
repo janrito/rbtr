@@ -6,6 +6,9 @@
 - `member-order`: which inherited member a call reaches. A name found in
   two bases is ambiguous, a compile error, unless one hides the other: an
   override hides what it overrides, through a shared virtual base too.
+- `call-forms`: a method reached through `this`, the class, a parameter by
+  value, reference or pointer, a declared local and `auto` made by the class;
+  a typed member and a factory's return are not followed.
 """
 
 from __future__ import annotations
@@ -21,6 +24,49 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        # Each caller calls `Store::load` its own way.
+        pytest.param(
+            "call-forms",
+            {
+                ("store.hpp", "Store::load"): {
+                    ("app.cpp", '#include "store.hpp"', "imports"),
+                    ("store.hpp", "reload", "calls"),
+                    ("app.cpp", "via_value", "calls"),
+                    ("app.cpp", "via_reference", "calls"),
+                    ("app.cpp", "via_pointer", "calls"),
+                    ("app.cpp", "via_declared", "calls"),
+                    ("app.cpp", "via_auto", "calls"),
+                },
+                ("store.hpp", "Store::create"): {
+                    ("app.cpp", '#include "store.hpp"', "imports"),
+                    ("app.cpp", "via_static", "calls"),
+                    ("app.cpp", "via_factory", "calls"),
+                },
+            },
+            id="each-typed-call-form-reaches-the-method",
+        ),
+        pytest.param(
+            "call-forms",
+            {
+                ("store.hpp", "Store::load"): {
+                    ("app.cpp", '#include "store.hpp"', "imports"),
+                    ("store.hpp", "reload", "calls"),
+                    ("app.cpp", "via_value", "calls"),
+                    ("app.cpp", "via_reference", "calls"),
+                    ("app.cpp", "via_pointer", "calls"),
+                    ("app.cpp", "via_declared", "calls"),
+                    ("app.cpp", "via_auto", "calls"),
+                    ("app.cpp", "run", "calls"),
+                    ("app.cpp", "via_factory", "calls"),
+                }
+            },
+            id="a-typed-member-and-a-factorys-return-reach-the-method",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="names only: a member's and a function's written types are not "
+                "recorded (call-graph coverage plan, Phase 4)",
+            ),
+        ),
         # `check()` in `Order::save`, defined in `save.cpp`, reaches `Order`'s `check` through its class.
         pytest.param(
             "out-of-class",

@@ -40,13 +40,35 @@
     ]
   },
   {
+    "name": "import { Greeter } from \"./greeter\";",
+    "kind": "import",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 11,
+    "line_end": 11,
+    "imports": [
+      {
+        "module": "./greeter",
+        "names": "Greeter",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "Greeter",
+            "local": "Greeter"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "name": "name",
     "kind": "variable",
     "file_path": "Greeting.svelte",
     "scope": "",
     "language": "typescript",
-    "line_start": 12,
-    "line_end": 12
+    "line_start": 13,
+    "line_end": 13
   },
   {
     "name": "shout",
@@ -54,26 +76,35 @@
     "file_path": "Greeting.svelte",
     "scope": "",
     "language": "typescript",
-    "line_start": 14,
-    "line_end": 16
-  },
-  {
-    "name": "",
-    "kind": "fragment",
-    "file_path": "Greeting.svelte",
-    "scope": "",
-    "language": "svelte",
-    "line_start": 17,
+    "line_start": 15,
     "line_end": 17
   },
   {
+    "name": "welcome",
+    "kind": "function",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 19,
+    "line_end": 21
+  },
+  {
     "name": "",
     "kind": "fragment",
     "file_path": "Greeting.svelte",
     "scope": "",
     "language": "svelte",
-    "line_start": 19,
-    "line_end": 19
+    "line_start": 22,
+    "line_end": 22
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 24,
+    "line_end": 24
   },
   {
     "name": "$accent",
@@ -81,8 +112,8 @@
     "file_path": "Greeting.svelte",
     "scope": "",
     "language": "scss",
-    "line_start": 20,
-    "line_end": 20
+    "line_start": 25,
+    "line_end": 25
   },
   {
     "name": ".greeting",
@@ -90,8 +121,8 @@
     "file_path": "Greeting.svelte",
     "scope": "",
     "language": "scss",
-    "line_start": 22,
-    "line_end": 25
+    "line_start": 27,
+    "line_end": 30
   },
   {
     "name": "",
@@ -99,8 +130,8 @@
     "file_path": "Greeting.svelte",
     "scope": "",
     "language": "svelte",
-    "line_start": 26,
-    "line_end": 26
+    "line_start": 31,
+    "line_end": 31
   },
   {
     "name": "Greeting",
@@ -108,8 +139,8 @@
     "file_path": "Greeting.svelte",
     "scope": "",
     "language": "svelte",
-    "line_start": 28,
-    "line_end": 28
+    "line_start": 33,
+    "line_end": 33
   },
   {
     "name": "",
@@ -128,6 +159,24 @@
     "language": "typescript",
     "line_start": 3,
     "line_end": 5
+  },
+  {
+    "name": "Greeter",
+    "kind": "class",
+    "file_path": "greeter.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 7,
+    "line_end": 11
+  },
+  {
+    "name": "say",
+    "kind": "method",
+    "file_path": "greeter.ts",
+    "scope": "Greeter",
+    "language": "typescript",
+    "line_start": 8,
+    "line_end": 10
   },
   {
     "name": "",

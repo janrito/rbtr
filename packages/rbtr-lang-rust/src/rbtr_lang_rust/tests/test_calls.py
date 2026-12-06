@@ -7,6 +7,9 @@
 - `member-order`: which method a call on `self` reaches: an inherent
   method before a trait's of the same name, a trait's default method when
   the type has none, and a supertrait's from its subtrait.
+- `call-forms`: a method reached through `self`, the type, a parameter of the
+  type or a reference to it, a struct literal and an annotated `let`; a typed
+  field and a factory's return are not followed.
 """
 
 from __future__ import annotations
@@ -22,6 +25,43 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        # Each caller calls `Store::load` its own way.
+        pytest.param(
+            "call-forms",
+            {
+                ("src/store.rs", "Store::load"): {
+                    ("src/lib.rs", "mod store;", "imports"),
+                    ("src/store.rs", "reload", "calls"),
+                    ("src/app.rs", "via_param", "calls"),
+                    ("src/app.rs", "via_ref", "calls"),
+                    ("src/app.rs", "via_mut", "calls"),
+                    ("src/app.rs", "via_literal", "calls"),
+                    ("src/app.rs", "via_annotated", "calls"),
+                },
+                ("src/store.rs", "Store::create"): {
+                    ("src/lib.rs", "mod store;", "imports"),
+                    ("src/app.rs", "via_static", "calls"),
+                    ("src/app.rs", "via_annotated", "calls"),
+                    ("src/app.rs", "via_factory", "calls"),
+                },
+            },
+            id="each-typed-call-form-reaches-the-method",
+        ),
+        pytest.param(
+            "call-forms",
+            {
+                ("src/store.rs", "Store::load"): {
+                    ("src/app.rs", "run", "calls"),
+                    ("src/app.rs", "via_factory", "calls"),
+                }
+            },
+            id="a-typed-field-and-a-factorys-return-reach-the-method",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="names only: a field's and a function's written types are not "
+                "recorded (call-graph coverage plan, Phase 4)",
+            ),
+        ),
         # `crate::util::log()` calls `log` in `src/util.rs`.
         pytest.param(
             "crate-path",

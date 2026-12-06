@@ -56,7 +56,7 @@ javascript = LanguageRegistration(
     index_files=frozenset({"index.js"}),
     import_targets=frozenset({"javascript", "css"}),
     source_roots=("", "src"),
-    extraction_serial=13,
+    extraction_serial=14,
 )
 typescript = LanguageRegistration(
     id="typescript",
@@ -83,7 +83,7 @@ typescript = LanguageRegistration(
     index_files=frozenset({"index.ts", "index.js"}),
     import_targets=frozenset({"typescript", "tsx", "javascript", "css"}),
     source_roots=("", "src"),
-    extraction_serial=12,
+    extraction_serial=13,
 )
 tsx = LanguageRegistration(
     id="tsx",
@@ -110,5 +110,5 @@ tsx = LanguageRegistration(
     index_files=frozenset({"index.tsx", "index.ts", "index.js"}),
     import_targets=frozenset({"tsx", "typescript", "javascript", "css"}),
     source_roots=("", "src"),
-    extraction_serial=10,
+    extraction_serial=11,
 )

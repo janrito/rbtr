@@ -9,6 +9,8 @@
 - `member-order`: which inherited method a call reaches, by Ruby's
   ancestors: the class, then its modules from the last included, then its
   superclass; a module already among them is not added again.
+- `call-forms`: a method reached through `self`, the class and a local made
+  by `new`; an instance variable and a factory's return are not followed.
 """
 
 from __future__ import annotations
@@ -24,6 +26,40 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        pytest.param(
+            "call-forms",
+            {
+                ("store.rb", "Store::load"): {
+                    ("app.rb", 'require_relative "store"', "imports"),
+                    ("store.rb", "reload", "calls"),
+                    ("app.rb", "via_constructor", "calls"),
+                },
+                ("store.rb", "Store::create"): {
+                    ("app.rb", 'require_relative "store"', "imports"),
+                    ("app.rb", "via_class", "calls"),
+                    ("app.rb", "via_factory", "calls"),
+                },
+            },
+            id="each-typed-call-form-reaches-the-method",
+        ),
+        pytest.param(
+            "call-forms",
+            {
+                ("store.rb", "Store::load"): {
+                    ("app.rb", 'require_relative "store"', "imports"),
+                    ("store.rb", "reload", "calls"),
+                    ("app.rb", "via_constructor", "calls"),
+                    ("app.rb", "run", "calls"),
+                    ("app.rb", "via_factory", "calls"),
+                }
+            },
+            id="an-instance-variable-and-a-factorys-return-reach-the-method",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="names only: an instance variable's and a method's types are not "
+                "recorded (call-graph coverage plan, Phase 4)",
+            ),
+        ),
         # `super` in `Order#save` calls `Model#save`.
         pytest.param(
             "bare-super",

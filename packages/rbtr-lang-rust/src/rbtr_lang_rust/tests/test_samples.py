@@ -22,7 +22,10 @@ def test_extraction_matches_snapshot(indexed: Indexed, snapshot_json: SnapshotAs
 def test_every_edge_reaches_what_it_names(indexed: Indexed) -> None:
     """Each target the sample's edges reach is reached by exactly the chunks named, by any edge."""
     reached = {
-        ("rust.rs", "greet"): {("rust.rs", "greet_world", "calls")},
+        ("rust.rs", "greet"): {
+            ("rust.rs", "format_greeting", "calls"),
+            ("rust.rs", "greet_world", "calls"),
+        },
         ("src/config.rs", "LOCALE"): {
             ("rust.rs", "use crate::config::LOCALE;", "imports"),
             ("src/orders.rs", "use crate::config::LOCALE as locale;", "imports"),

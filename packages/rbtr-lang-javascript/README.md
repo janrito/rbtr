@@ -59,9 +59,10 @@ rbtr resolves calls by the names they are written with, without types
 or control flow. These are what that gets wrong in this language; each
 is a strict expected failure, so fixing one fails its test.
 
-| What happens                                                                                                                                                                                       | Why                                                                                           | Pinned by                                                  |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| A JavaScript default import of an export named otherwise (`import Button from "./widget.js"`, `export default function Widget`) reaches nothing                                                    | It binds its local name, which the module does not define.                                    | `test_a_default_import_reaches_the_default_export`         |
+| What happens                                                                                                                                    | Why                                                                                                                                     | Pinned by                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| A JavaScript default import of an export named otherwise (`import Button from "./widget.js"`, `export default function Widget`) reaches nothing | It binds its local name, which the module does not define.                                                                              | `test_a_default_import_reaches_the_default_export`          |
+| A call through a typed class field (`this.store.load()` with `store: Store`) or on a call's result (`Store.create().load()`) reaches nothing    | A field's and a function's written types are not recorded; a local's are (a typed parameter, an annotated local, a local made by `new`) | `test_a_typed_field_and_a_factorys_return_reach_the_method` |
 
 ## Grammar & dependencies
 

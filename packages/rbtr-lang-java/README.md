@@ -32,6 +32,16 @@ import java.util.List;             // import, imports [{module: java.util.List, 
 
 None. Java does not embed other languages.
 
+## Limitations
+
+rbtr resolves calls by the names they are written with, without types
+or control flow. These are what that gets wrong in this language; each
+is a strict expected failure, so fixing one fails its test.
+
+| What happens                                                                                                                     | Why                                                                                      | Pinned by                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| A call through a typed field (`field.load()` with `Store field`) or on a call's result (`Store.create().load()`) reaches nothing | A field's and a method's written types are not recorded; a parameter's and a local's are | `test_a_typed_field_and_a_factorys_return_reach_the_method` |
+
 ## Grammar & dependencies
 
 Uses the `tree-sitter-java` grammar. No dependency on other language plugins.

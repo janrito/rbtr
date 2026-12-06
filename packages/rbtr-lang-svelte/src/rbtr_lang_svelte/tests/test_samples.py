@@ -26,6 +26,7 @@ def test_every_edge_reaches_what_it_names(indexed: Indexed) -> None:
             ("Greeting.svelte", 'import { greet } from "./greeter";', "imports"),
             ("Greeting.svelte", "shout", "calls"),
         },
+        ("greeter.ts", "Greeter::say"): {("Greeting.svelte", "welcome", "calls")},
         ("src/b.js", "helper"): {("src/A.svelte", "import { helper } from './b.js';", "imports")},
     }
     with indexed(Path(__file__).parent / "samples" / "svelte") as build:

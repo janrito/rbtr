@@ -9,6 +9,9 @@
   by Python's method resolution order (C3): an override hides what it
   overrides, the first listed base wins, a base's base precedes a later
   base, and a diamond's shared base comes last.
+- `call-forms`: a method reached through `self`, the class, a typed
+  parameter, a constructed local and an annotated local; a typed attribute
+  and a factory's return are not followed.
 """
 
 from __future__ import annotations
@@ -25,6 +28,42 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        pytest.param(
+            "call-forms",
+            {
+                ("store.py", "Store::load"): {
+                    ("store.py", "reload", "calls"),
+                    ("app.py", "via_param", "calls"),
+                    ("app.py", "via_constructor", "calls"),
+                    ("app.py", "via_annotated", "calls"),
+                },
+                ("store.py", "Store::create"): {
+                    ("app.py", "via_class", "calls"),
+                    ("app.py", "via_annotated", "calls"),
+                    ("app.py", "via_factory", "calls"),
+                },
+            },
+            id="each-typed-call-form-reaches-the-method",
+        ),
+        pytest.param(
+            "call-forms",
+            {
+                ("store.py", "Store::load"): {
+                    ("store.py", "reload", "calls"),
+                    ("app.py", "via_param", "calls"),
+                    ("app.py", "via_constructor", "calls"),
+                    ("app.py", "via_annotated", "calls"),
+                    ("app.py", "run", "calls"),
+                    ("app.py", "via_factory", "calls"),
+                }
+            },
+            id="a-typed-attribute-and-a-factorys-return-reach-the-method",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="names only: an attribute's and a function's written types are not "
+                "recorded (call-graph coverage plan, Phase 4)",
+            ),
+        ),
         pytest.param(
             "reassigned-local",
             {

@@ -47,3 +47,51 @@
 (this) @_self
 
 (super) @_super
+
+; A method's typed parameters and locals are its locals (`@_local`), with
+; their written type as `@_local_type`: in `int f(Store store)`,
+; `store.load()` is a call on a `Store`. A generic type is read by its name,
+; and a `var` local by the class its `new` constructs.
+(formal_parameter
+  type: [
+    (type_identifier)
+    (scoped_type_identifier)
+  ] @_local_type
+  name: (identifier) @_local)
+
+(formal_parameter
+  type: (generic_type
+    .
+    [
+      (type_identifier)
+      (scoped_type_identifier)
+    ] @_local_type)
+  name: (identifier) @_local)
+
+((local_variable_declaration
+  type: [
+    (type_identifier)
+    (scoped_type_identifier)
+  ] @_local_type
+  declarator: (variable_declarator
+    name: (identifier) @_local))
+  (#not-eq? @_local_type "var"))
+
+(local_variable_declaration
+  type: (generic_type
+    .
+    [
+      (type_identifier)
+      (scoped_type_identifier)
+    ] @_local_type)
+  declarator: (variable_declarator
+    name: (identifier) @_local))
+
+(local_variable_declaration
+  declarator: (variable_declarator
+    name: (identifier) @_local
+    value: (object_creation_expression
+      type: [
+        (type_identifier)
+        (scoped_type_identifier)
+      ] @_local_type)))

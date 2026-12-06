@@ -565,10 +565,14 @@ def fold_comments(
     )
 
 
-def binding_order() -> pl.Expr:
-    """A local's binding (`bound_at`) ranked for a call at `start_byte`: the latest before it first, then the earliest after."""
-    before = pl.col("bound_at") <= pl.col("start_byte")
-    return pl.when(before).then(-pl.col("bound_at")).otherwise(pl.col("bound_at") + 2**40)
+def bound_after_call() -> pl.Expr:
+    """Whether a local's binding (`bound_at`) comes after the call at `start_byte`."""
+    return pl.col("bound_at") > pl.col("start_byte")
+
+
+def distance_from_call() -> pl.Expr:
+    """How far a local's binding (`bound_at`) is from the call at `start_byte`, in bytes."""
+    return (pl.col("bound_at") - pl.col("start_byte")).abs()
 
 
 def written_names(text: pl.Expr) -> pl.Expr:
@@ -926,7 +930,13 @@ def with_metadata(
         .group_by("reference", "start_byte", "holder_start", "holder_end", "type", "bound_at")
         .agg(pl.col("defined_inside").any())
         .filter(~pl.col("defined_inside"))
-        .sort(span, pl.col("type").is_null(), binding_order())
+        .sort(
+            span,
+            pl.col("type").is_null(),
+            bound_after_call(),
+            distance_from_call(),
+            pl.col("type").list.join("."),
+        )
         .unique("reference", keep="first", maintain_order=True)
         .select("reference", "type", lookup=pl.lit(Lookup.TYPE.value))
     )

@@ -42,3 +42,40 @@
     (identifier)
     (member_expression)
   ] @_base)
+
+; A function's typed parameters and annotated locals are its locals
+; (`@_local`), with their written type as `@_local_type`: in
+; `function f(store: Store)`, `store.load()` is a call on a `Store`. A
+; generic type is read by its name (`Box<Store>` is a `Box`).
+(required_parameter
+  pattern: (identifier) @_local
+  type: (type_annotation
+    [
+      (type_identifier)
+      (nested_type_identifier)
+    ] @_local_type))
+
+(optional_parameter
+  pattern: (identifier) @_local
+  type: (type_annotation
+    [
+      (type_identifier)
+      (nested_type_identifier)
+    ] @_local_type))
+
+(required_parameter
+  pattern: (identifier) @_local
+  type: (type_annotation
+    (generic_type
+      name: [
+        (type_identifier)
+        (nested_type_identifier)
+      ] @_local_type)))
+
+(variable_declarator
+  name: (identifier) @_local
+  type: (type_annotation
+    [
+      (type_identifier)
+      (nested_type_identifier)
+    ] @_local_type))

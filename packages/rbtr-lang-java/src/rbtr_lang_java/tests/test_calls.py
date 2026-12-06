@@ -6,6 +6,9 @@
   chain before any interface's default method, and of interfaces the most
   specific (one extending another overrides it).
 - `root-package`: classes at the repository root are one (unnamed) package, each seeing the others.
+- `call-forms`: a method reached through `this`, the class, a typed
+  parameter, a typed local and `var` made by `new`; a typed field and a
+  factory's return are not followed.
 """
 
 from __future__ import annotations
@@ -21,6 +24,39 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        # Each caller calls `Store.load` its own way.
+        pytest.param(
+            "call-forms",
+            {
+                ("Store.java", "Store::load"): {
+                    ("Store.java", "reload", "calls"),
+                    ("App.java", "viaParam", "calls"),
+                    ("App.java", "viaDeclared", "calls"),
+                    ("App.java", "viaVar", "calls"),
+                },
+                ("Store.java", "Store::create"): {
+                    ("App.java", "viaStatic", "calls"),
+                    ("App.java", "viaDeclared", "calls"),
+                    ("App.java", "viaFactory", "calls"),
+                },
+            },
+            id="each-typed-call-form-reaches-the-method",
+        ),
+        pytest.param(
+            "call-forms",
+            {
+                ("Store.java", "Store::load"): {
+                    ("App.java", "viaField", "calls"),
+                    ("App.java", "viaFactory", "calls"),
+                }
+            },
+            id="a-typed-field-and-a-factorys-return-reach-the-method",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="names only: a field's and a function's written types are not "
+                "recorded (call-graph coverage plan, Phase 4)",
+            ),
+        ),
         # `Main.java` and `Util.java` at the repository root, one package: `Util.helper()` calls `Util.java`'s.
         pytest.param(
             "root-package",

@@ -13,3 +13,14 @@
 (this) @_self
 
 (super) @_super
+
+; A local made by `new` is a local (`@_local`) of the class constructed, its
+; `@_local_type`: after `const store = new Store()`, `store.load()` is a
+; call on a `Store`.
+(variable_declarator
+  name: (identifier) @_local
+  value: (new_expression
+    constructor: [
+      (identifier)
+      (member_expression)
+    ] @_local_type))

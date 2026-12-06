@@ -5,6 +5,11 @@
 - `member-order`: which inherited member a call on `this` reaches. A class
   has one base, so an override hides what it overrides; TypeScript's
   `implements` names an interface, whose signatures no call reaches.
+- `call-forms-ts`: a method reached through each way TypeScript writes a call
+  on a value: `this`, the class, a typed parameter, a constructed local, an
+  annotated local; a typed field and a factory's return are not followed.
+- `call-forms-js`: a method reached through `this`, the class, and a local
+  made by `new`.
 """
 
 from __future__ import annotations
@@ -20,6 +25,50 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        pytest.param(
+            "call-forms-js",
+            {
+                ("store.js", "Store::load"): {
+                    ("store.js", "reload", "calls"),
+                    ("app.js", "viaConstructor", "calls"),
+                },
+                ("store.js", "Store::create"): {("app.js", "viaStatic", "calls")},
+            },
+            id="a-local-made-by-new-reaches-the-method",
+        ),
+        # Each caller calls `Store.load` its own way.
+        pytest.param(
+            "call-forms-ts",
+            {
+                ("store.ts", "Store::load"): {
+                    ("store.ts", "reload", "calls"),
+                    ("app.ts", "viaParam", "calls"),
+                    ("app.ts", "viaConstructor", "calls"),
+                    ("app.ts", "viaAnnotated", "calls"),
+                },
+                ("store.ts", "Store::create"): {
+                    ("app.ts", "viaStatic", "calls"),
+                    ("app.ts", "viaAnnotated", "calls"),
+                    ("app.ts", "viaFactory", "calls"),
+                },
+            },
+            id="each-typed-call-form-reaches-the-method",
+        ),
+        pytest.param(
+            "call-forms-ts",
+            {
+                ("store.ts", "Store::load"): {
+                    ("app.ts", "run", "calls"),
+                    ("app.ts", "viaFactory", "calls"),
+                }
+            },
+            id="a-typed-field-and-a-factorys-return-reach-the-method",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="names only: a field's and a function's written types are not "
+                "recorded (call-graph coverage plan, Phase 4)",
+            ),
+        ),
         # `import Button from "./widget.js"` binds `Widget`, the default export; `Button()` calls it.
         pytest.param(
             "default-export",
