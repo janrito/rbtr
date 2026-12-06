@@ -33,6 +33,7 @@ from rbtr.config import WeightTriple, config as rbtr_config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import SearchRequest, SearchResponse
 from rbtr.domain.models import QueryKind
+from rbtr.index.classify import classify_query
 from rbtr_eval.agg import Dimension, rank_by_score, search_metric_aggs
 from rbtr_eval.charts import render_vl_to_png
 from rbtr_eval.formatting import md_table
@@ -183,10 +184,12 @@ def _collect_scored_candidates(
 ) -> tuple[dy.DataFrame[ScoredCandidate], dy.DataFrame[QueryMeta]]:
     """One RPC per query, returning all component scores.
 
-    Sends `SearchRequest(limit=50)` with no weight override so
-    that normalisation uses default weights.  Returns a candidate
-    frame (one row per result per query) and a query-metadata
-    frame (one row per query).
+    Sends a `SearchRequest` with no weight override, so that
+    normalisation uses default weights, asking for as many results as
+    the query kind's reranker pool: every candidate a search reranks,
+    gathered as any search gathers them.  Returns a candidate frame
+    (one row per result per query) and a query-metadata frame (one row
+    per query).
     """
     rows: list[dict[str, object]] = []
     for i, query in enumerate(queries.iter_rows(named=True), 1):
@@ -196,7 +199,7 @@ def _collect_scored_candidates(
             SearchRequest(
                 repo_path=str(repo_path),
                 query=query["text"],
-                limit=50,
+                limit=rbtr_config.reranker_settings[classify_query(query["text"])].pool,
                 explain=True,
             ),
         )

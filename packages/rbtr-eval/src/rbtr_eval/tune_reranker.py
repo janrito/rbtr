@@ -106,10 +106,10 @@ def _collect_candidates(
     pool_grid: list[int],
     on_progress: ProgressCallback | None = None,
 ) -> tuple[dy.DataFrame[RerankerCandidate], dy.DataFrame[QueryMeta]]:
-    """Query the daemon once per (pool, query).
+    """Query the daemon once per (pool, query), asking for the whole pool.
 
-    Returns all result rows with `fusion` and `reranker`
-    scores, plus a query-metadata frame for rank computation.
+    Returns every candidate the reranker scored, with `fusion` and
+    `reranker` scores, plus a query-metadata frame for rank computation.
     Follows the same collection pattern as
     `tune._collect_scored_candidates`.
     """
@@ -126,6 +126,7 @@ def _collect_candidates(
                 SearchRequest(
                     repo_path=str(repo_path),
                     query=query["text"],
+                    limit=pool,
                     reranker_pool=pool,
                     explain=True,
                 ),
