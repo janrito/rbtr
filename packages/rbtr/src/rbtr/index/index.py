@@ -1,6 +1,6 @@
 """The code index's API: registry changes and every read.
 
-Writes go through the `WriteSession` that `Index.session` returns.
+Writes go through the `ProjectSession` that `Index.session` returns.
 ARCHITECTURE's "Data model" describes the files and tables.
 """
 
@@ -68,7 +68,7 @@ from rbtr.index.results import (
     snapshot_refs_view,
 )
 from rbtr.index.store import Store
-from rbtr.index.writer import WriteSession
+from rbtr.index.writer import ProjectSession
 from rbtr.languages.manager import get_manager
 
 log = structlog.get_logger(__name__)
@@ -105,7 +105,7 @@ class Index:
     Reads and registry methods use thread-local cursors and may run on different
     threads. Calls block, so keep them off a UI loop. The caller coordinates
     overlapping write workflows; Index methods do not acquire a shared writer
-    lock. Create and use each `WriteSession` on one thread.
+    lock. Create and use each `ProjectSession` on one thread.
 
     Read-only by default: registry writes and `session` require `writable=True`
     or raise `RuntimeError`. The caller owns the handle and closes it after all
@@ -149,19 +149,19 @@ class Index:
         values it joins against, each under its keyword name, and are
         dropped when the block ends.
         """
-        with registered_views(self._store.data(repo), **frames) as cur:
+        with registered_views(self._store.cursor(self._store.project_file(repo)), **frames) as cur:
             yield cur
 
-    def session(self, repo: Repo) -> WriteSession:
+    def session(self, repo: Repo) -> ProjectSession:
         """Return a transaction context manager for rows belonging to `repo`.
 
         Create and use it on the same thread. Entry begins a transaction; normal
         exit flushes and commits, exceptional exit rolls back that transaction.
-        Writes must satisfy `WriteSession`'s completion rules. Raise `RuntimeError`
+        Writes must satisfy `ProjectSession`'s completion rules. Raise `RuntimeError`
         on a read-only Index.
         """
         self._store.require_writable()
-        return WriteSession(self._store.data(repo), repo)
+        return ProjectSession(self._store.session(self._store.project_file(repo)), repo)
 
     def close(self) -> None:
         """Delete retired files and close connections after all users have finished."""
@@ -244,7 +244,7 @@ class Index:
     def watched_refs(self, repo: Repo) -> list[str]:
         """Return the repo's watched refs (symbolic names), sorted by name."""
         rows = (
-            self._store.data(repo)
+            self._store.cursor(self._store.project_file(repo))
             .sql(LIST_WATCHED_REFS_SQL, params={"repo_id": repo.repo_id})
             .fetchall()
         )
@@ -253,7 +253,7 @@ class Index:
     def has_indexed(self, *, at: SnapshotRef) -> bool:
         """Return whether the snapshot at *at* was fully indexed."""
         rows = (
-            self._store.data(at.repo)
+            self._store.cursor(self._store.project_file(at.repo))
             .sql(
                 HAS_INDEXED_SQL,
                 params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
@@ -265,7 +265,7 @@ class Index:
     def indexed_snapshots(self, repo: Repo) -> list[IndexedSnapshot]:
         """Return the repo's indexed snapshots, newest first."""
         rows = (
-            self._store.data(repo)
+            self._store.cursor(self._store.project_file(repo))
             .sql(LIST_INDEXED_COMMITS_SQL, params={"repo_id": repo.repo_id})
             .fetchall()
         )
@@ -277,7 +277,7 @@ class Index:
         Read-only. Used by dry-run GC reporting.
         """
         rows = (
-            self._store.data(at.repo)
+            self._store.cursor(self._store.project_file(at.repo))
             .sql(
                 COUNT_FILE_SNAPSHOTS_SQL,
                 params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
@@ -292,7 +292,7 @@ class Index:
         Read-only. Used by dry-run GC reporting.
         """
         rows = (
-            self._store.data(at.repo)
+            self._store.cursor(self._store.project_file(at.repo))
             .sql(
                 COUNT_EDGES_SQL,
                 params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
@@ -324,7 +324,11 @@ class Index:
         if not drop_shas:
             return ChunkSplit(dropped=0, kept=0)
         params = {"repo_id": repo.repo_id, "drop_shas": drop_shas}
-        rows = self._store.data(repo).sql(COUNT_GC_CHUNK_SPLIT_SQL, params=params).fetchall()
+        rows = (
+            self._store.cursor(self._store.project_file(repo))
+            .sql(COUNT_GC_CHUNK_SPLIT_SQL, params=params)
+            .fetchall()
+        )
         if not rows:
             return ChunkSplit(dropped=0, kept=0)
         return ChunkSplit(dropped=int(rows[0][0]), kept=int(rows[0][1]))
@@ -363,7 +367,9 @@ class Index:
             return cur.sql(CHUNK_COUNTS_BY_SNAPSHOT_SQL, params=params).pl()
 
         frames = (
-            [count(self._store.data(repo))] if repo is not None else self._store.each_file(count)
+            [count(self._store.cursor(self._store.project_file(repo)))]
+            if repo is not None
+            else self._store.each_file(count)
         )
         if not frames:
             return SnapshotCountsRow.create_empty()
@@ -415,7 +421,7 @@ class Index:
         chunks themselves by id.
         """
         rows = (
-            self._store.data(at.repo)
+            self._store.cursor(self._store.project_file(at.repo))
             .sql(
                 UNEMBEDDED_CHUNK_IDS_SQL,
                 params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
@@ -437,7 +443,8 @@ class Index:
             return ChunkResultRow.create_empty()
         params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
         with registered_views(
-            self._store.data(at.repo), _chunk_ids=chunk_ids_view(chunk_ids)
+            self._store.cursor(self._store.project_file(at.repo)),
+            _chunk_ids=chunk_ids_view(chunk_ids),
         ) as cur:
             return (
                 cur.sql(GET_CHUNKS_BY_ID_SQL, params=params)
@@ -477,7 +484,7 @@ class Index:
             "name": name,
         }
         return (
-            self._store.data(at.repo)
+            self._store.cursor(self._store.project_file(at.repo))
             .sql(GET_CHUNKS_SQL, params=params)
             .pl()
             .pipe(ChunkResultRow.validate, cast=True)
@@ -494,7 +501,8 @@ class Index:
         if not target_ids:
             return InboundRefResultRow.create_empty()
         with registered_views(
-            self._store.data(at.repo), _snapshot_refs=snapshot_refs_view([at])
+            self._store.cursor(self._store.project_file(at.repo)),
+            _snapshot_refs=snapshot_refs_view([at]),
         ) as cur:
             return (
                 cur.sql(INBOUND_REFS_SQL, params={"target_ids": target_ids})
@@ -549,7 +557,9 @@ class Index:
             "scope_all": not file_paths,
         }
         paths = file_paths_view(file_paths or [])
-        with registered_views(self._store.data(between.repo), _file_paths=paths) as cur:
+        with registered_views(
+            self._store.cursor(self._store.project_file(between.repo)), _file_paths=paths
+        ) as cur:
             return (
                 cur.sql(CHANGED_SYMBOLS_SQL, params=params)
                 .pl()

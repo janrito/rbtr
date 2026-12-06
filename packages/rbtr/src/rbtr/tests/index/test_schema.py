@@ -40,6 +40,7 @@ from rbtr.index.build import build_index
 from rbtr.index.constants import EMBEDDING_FORMAT_VERSION, SCHEMA_VERSION
 from rbtr.index.embed import embed_index
 from rbtr.index.embeddings import Embedder
+from rbtr.index.files import IndexFile, Project, Registry, WriteSession
 from rbtr.index.index import Index
 from rbtr.index.migrations import BringForward, FileKind, Migrate, chain, parse_calver, run
 from rbtr.tests.conftest import make_commit
@@ -545,11 +546,14 @@ ALTER TABLE rebuilt RENAME TO padding;
 
 
 @pytest.mark.parametrize(
-    ("kind", "schema"),
-    [(FileKind.REGISTRY, "registry.sql"), (FileKind.PROJECT, "schema.sql")],
+    ("kind", "schema", "file"),
+    [
+        (FileKind.REGISTRY, "registry.sql", Registry()),
+        (FileKind.PROJECT, "schema.sql", Project("migrated.duckdb")),
+    ],
 )
 def test_migrating_a_kind_from_its_base_gives_the_schema_of_a_new_file(
-    kind: FileKind, schema: str
+    kind: FileKind, schema: str, file: IndexFile
 ) -> None:
     """A file migrated through every shipped migration has the schema a new file gets.
 
@@ -572,7 +576,11 @@ at {migrations[0].start}"
     with duckdb.connect() as migrated, duckdb.connect() as fresh:
         migrated.execute(base)
         start = migrations[0].start if migrations else SCHEMA_VERSION
-        run(migrated, BringForward(start, tuple(migrations)), current=SCHEMA_VERSION)
+        run(
+            WriteSession(migrated, file),
+            BringForward(start, tuple(migrations)),
+            current=SCHEMA_VERSION,
+        )
         fresh.execute(load_sql(schema))
         # DuckDB writes each object's `CREATE` statement from its catalog entry.
         migrated_ddl, fresh_ddl = (

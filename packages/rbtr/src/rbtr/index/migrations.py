@@ -11,10 +11,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 
-import duckdb
-
 from rbtr.errors import IndexSchemaTooNewError, RbtrError
 from rbtr.index import load_sql
+from rbtr.index.files import IndexFile, WriteSession
 
 _SET_SCHEMA_VERSION_SQL = load_sql("set_schema_version.sql")
 _CHAINS = importlib.resources.files("rbtr.index") / "sql" / "migrations"
@@ -138,20 +137,14 @@ def plan(
     )
 
 
-def run(cur: duckdb.DuckDBPyConnection, step: BringForward, *, current: str) -> None:
-    """Apply *step*'s migrations to *cur*'s file in order, then record *current*.
+def run[F: IndexFile](session: WriteSession[F], step: BringForward, *, current: str) -> None:
+    """Apply *step*'s migrations to *session*'s file in order, then record *current*.
 
-    Each runs in its own transaction that records its `end`, so a failure
-    re-raises and leaves the file at the last version reached.  *cur* must
-    have no transaction open.
+    Each runs in the session once, recording its `end`, so a failure
+    re-raises and leaves the file at the last version reached.
     """
     for migration in step.migrations:
-        cur.begin()
-        try:
-            cur.execute(migration.sql)
-            cur.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": migration.end})
-        except BaseException:
-            cur.rollback()
-            raise
-        cur.commit()
-    cur.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": current})
+        with session:
+            session.cursor.execute(migration.sql)
+            session.cursor.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": migration.end})
+    session.cursor.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": current})

@@ -34,6 +34,7 @@ from rbtr.git import common_dir
 from rbtr.index import load_sql
 from rbtr.index.constants import EMBEDDING_FORMAT_VERSION, SCHEMA_VERSION
 from rbtr.index.db import build_fts
+from rbtr.index.files import IndexFile, Project, Registry, WriteSession
 from rbtr.index.migrations import (
     BringForward,
     Chains,
@@ -114,7 +115,7 @@ class Store:
         self._load_fts(self._con)
         if db_path is None:
             self._con.execute("ATTACH ':memory:' AS registry")
-            self._create_registry()
+            self._create(Registry(), _REGISTRY_SQL)
             return
         path = Path(db_path)
         own_dir(path.parent)
@@ -122,7 +123,7 @@ class Store:
         # An in-memory instance spills to `.tmp` in the working directory
         # unless told otherwise; this is where a file database would.
         self._con.execute("SET temp_directory = ?", [f"{path}.tmp"])
-        self._attach_registry()
+        self._attach_file(str(self.db_path), Registry().alias)
         # Holding the registry, and so DuckDB's lock on it, no other process
         # opens the index while its files are brought forward.
         chains = {kind: chain(kind) for kind in FileKind}
@@ -135,16 +136,12 @@ class Store:
                 self._delete_unnamed_files()
                 for file in self._file_of.values():
                     if file not in self._waiting:
-                        self._check_embedding_version(self._cursor_for(_alias(file)))
+                        self._check_embedding_version(self.session(Project(file)))
             if migrate is Migrate.ON_OPEN:
                 self.migrate()
         except BaseException:
             self._con.close()
             raise
-
-    def _attach_registry(self) -> None:
-        """Attach `index.duckdb` as `registry`."""
-        self._attach_file(str(self.db_path), "registry")
 
     def _attach_file(self, target: str, alias: str) -> None:
         """Attach *target* as *alias*, or close and raise `IndexLockedError`.
@@ -168,25 +165,29 @@ class Store:
             )
             raise IndexLockedError(msg) from exc
 
-    def _create_registry(self) -> None:
-        """Create the registry's tables and record this schema version."""
-        cur = self._registry()
-        cur.execute(_REGISTRY_SQL)
-        cur.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": SCHEMA_VERSION})
+    def _create(self, file: IndexFile, schema: str) -> None:
+        """Create *schema*'s tables in *file* and record this schema version, in one session.
+
+        A crash before the commit leaves the file without tables, which the
+        next writable open creates again.
+        """
+        with self.session(file) as session:
+            session.cursor.execute(schema)
+            session.cursor.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": SCHEMA_VERSION})
 
     def _bring_registry_forward(self, chains: Chains) -> str | None:
         """Create, migrate in place or replace the registry; return the version it had.
 
         A read-only store refuses a missing registry with `IndexNotBuiltError`.
         """
-        registry = self._registry()
+        registry = self.cursor(Registry())
         try:
             rows = registry.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
         except duckdb.CatalogException:
             if not self._writable:
                 msg = f"No index at {self.db_path}; run `rbtr watch` first."
                 raise IndexNotBuiltError(msg) from None
-            self._create_registry()
+            self._create(Registry(), _REGISTRY_SQL)
             return SCHEMA_VERSION
         opened = str(rows[0][0]) if rows else None
         match plan(
@@ -195,7 +196,7 @@ class Store:
             case Replace(stored=stored):
                 self._replace(stored)
             case BringForward() as step:
-                run(registry, step, current=SCHEMA_VERSION)
+                run(self.session(Registry()), step, current=SCHEMA_VERSION)
                 log.info("index_file_migrated", file="registry", stored=step.stored)
             case Current():
                 pass
@@ -212,7 +213,7 @@ class Store:
         """
         waiting: dict[str, BringForward] = {}
         for file in self._file_of.values():
-            cur = self._cursor_for(_alias(file))
+            cur = self.cursor(Project(file))
             rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
             stored = str(rows[0][0]) if rows else opened
             match plan(
@@ -222,7 +223,7 @@ class Store:
                     self._replace(stored)
                     return {}
                 case BringForward(migrations=()) as step:
-                    run(cur, step, current=SCHEMA_VERSION)
+                    run(self.session(Project(file)), step, current=SCHEMA_VERSION)
                 case BringForward() as step:
                     waiting[file] = step
                 case Current() if not rows and self._writable:
@@ -243,7 +244,7 @@ class Store:
             consequence="every repository must be indexed again",
         )
         for file in self._file_of.values():
-            self._con.execute(f"DETACH {_alias(file)}")
+            self._con.execute(f"DETACH {Project(file).alias}")
         # The registry's path is unlinked while it is still open, so its
         # lock is held until a new file exists at the path: a process
         # that creates one first wins DuckDB's lock on it, and the attach
@@ -253,8 +254,8 @@ class Store:
         Path(f"{path}.wal").unlink(missing_ok=True)
         self._con.execute("DETACH registry")
         self._local.cursors = {}
-        self._attach_registry()
-        self._create_registry()
+        self._attach_file(str(self.db_path), Registry().alias)
+        self._create(Registry(), _REGISTRY_SQL)
         self._sync()
         self._replaced = ReplacedIndex(stored=stored, replaced_at=datetime.now(UTC))
 
@@ -282,14 +283,14 @@ class Store:
         for done, (file, step) in enumerate(waiting):
             on_progress("migrating", done, len(waiting))
             new = self._copy(file)
-            cur = self._cursor_for(_alias(new))
+            session = self.session(Project(new))
             try:
                 copied_bytes = self._file_bytes(new)
-                run(cur, step, current=SCHEMA_VERSION)
-                self._check_embedding_version(cur)
+                run(session, step, current=SCHEMA_VERSION)
+                self._check_embedding_version(session)
                 # A migration that replaced a table leaves the FTS index naming the old one.
-                build_fts(cur)
-                cur.execute("CHECKPOINT")
+                build_fts(session)
+                session.cursor.execute("CHECKPOINT")
             except BaseException:
                 self._detach(new)
                 raise
@@ -306,9 +307,9 @@ class Store:
                 "file": new,
                 "compacted_bytes": baseline,
             }
-            self._registry().execute(_SET_PROJECT_FILE_SQL, params)
+            self.cursor(Registry()).execute(_SET_PROJECT_FILE_SQL, params)
             self._sync()
-            # No read uses a waiting file (`_alias_of`), so the one replaced is
+            # No read uses a waiting file (`project_file`), so the one replaced is
             # deleted now rather than after `retire_delay_s`.
             self._retired = [(f, at) for f, at in self._retired if f != file]
             self._detach(file)
@@ -330,7 +331,7 @@ class Store:
         registry row names it (`_new_file`, `_copy`), so this attaches
         nothing.
         """
-        cur = self._registry()
+        cur = self.cursor(Registry())
         projects = cur.sql(_LIST_PROJECTS_SQL).fetchall()
         repos = cur.sql(_LIST_REPOS_SQL).fetchall()
         dropped = set(self._file_of.values()) - {str(r[1]) for r in projects}
@@ -397,7 +398,7 @@ class Store:
     def _attach(self, file: str) -> None:
         """Attach the project file named *file* under its alias."""
         target = ":memory:" if self.db_path is None else str(self._projects_dir / file)
-        self._attach_file(target, _alias(file))
+        self._attach_file(target, Project(file).alias)
 
     def _new_file(self) -> str:
         """Create, attach and return a fresh project file with the data schema.
@@ -407,12 +408,12 @@ class Store:
         """
         file = f"{uuid4().hex}.duckdb"
         self._attach(file)
-        cur = self._cursor_for(_alias(file))
-        cur.execute(_SCHEMA_SQL)
-        cur.execute(_SET_SCHEMA_VERSION_SQL, {"schema_version": SCHEMA_VERSION})
-        self._check_embedding_version(cur)
+        project = Project(file)
+        self._create(project, _SCHEMA_SQL)
+        session = self.session(project)
+        self._check_embedding_version(session)
         # Built on the empty table, so a search never meets a file without one.
-        build_fts(cur)
+        build_fts(session)
         return file
 
     def _file_bytes(self, file: str) -> int:
@@ -441,8 +442,9 @@ class Store:
         if existing is not None:
             return existing
         shared = common_dir(path) or path
-        cur = self._registry()
+        cur = self.cursor(Registry())
         rows = cur.sql(_GET_PROJECT_SQL, params={"common_dir": shared}).fetchall()
+        project = None
         if not rows:
             file = self._new_file()
             project = {
@@ -450,14 +452,14 @@ class Store:
                 "file": file,
                 "compacted_bytes": self._file_bytes(file),
             }
-            cur.begin()
-            project_id = int(cur.execute(_INSERT_PROJECT_SQL, project).fetchall()[0][0])
-        else:
-            cur.begin()
-            project_id = int(rows[0][0])
-        params = {"path": path, "project_id": project_id}
-        repo_id = int(cur.execute(_REGISTER_REPO_SQL, params).fetchall()[0][0])
-        cur.commit()
+        with self.session(Registry()) as session:
+            if project is not None:
+                inserted = session.cursor.execute(_INSERT_PROJECT_SQL, project).fetchall()
+                project_id = int(inserted[0][0])
+            else:
+                project_id = int(rows[0][0])
+            params = {"path": path, "project_id": project_id}
+            repo_id = int(session.cursor.execute(_REGISTER_REPO_SQL, params).fetchall()[0][0])
         self._sync()
         return Repo(repo_id=repo_id, repo_path=path)
 
@@ -476,19 +478,15 @@ class Store:
         repo_id = repo.repo_id
         project_id = self._project(repo)
         last = self._checkouts(project_id) == 1
-        cur = self._registry()
         if last:
-            cur.begin()
-            cur.execute(_FORGET_REPO_SQL, {"repo_id": repo_id})
-            cur.execute(_DELETE_PROJECT_SQL, {"project_id": project_id})
-            cur.commit()
+            with self.session(Registry()) as session:
+                session.cursor.execute(_FORGET_REPO_SQL, {"repo_id": repo_id})
+                session.cursor.execute(_DELETE_PROJECT_SQL, {"project_id": project_id})
         else:
-            data = self.data(repo)
-            data.begin()
-            for sql in _FORGET_ROWS_SQL:
-                data.execute(sql, {"repo_id": repo_id})
-            data.commit()
-            cur.execute(_FORGET_REPO_SQL, {"repo_id": repo_id})
+            with self.session(self.project_file(repo)) as session:
+                for sql in _FORGET_ROWS_SQL:
+                    session.cursor.execute(sql, {"repo_id": repo_id})
+            self.cursor(Registry()).execute(_FORGET_REPO_SQL, {"repo_id": repo_id})
         self._sync()
 
     def compact(self, repo: Repo) -> None:
@@ -525,7 +523,7 @@ class Store:
             "file": new,
             "compacted_bytes": self._file_bytes(new),
         }
-        self._registry().execute(_SET_PROJECT_FILE_SQL, params)
+        self.cursor(Registry()).execute(_SET_PROJECT_FILE_SQL, params)
         self._sync()
 
     def compact_grown(self, ratio: float) -> int:
@@ -536,7 +534,7 @@ class Store:
         compacted.
         """
         self.require_writable()
-        rows = self._registry().sql(_LIST_PROJECTS_SQL).fetchall()
+        rows = self.cursor(Registry()).sql(_LIST_PROJECTS_SQL).fetchall()
         grown = [int(r[0]) for r in rows if self._file_bytes(str(r[1])) > ratio * int(r[2])]
         for project_id in grown:
             self._compact_project(project_id)
@@ -549,12 +547,12 @@ class Store:
         """
         self.require_writable()
         for file in self._file_of.values():
-            build_fts(self._cursor_for(_alias(file)))
+            build_fts(self.session(Project(file)))
         return len(self._file_of)
 
     def missing_since(self) -> dict[Repo, datetime]:
         """When each repo whose path was found gone was first found so."""
-        rows = self._registry().sql(_LIST_MISSING_REPOS_SQL).fetchall()
+        rows = self.cursor(Registry()).sql(_LIST_MISSING_REPOS_SQL).fetchall()
         # Stored as UTC without a zone: DuckDB needs `pytz` to return one.
         return {
             Repo(repo_id=int(r[0]), repo_path=str(r[1])): r[2].replace(tzinfo=UTC) for r in rows
@@ -564,7 +562,7 @@ class Store:
         """Record when *repo*'s path was first found gone; `None` clears it."""
         self.require_writable()
         stored = when.astimezone(UTC).replace(tzinfo=None) if when is not None else None
-        self._registry().execute(
+        self.cursor(Registry()).execute(
             _SET_MISSING_SINCE_SQL, {"repo_id": repo.repo_id, "missing_since": stored}
         )
 
@@ -586,7 +584,7 @@ class Store:
 
     def _detach(self, file: str) -> None:
         """Detach *file* and delete it with its WAL."""
-        self._con.execute(f"DETACH {_alias(file)}")
+        self._con.execute(f"DETACH {Project(file).alias}")
         self._unlink(file)
 
     def _unlink(self, file: str) -> None:
@@ -595,9 +593,9 @@ class Store:
             for name in (file, f"{file}.wal"):
                 (self._projects_dir / name).unlink(missing_ok=True)
 
-    def _check_embedding_version(self, cur: duckdb.DuckDBPyConnection) -> None:
+    def _check_embedding_version(self, session: WriteSession[Project]) -> None:
         """Clear a file's embeddings if the format version or model changed."""
-        rows = cur.sql(_GET_EMBEDDING_META_SQL).fetchall()
+        rows = session.cursor.sql(_GET_EMBEDDING_META_SQL).fetchall()
         stored: dict[str, str] = {str(r[0]): str(r[1]) for r in rows}
 
         stored_version = stored.get("embedding_version", "")
@@ -608,22 +606,36 @@ class Store:
         if stored_version == current_version and stored_model == current_model:
             return
 
-        count = cur.sql(_COUNT_EMBEDDINGS_SQL).fetchall()[0][0]
-        if count > 0:
-            log.warning(
-                "embedding_config_changed",
-                stored_model=stored_model or "<none>",
-                current_model=current_model,
-                stored_version=stored_version or "<none>",
-                current_version=current_version,
-                cleared=count,
+        count = session.cursor.sql(_COUNT_EMBEDDINGS_SQL).fetchall()[0][0]
+        with session:
+            if count > 0:
+                log.warning(
+                    "embedding_config_changed",
+                    stored_model=stored_model or "<none>",
+                    current_model=current_model,
+                    stored_version=stored_version or "<none>",
+                    current_version=current_version,
+                    cleared=count,
+                )
+                session.cursor.execute(_CLEAR_ALL_EMBEDDINGS_SQL)
+            session.cursor.execute(
+                _SET_EMBEDDING_VERSION_SQL, {"embedding_version": current_version}
             )
-            cur.execute(_CLEAR_ALL_EMBEDDINGS_SQL)
-        cur.execute(_SET_EMBEDDING_VERSION_SQL, {"embedding_version": current_version})
-        cur.execute(_SET_EMBEDDING_MODEL_SQL, {"embedding_model": current_model})
+            session.cursor.execute(_SET_EMBEDDING_MODEL_SQL, {"embedding_model": current_model})
 
-    def _cursor_for(self, alias: str) -> duckdb.DuckDBPyConnection:
-        """This thread's cursor on the file attached as *alias*.
+    def session[F: IndexFile](self, file: F) -> WriteSession[F]:
+        """A write session on *file*, on this thread's cursor for it."""
+        return WriteSession(self.cursor(file), file)
+
+    def project_file(self, repo: Repo) -> Project:
+        """The file holding *repo*'s data; `IndexMigratingError` while it waits for `migrate`."""
+        file = self._file_of[self._project(repo)]
+        if file in self._waiting:
+            raise IndexMigratingError
+        return Project(file)
+
+    def cursor(self, file: IndexFile) -> duckdb.DuckDBPyConnection:
+        """This thread's cursor on *file*, which has `USE`d it.
 
         Caches one cursor per thread and file to avoid the overhead of
         `connection.cursor()` on every operation (which triggers `getcwd`
@@ -635,28 +647,12 @@ class Store:
         cursors: dict[str, duckdb.DuckDBPyConnection] = self._local.__dict__.setdefault(
             "cursors", {}
         )
-        cur = cursors.get(alias)
+        cur = cursors.get(file.alias)
         if cur is None:
             cur = self._con.cursor()
-            # The alias is one the store made (`registry` or `_alias`).
-            cur.execute(f"USE {alias}")
-            cursors[alias] = cur
+            cur.execute(f"USE {file.alias}")
+            cursors[file.alias] = cur
         return cur
-
-    def _registry(self) -> duckdb.DuckDBPyConnection:
-        """This thread's cursor on the registry."""
-        return self._cursor_for("registry")
-
-    def _alias_of(self, repo: Repo) -> str:
-        """The alias of the file holding *repo*'s data; `IndexMigratingError` while it waits."""
-        file = self._file_of[self._project(repo)]
-        if file in self._waiting:
-            raise IndexMigratingError
-        return _alias(file)
-
-    def data(self, repo: Repo) -> duckdb.DuckDBPyConnection:
-        """This thread's cursor on the file holding *repo*'s data."""
-        return self._cursor_for(self._alias_of(repo))
 
     def across[T](
         self,
@@ -670,13 +666,13 @@ class Store:
         a statement has a fixed cost on every file, which reading them in
         turn would pay once per file.
         """
-        groups: dict[str, list[SnapshotRef]] = {}
+        groups: dict[Project, list[SnapshotRef]] = {}
         for ref in within:
-            groups.setdefault(self._alias_of(ref.repo), []).append(ref)
+            groups.setdefault(self.project_file(ref.repo), []).append(ref)
         if len(groups) <= 1:
-            return [read(self._cursor_for(alias), refs) for alias, refs in groups.items()]
+            return [read(self.cursor(project), refs) for project, refs in groups.items()]
         return list(
-            self._pool.map(lambda item: read(self._cursor_for(item[0]), item[1]), groups.items())
+            self._pool.map(lambda item: read(self.cursor(item[0]), item[1]), groups.items())
         )
 
     def each_file[T](self, read: Callable[[duckdb.DuckDBPyConnection], T]) -> list[T]:
@@ -686,8 +682,8 @@ class Store:
         """
         if self._waiting:
             raise IndexMigratingError
-        aliases = [_alias(file) for file in self._file_of.values()]
-        return list(self._pool.map(lambda alias: read(self._cursor_for(alias)), aliases))
+        projects = [Project(file) for file in self._file_of.values()]
+        return list(self._pool.map(lambda project: read(self.cursor(project)), projects))
 
     def close(self) -> None:
         """Delete retired files and close the database connection."""
@@ -749,22 +745,17 @@ class Store:
         new = f"{uuid4().hex}.duckdb"
         try:
             self._attach(new)
-            cur = self._cursor_for(_alias(new))
-            # Both aliases are ones the store made (`_alias`).
-            cur.execute(f"COPY FROM DATABASE {_alias(old)} TO {_alias(new)}")
+            cur = self.cursor(Project(new))
+            # Both aliases are ones the store made (`Project.alias`).
+            cur.execute(f"COPY FROM DATABASE {Project(old).alias} TO {Project(new).alias}")
             cur.execute("CHECKPOINT")
         except (OSError, duckdb.Error):
             # The attach itself may be what failed.
             with contextlib.suppress(duckdb.Error):
-                self._con.execute(f"DETACH {_alias(new)}")
+                self._con.execute(f"DETACH {Project(new).alias}")
             self._unlink(new)
             raise
         return new
-
-
-def _alias(file: str) -> str:
-    """The name a project file is attached under: `p_` and its uuid."""
-    return f"p_{file.removesuffix('.duckdb')}"
 
 
 def _delete(path: Path) -> None:

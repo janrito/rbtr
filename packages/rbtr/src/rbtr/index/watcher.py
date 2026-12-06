@@ -126,7 +126,7 @@ def poll_worktree(index: Index) -> list[DirtyWorktree]:
     `DirtyWorktree` so the worker can rebuild.
 
     Read-only — never writes to the store.  All writes are done
-    by the job worker thread via `WriteSession`.
+    by the job worker thread via `ProjectSession`.
     """
     out: list[DirtyWorktree] = []
     for repo in index.repos():

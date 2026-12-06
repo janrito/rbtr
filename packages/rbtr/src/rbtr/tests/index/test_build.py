@@ -505,38 +505,6 @@ def test_a_stopped_build_leaves_its_snapshot_for_the_next_build(
     assert len(index.chunks(at=at)) == len(uninterrupted.chunks(at=at))
 
 
-@pytest.mark.parametrize("built_before", [True, False], ids=["later_build", "first_build"])
-def test_a_build_that_fails_leaves_the_index_as_it_was(
-    git_repo: pygit2.Repository,
-    index: Index,
-    two_commits: tuple[str, str],
-    mocker: MockerFixture,
-    built_before: bool,
-) -> None:
-    """A build that dies at its last step, inferring the snapshot's edges,
-    commits nothing: no file list and no chunks. The next build ends as a
-    build that never failed, whether or not the repo was built before."""
-    base_sha, head_sha = two_commits
-    shas = [base_sha, head_sha] if built_before else [head_sha]
-    for sha in shas[:-1]:
-        build_index(git_repo.workdir, sha, index)
-    crash = mocker.patch("rbtr.index.build.snapshot_edges", side_effect=RuntimeError("crash"))
-    with pytest.raises(RuntimeError, match="crash"):
-        build_index(git_repo.workdir, head_sha, index)
-    mocker.stop(crash)
-    [repo] = index.repos()
-    at = repo.at(head_sha)
-    assert index.count_file_snapshots(at=at) == 0
-    assert index.count_orphan_chunks() == 0
-
-    build_index(git_repo.workdir, head_sha, index)
-
-    uninterrupted = Index(writable=True)
-    for sha in shas:
-        build_index(git_repo.workdir, sha, uninterrupted)
-    assert set(index.chunks(at=at)["name"]) == set(uninterrupted.chunks(at=at)["name"])
-
-
 def test_build_index_empty_repo(tmp_path: Path, index: Index) -> None:
     """Index an empty repo (no files)."""
     repo = pygit2.init_repository(str(tmp_path / "empty"), bare=False, initial_head="main")

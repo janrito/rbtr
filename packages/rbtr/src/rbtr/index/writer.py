@@ -1,4 +1,4 @@
-"""The index's write session: every change to a project's data goes through `WriteSession`."""
+"""Writing a project's data: every change to it goes through a `ProjectSession`."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from types import TracebackType
 
 import dataframely as dy
-import duckdb
 import polars as pl
 import structlog
 
@@ -15,6 +14,7 @@ from rbtr.domain.edge_frames import EdgeChunkRow, InferredEdgeRow
 from rbtr.domain.models import FileSnapshot, GcCounts, Repo, SnapshotRef
 from rbtr.index import load_sql
 from rbtr.index.db import build_fts, registered_views
+from rbtr.index.files import Project, WriteSession
 from rbtr.index.staging import (
     ChunkStagingRow,
     EmbeddingStagingRow,
@@ -47,8 +47,8 @@ SNAPSHOT_FILES_SQL = load_sql("snapshot_files.sql")
 log = structlog.get_logger(__name__)
 
 
-class WriteSession:
-    """One transaction on one project's file, writing for one of its repos.
+class ProjectSession:
+    """Writes to one project's file, for one of its repos, in one `WriteSession`.
 
     Use as a context manager via `Index.session(repo)`:
 
@@ -68,16 +68,18 @@ class WriteSession:
     `snapshot_languages`) run on the session's cursor, so they see
     what it has written.
 
-    Every method raises `RuntimeError` outside the `with` block.  The
-    commit rolls back and raises `RuntimeError` when the session stored
-    chunks for a `(blob_sha, file_language)` that no `file_snapshots`
-    row in the file claims, so a snapshot's chunks and its rows are
-    written in one transaction.  ARCHITECTURE's "Garbage collection"
-    explains why.
+    Every method raises `RuntimeError` outside the `with` block.  Before
+    the commit it flushes buffered chunks and refuses, rolling back with
+    `RuntimeError`, chunks stored for a `(blob_sha, file_language)` that
+    no `file_snapshots` row in the file claims, so a snapshot's chunks and
+    its rows are written in one transaction (ARCHITECTURE's "Garbage
+    collection" explains why).  After a commit that changed chunks it
+    rebuilds the FTS index.
     """
 
-    def __init__(self, cursor: duckdb.DuckDBPyConnection, repo: Repo) -> None:
-        self._cursor = cursor
+    def __init__(self, session: WriteSession[Project], repo: Repo) -> None:
+        self._session = session
+        self._cursor = session.cursor
         self._repo = repo
         self._active = False
         self._chunks_modified = False
@@ -89,8 +91,8 @@ class WriteSession:
         self._chunk_buffer: list[dy.DataFrame[ChunkStagingRow]] = []
         self._buffered = 0
 
-    def __enter__(self) -> WriteSession:
-        self._cursor.begin()
+    def __enter__(self) -> ProjectSession:
+        self._session.__enter__()
         self._active = True
         return self
 
@@ -102,41 +104,28 @@ class WriteSession:
     ) -> None:
         if not self._active:
             return
+        self._active = False
         if exc_type is not None:
-            self._cursor.rollback()
-            self._active = False
-        else:
-            self._commit()
-
-    def _commit(self) -> None:
-        """Flush pending chunks, commit, and rebuild FTS if chunks changed.
-
-        Rolls back and raises `RuntimeError` when the session inserted
-        chunks and wrote no `file_snapshots` row, rather than
-        committing chunks the next clean-up would delete.  Rolls back
-        and re-raises when the flush or the check fails.
-        """
-        self._require_active()
+            self._session.__exit__(exc_type, exc_val, exc_tb)
+            return
         try:
             self._flush_chunks()
             unclaimed = self._count_unclaimed_blobs()
-        except BaseException:
-            self._cursor.rollback()
-            self._active = False
+        except BaseException as error:
+            self._session.__exit__(type(error), error, error.__traceback__)
             raise
         if unclaimed > 0:
-            self._cursor.rollback()
-            self._active = False
             msg = (
                 f"Session inserted chunks for {unclaimed} blob(s) with no "
                 "file_snapshots row: a chunk no repo claims is deleted by "
                 "the next clean-up."
             )
-            raise RuntimeError(msg)
-        self._cursor.commit()
+            refused = RuntimeError(msg)
+            self._session.__exit__(RuntimeError, refused, None)
+            raise refused
+        self._session.__exit__(None, None, None)
         if self._chunks_modified:
-            build_fts(self._cursor)
-        self._active = False
+            build_fts(self._session)
 
     def _count_unclaimed_blobs(self) -> int:
         """How many inserted blobs no `file_snapshots` row claims."""

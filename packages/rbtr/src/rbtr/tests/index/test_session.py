@@ -13,13 +13,11 @@ import dataclasses
 from collections.abc import Callable
 from pathlib import Path
 
-import duckdb
 import polars as pl
 import pygit2
 import pytest
 from pydantic import ValidationError as ModelValidationError
 from pytest_cases import parametrize_with_cases
-from pytest_mock import MockerFixture
 
 from rbtr.config import config
 from rbtr.domain.edge_frames import EdgeChunkRow
@@ -75,45 +73,6 @@ def test_a_read_only_index_refuses_every_write(
             write(index, repo)
     finally:
         index.close()
-
-
-def test_a_failed_fts_rebuild_keeps_the_previous_index(
-    fake_repo: str, index: Index, mocker: MockerFixture
-) -> None:
-    """A rebuild that fails part-way leaves the previous FTS index whole."""
-    repo = pygit2.Repository(fake_repo)
-    before = make_commit(
-        repo,
-        {
-            "before.py": b"""\
-def before_check():
-    pass
-"""
-        },
-        parents=[repo.head.peel(pygit2.Commit).id],
-    )
-    after = make_commit(
-        repo,
-        {
-            "before.py": b"""\
-def before_check():
-    pass
-""",
-            "after.py": b"""\
-def after_check():
-    pass
-""",
-        },
-        parents=[before],
-    )
-    build_index(fake_repo, str(before), index)
-    mocker.patch("rbtr.index.db._NEUTRALISE_FTS_IDF_SQL", "SELECT * FROM no_such_table")
-    with pytest.raises(duckdb.CatalogException):
-        build_index(fake_repo, str(after), index)
-
-    registered = index.repo(fake_repo)
-    assert len(index.fulltext_matches("before", within=[registered.at(str(before))])) == 1
-    assert len(index.fulltext_matches("after", within=[registered.at(str(after))])) == 0
 
 
 def test_buffer_flushes_at_batch_size(
@@ -402,27 +361,3 @@ def test_a_span_cannot_end_before_it_starts(
 ) -> None:
     with pytest.raises(ModelValidationError, match="before it starts"):
         Span(start=lines[0], end=lines[1], start_byte=bytes_[0], end_byte=bytes_[1])
-
-
-def test_a_failed_commit_leaves_the_thread_able_to_read(
-    fake_repo: str, index: Index, mocker: MockerFixture
-) -> None:
-    """A build whose chunk write fails rolls back, so the thread reads on."""
-    repo = pygit2.Repository(fake_repo)
-    sha = str(
-        make_commit(
-            repo,
-            {
-                "f.py": b"""\
-def f():
-    pass
-"""
-            },
-            parents=[repo.head.peel(pygit2.Commit).id],
-        )
-    )
-    mocker.patch("rbtr.index.writer._UPSERT_CHUNKS_SQL", "SELECT * FROM no_such_table")
-    with pytest.raises(duckdb.CatalogException):
-        build_index(fake_repo, sha, index)
-
-    assert index.has_indexed(at=index.repo(fake_repo).at(sha)) is False

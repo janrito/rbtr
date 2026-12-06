@@ -1,4 +1,4 @@
-"""Thread-safety tests for Index and WriteSession, through builds on threads."""
+"""Thread-safety tests for Index and ProjectSession, through builds on threads."""
 
 from __future__ import annotations
 

@@ -60,7 +60,7 @@ reads, and the sessions that write. It owns a `Store` (`store.py`),
 which holds the connection, the registry and every change to it, the
 attached files, the routing and the per-thread cursors, and which
 nothing else imports; `Index` hands registry changes to it.
-`WriteSession` writes a repo's rows. `refs.py` decides which
+`ProjectSession` writes a repo's rows. `refs.py` decides which
 snapshot a read means, and `search` takes an index and ranks what
 it returns. An index created with `writable=False` (the default)
 rejects `session`, `register`, `forget` and `compact`.
@@ -182,7 +182,7 @@ component, extraction adds a content-less presence chunk. The stored
 host chunk records that the file has been read even when its useful
 content is entirely in embedded languages.
 
-When re-extracting, `WriteSession.replace_chunks` deletes the old
+When re-extracting, `ProjectSession.replace_chunks` deletes the old
 chunks for that `(blob_sha, file_language)` that the new extraction
 does not produce, then upserts the new ones. A chunk produced again keeps
 its embedding while its name and content are unchanged: the model reads
@@ -212,7 +212,7 @@ CaptureRow (names, scopes, spans), plus custom chunks and fallback files
   → domain rules: fold comments, materialise text, classify and order
 PlacedChunkRow (chunk columns, file number and order)
   → staging: add identity, search tokens and extraction serial
-ChunkStagingRow → WriteSession
+ChunkStagingRow → ProjectSession
 ```
 
 ![A batch of files to its chunks: the adapter reads the files into
@@ -307,10 +307,20 @@ keeps only its presence chunk, so it remains reachable by its snapshot.
 
 ### Write path
 
-A repo's rows are written through a `WriteSession`, obtained via
-`Index.session(repo)`. Entry begins a transaction on the repo's project
-cursor. The session buffers chunk writes, flushes them before commit,
-and rolls back on exception. After a commit that changed chunks, it
+Every write runs in a `WriteSession` (`index/files.py`): one transaction
+on one file, on this thread's cursor for it. Entry begins it, a clean
+exit commits it, and any exception rolls it back, so the cursor, which
+the thread reuses, is never left in an aborted transaction.
+`Store.session(file)` makes one for a `Registry()` or a `Project(file)`,
+so its cursor and its file cannot disagree; the store's own writes
+(registry rows, a new file's tables, migration steps, the embedding
+check, the FTS rebuild) use it too, and no other code begins, commits
+or rolls back.
+
+A repo's rows are written through a `ProjectSession`, obtained via
+`Index.session(repo)`, which wraps the write session on the repo's
+project file. It buffers chunk writes and flushes them before the commit,
+refuses chunks no file list claims, and after a commit that changed chunks
 rebuilds the file's FTS index; see [FTS index lifecycle](#fts-index-lifecycle).
 
 ![A write session: writes and the reads inside a write go through
@@ -958,7 +968,7 @@ tree_A is cleaned up by:
    Same mechanism as commits. No fingerprint, no
    in-memory state.
 2. **The watcher is read-only.** All writes go through
-   `WriteSession`, under `_write_sem`.
+   write sessions, under `_write_sem`.
 3. **Stale worktree SHAs are cleaned eagerly.** After each
    build, `drop_stale_worktree_shas` scans
    `indexed_snapshots` and drops any indexed SHA that is not a
@@ -1060,8 +1070,10 @@ One instance holds every file;
 and every project's file](docs/diagrams/index-instance.png)
 
 Every read and write is routed by repo. The store looks up the repo's
-project and runs on its own thread's cursor that has `USE`d that
-project's file. A DuckDB transaction writes one file, so
+project (`Store.project_file(repo)`, a `Project`), and `Store.cursor(file)`
+gives this thread's cursor that has `USE`d that file; `Store.cursor(Registry())`
+is the registry's. A file is named by these values everywhere, and each
+gives the alias it is attached under. A DuckDB transaction writes one file, so
 `index.session(repo)` is bound to one project's file and writes for
 that repo alone; registering, forgetting and compacting are the
 store's own registry transactions. A
@@ -1383,7 +1395,7 @@ win (7–32× for 3 vectors).
   fetch matches chunks against by id).
 - **Writes** register a staging frame the upsert reads from:
   `_stg` (chunks / snapshots / edges) and `_emb_stg`
-  (embeddings), via `WriteSession._bulk_insert`.
+  (embeddings), via `ProjectSession._bulk_insert`.
 
 Write/staging schemas live in `index/staging.py` and read-result
 schemas in `index/results.py`, kept independent by import-linter.
@@ -1529,7 +1541,7 @@ rbtr declares no foreign keys; see
 ## Garbage collection
 
 `indexed_snapshots` is the authority: a snapshot is kept or dropped by
-its row there. Both operations live on `WriteSession`:
+its row there. Both operations live on `ProjectSession`:
 
 - `drop_snapshot` — removes all trace of a commit
   (indexed_snapshots row, snapshots, edges, orphaned chunks).
@@ -1549,7 +1561,7 @@ per-project figure, not a per-repo one. Content two projects hold
 is a copy in each file, collected in each on its own.
 
 This sweep rests on **a chunk entering only for a blob somebody
-claims**. `WriteSession._commit` counts the `(blob_sha,
+claims**. `ProjectSession`'s commit check counts the `(blob_sha,
 file_language)` pairs the session stored chunks for, and rolls back
 when any of them has no `file_snapshots` row in the file. An
 unreferenced chunk is therefore one whose claims were removed later,
@@ -2922,10 +2934,25 @@ during a switch. Revisit if DuckDB gains a way to vacuum a file in
 place: one file would then need neither the registry nor the
 switch.
 
+**Every write in one kind of transaction.** DuckDB lets a transaction
+write one attached file, and leaves a transaction aborted after a failed
+statement until it is rolled back; with one cached cursor per thread and
+file, a write that does not roll back breaks every later statement on its
+thread. So every write runs in a `WriteSession`, the one place that
+begins, commits and rolls back. Its type names its file, so a write meant
+for one file cannot be handed a session on another. Writes that hold
+state across calls wrap it, as `ProjectSession` does with its chunk
+buffer; writes that hold none take the session. One session class
+carrying every file's writes was rejected: each caller uses one file's
+slice, and a write on the wrong file fails only in DuckDB. A base class
+calling commit hooks its subclasses fill in was rejected too: control
+then jumps between the classes, where wrapping keeps the commit's steps
+in one method.
+
 **One store; scope is a value; a session holds its repo.**
 Callers name what they read by value: a `Repo` from the registry,
 `repo.at(sha)` for one snapshot, a list of `SnapshotRef`s for a
-search. The store routes each to its file. A `WriteSession` is bound
+search. The store routes each to its file. A `ProjectSession` is bound
 to one file and one repo: a DuckDB transaction writes one file, and a
 session that took a repo with every write could file rows under a
 repo of another project. Two of its writes reach the project's other
@@ -2958,7 +2985,7 @@ but the window that buys is the edge and finishing steps, 0.37 to 0.43 s
 on this repository (1,082 files) against 4.6 to 6.8 s of extraction,
 and the price is
 committing what is not yet whole: chunks no file list claims, which
-`WriteSession`'s commit check refuses, or a file list not marked
+`ProjectSession`'s commit check refuses, or a file list not marked
 indexed, which clean-up must sweep. Revisit if those steps grow long
 enough that a stop in them loses noticeable work.
 
