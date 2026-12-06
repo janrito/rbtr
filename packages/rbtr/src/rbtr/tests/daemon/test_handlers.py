@@ -295,7 +295,6 @@ def scenario_applied(
 def test_an_unindexed_ref_reports_building_only_when_the_daemon_will_index_it(
     runtime_dir: Path,
     fake_repo: str,
-    unindexed_ref: str,
     scenario_applied: UnbuiltRefScenario,
 ) -> None:
     """A read of a ref that is not indexed is told the index is building
@@ -305,7 +304,7 @@ def test_an_unindexed_ref_reports_building_only_when_the_daemon_will_index_it(
     """
     with DaemonClient(runtime_dir) as client:
         resp = client.send(
-            ReadSymbolRequest(repo_path=fake_repo, symbol="load_config", ref=unindexed_ref)
+            ReadSymbolRequest(repo_path=fake_repo, symbol="load_config", ref=scenario_applied.ref)
         )
     assert isinstance(resp, ErrorResponse)
     assert resp.code == scenario_applied.expected

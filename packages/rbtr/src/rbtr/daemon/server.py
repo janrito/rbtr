@@ -53,6 +53,7 @@ from rbtr.daemon.rpc import RPC, Handler
 from rbtr.daemon.status import remove_status, write_status
 from rbtr.domain.models import BuildWork, CollectWork, MigrateWork
 from rbtr.errors import IndexNotBuiltError, MissingSnapshot
+from rbtr.git import WORKTREE_REF
 from rbtr.index import watcher
 from rbtr.index.activity import (
     Activity,
@@ -77,7 +78,8 @@ class MissingIndexReply:
     """The reply to a read that found a snapshot missing: building it, or not built.
 
     It is building when the daemon will index it unasked: it is building that
-    commit of that repo, or the repo watches the ref the read named. With no
+    commit of that repo, the repo watches the ref the read named, or the ref
+    is the repo's working tree, which the watcher builds while it is dirty. With no
     snapshot named, the index's tables were missing, and any build creates
     them. Runs on a request's pool thread: it reads the store.
     """
@@ -104,7 +106,9 @@ class MissingIndexReply:
         if building_it:
             return True
         repo = self.index.find_repo(missing.repo_path)
-        return repo is not None and missing.ref in self.index.watched_refs(repo)
+        return repo is not None and (
+            missing.ref == WORKTREE_REF or missing.ref in self.index.watched_refs(repo)
+        )
 
 
 class Daemon:

@@ -2521,9 +2521,10 @@ Error responses carry a `code` field:
   and nothing will index it. Client should trigger
   `rbtr watch`.
 - `index_in_progress` — the daemon will index what the read
-  needs without being asked; retry after the `ready`
-  notification. It also answers a read of a project file
-  the daemon is still migrating; retry after
+  needs without being asked: a ref being built or watched, or
+  the working tree, which the watcher builds while it is dirty;
+  retry after the `ready` notification. It also answers a read
+  of a project file the daemon is still migrating; retry after
   `migration_ended`.
 - `repo_not_found` — the supplied path is not a Git checkout, or the index has not
   registered that checkout.

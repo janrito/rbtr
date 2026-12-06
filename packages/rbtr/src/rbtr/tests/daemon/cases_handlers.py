@@ -1,13 +1,14 @@
 """What the daemon is doing when a read asks for a ref it has not indexed.
 
-Each case names the build running, if any, and the refs watched in the
-read's repo, and the error the read should get: "in progress" only when
-the daemon will index that ref without being asked.
+Each case names the build running, if any, the refs watched in the
+read's repo, the ref read, and the error the read should get: "in
+progress" only when the daemon will index that ref without being asked.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pygit2
 from pytest_cases import case
@@ -23,6 +24,7 @@ from rbtr.daemon.messages import (
     StatusRequest,
 )
 from rbtr.domain.models import SnapshotRef
+from rbtr.git import WORKTREE_REF
 from rbtr.index.index import Index
 from rbtr.tests.conftest import make_commit
 
@@ -33,6 +35,7 @@ class UnbuiltRefScenario:
 
     building: SnapshotRef | None
     watched: list[str]
+    ref: str
     expected: ErrorCode
 
 
@@ -46,6 +49,7 @@ def case_unbuilt_another_repo_building(
     return UnbuiltRefScenario(
         building=seeded_index.register(second_repo).at(unindexed_ref),
         watched=[],
+        ref=unindexed_ref,
         expected=ErrorCode.INDEX_NOT_BUILT,
     )
 
@@ -60,6 +64,7 @@ def case_unbuilt_another_commit_building(
     return UnbuiltRefScenario(
         building=seeded_index.repo(fake_repo).at(str(sha)),
         watched=[],
+        ref=unindexed_ref,
         expected=ErrorCode.INDEX_NOT_BUILT,
     )
 
@@ -75,6 +80,7 @@ def case_unbuilt_this_commit_building(
     return UnbuiltRefScenario(
         building=seeded_index.repo(fake_repo).at(unindexed_ref),
         watched=[],
+        ref=unindexed_ref,
         expected=ErrorCode.INDEX_IN_PROGRESS,
     )
 
@@ -83,7 +89,19 @@ def case_unbuilt_this_commit_building(
 def case_unbuilt_watched_not_yet_built(unindexed_ref: str) -> UnbuiltRefScenario:
     """A watched ref is the daemon's to index, even before its build starts."""
     return UnbuiltRefScenario(
-        building=None, watched=[unindexed_ref], expected=ErrorCode.INDEX_IN_PROGRESS
+        building=None,
+        watched=[unindexed_ref],
+        ref=unindexed_ref,
+        expected=ErrorCode.INDEX_IN_PROGRESS,
+    )
+
+
+@case(id="working_tree_not_yet_built")
+def case_unbuilt_working_tree_not_yet_built(fake_repo: str) -> UnbuiltRefScenario:
+    """An edited working tree is the watcher's to index, even before its build starts."""
+    (Path(fake_repo) / "src" / "config.py").write_text("MAX_SIZE = 200\n")
+    return UnbuiltRefScenario(
+        building=None, watched=[], ref=WORKTREE_REF, expected=ErrorCode.INDEX_IN_PROGRESS
     )
 
 
