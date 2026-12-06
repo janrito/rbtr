@@ -84,6 +84,25 @@ class IndexSchemaTooNewError(RbtrError):
         )
 
 
+class OpinionsTooOldError(RbtrError):
+    """Raised when the opinion file is older than this rbtr can migrate.
+
+    Opinions are authored and cannot be rebuilt, so the file is never
+    replaced: it is refused and left unchanged.  *oldest* is the version
+    this rbtr's opinion migrations start from.
+    """
+
+    def __init__(self, *, stored: str | None, oldest: str | None) -> None:
+        recorded = f"records schema {stored}" if stored is not None else "records no schema"
+        start = f" (it migrates from {oldest})" if oldest is not None else ""
+        super().__init__(
+            f"The opinion file, opinions.duckdb in rbtr's data directory, {recorded}, "
+            f"which this rbtr cannot migrate{start}. Open it once with an rbtr release "
+            "that still migrates it, then this one; or move it aside to start with no "
+            "opinions."
+        )
+
+
 class IndexMigratingError(RbtrError):
     """Raised when a read or write reaches an index file still waiting to be migrated.
 

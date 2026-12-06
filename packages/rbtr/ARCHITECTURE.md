@@ -311,8 +311,8 @@ Every write runs in a `WriteSession` (`index/files.py`): one transaction
 on one file, on this thread's cursor for it. Entry begins it, a clean
 exit commits it, and any exception rolls it back, so the cursor, which
 the thread reuses, is never left in an aborted transaction.
-`Store.session(file)` makes one for a `Registry()` or a `Project(file)`,
-so its cursor and its file cannot disagree; the store's own writes
+`Store.session(file)` binds the cursor to the file named by `Registry()`,
+`Project(file)` or `Opinions()`. The store's own writes
 (registry rows, a new file's tables, migration steps, the embedding
 check, the FTS rebuild) use it too, and no other code begins, commits
 or rolls back.
@@ -1002,13 +1002,14 @@ tree_A is cleaned up by:
 
 ## Data model
 
-The index is a registry and one DuckDB file per project (see
-[Index files](#index-files)). Its central design point is that
-**`chunks` is a content-addressed store**: a chunk row is keyed by `id`
-alone (a hash of its blob, file language and byte span) and carries
-**no `repo_id`**. The only table where
-a repo meets content is **`file_snapshots`**, which maps
-`(repo_id, snapshot_sha, file_path) -> blob_sha`. So:
+The code index is derived from Git. It lives in a registry and one
+DuckDB file per project. The data directory also holds the
+[user-authored opinion file](#the-opinion-file), which has its own lifetime.
+
+In the code index, **`chunks` is a content-addressed store**: a chunk row is keyed by
+`id` alone (a hash of its blob, file language and byte span) and carries
+**no `repo_id`**. The only table where a repo meets content is **`file_snapshots`**,
+which maps `(repo_id, snapshot_sha, file_path) -> blob_sha`. So:
 
 - A chunk is reached by joining `file_snapshots` on `(blob_sha,
   file_language)`; the repo scope, a result row's `repo_id`, and its
@@ -1023,14 +1024,14 @@ a repo meets content is **`file_snapshots`**, which maps
 
 ### Index files
 
-The index is a registry and one data file per project, in the data
-directory:
+The registry, project files and opinion file share one data directory:
 
 ```text
 <data_dir>/
   index.duckdb          the registry: projects, checkouts, schema version
   index.duckdb.tmp/     where DuckDB spills past its memory limit
   index/<uuid>.duckdb   one project's data, named by the registry
+  opinions.duckdb      user-authored opinions
 ```
 
 A **project** is a git common directory. A main checkout and its linked
@@ -1047,9 +1048,9 @@ the registry names it.
 ![Inside one project's file: chunks shared by the project, and each
 checkout's rows and snapshots](docs/diagrams/project-file.png)
 
-`Store` connects once, to an in-memory DuckDB instance with the
-configured memory limit and threads, and attaches the registry and
-every live project file to it. A writable store owns the index:
+`Store` opens one in-memory DuckDB instance with the configured memory
+limit and thread count. It attaches the registry, each live project file
+and the [opinion file](#the-opinion-file). A writable store owns the index:
 DuckDB's lock on the registry keeps every other store out, in another
 process or this one, and both cases raise `IndexLockedError`. A
 read-only store attaches every file `READ_ONLY`, so DuckDB refuses any
@@ -1075,12 +1076,12 @@ One instance holds every file;
 ![One DuckDB, many files: the daemon's one instance attaches the registry
 and every project's file](docs/diagrams/index-instance.png)
 
-Every read and write is routed by repo. The store looks up the repo's project
-(`Store.project_file(repo)`, a `Project`); `Registry()` names the registry. A file is
-named by these values everywhere, and each gives the alias it is attached under. Each
-thread has one cursor per file, which has `USE`d it. Every read runs in the store:
-`Index` names it (its SQL, parameters, schema and any views' data) and `Store.sql_in`
-(one repo's file), `Store.sql_within` (the files some refs are in) or
+The store routes a repo through `Store.project_file(repo)`. `Registry()`
+and `Opinions()` name the fixed files. Each value gives the alias under
+which its file is attached, and each thread has one cursor per file.
+`Index` supplies the SQL, parameters, result schema and view data.
+`Store.sql_in` (one project),
+`Store.sql_within` (the project files some refs are in) or
 `Store.sql_in_each_project` (every project) runs it, on a read cursor in a read-only
 transaction, and returns a frame of the schema. DuckDB refuses any write a read
 attempts, even in a writable store, and the read finishes its frame before the
@@ -1107,6 +1108,13 @@ files therefore holds one extra copy at a time, not one per file.
 
 ![How compaction replaces a project's file: copy, switch the registry,
 and delete the old file after the retire delay](docs/diagrams/file-switch.png)
+
+### The opinion file
+
+`opinions.duckdb` is attached as `opinions`, with its own `meta` and a
+schema defined by [`opinions.sql`](src/rbtr/index/sql/opinions.sql).
+It is outside the registry and project-file lifecycle. A read-only
+open with no opinion file attaches an empty one in memory.
 
 ### Repo registration
 
@@ -1154,8 +1162,8 @@ code rather than declared as a foreign key;
 
 ### Record identity
 
-The tables and their keys. `projects` and `repos` are in the registry;
-the others are in each project's file:
+The code index's tables and their keys. `projects` and `repos` are in
+the registry; the data tables are in each project's file:
 
 ![The index data model: the registry's meta, projects and repos, and a
 project file's tables, with the joins between them](docs/diagrams/data-model.png)
@@ -1469,8 +1477,8 @@ only once it is indexed.
 
 ### Versioning
 
-`meta` is a key-value table that tracks compatibility, in the
-registry and in each project file. Three keys:
+Every attached file has a `meta` table for compatibility. Project
+files also record which embeddings they hold:
 
 - `schema_version`, in every file — the `SCHEMA_VERSION` of the
   rbtr that last migrated it. A file at an older version is
@@ -1495,9 +1503,9 @@ with no schema change.
 
 #### Migrations
 
-`registry.sql` and `schema.sql` create new files. Every later schema
-change, a new table included, is a migration under
-`index/sql/migrations/<kind>/` (`registry` or `project`) and bumps
+`registry.sql`, `schema.sql` and `opinions.sql` create new files.
+Every later schema change, a new table included, is a migration under
+`index/sql/migrations/<kind>/` (`registry`, `project` or `opinions`) and bumps
 `SCHEMA_VERSION`. A migration named `<start>__<end>.sql` applies to a
 file recording any version from `<start>` up to `<end>`. Each kind's
 migrations form one chain ordered by version, since rbtr releases from
@@ -1512,20 +1520,24 @@ version it records; `migrations.plan` decides and `Store` acts:
   file at the last version reached, and the next open resumes;
 - newer: refused with `IndexSchemaTooNewError`, since migrations run
   forward only;
-- too old: no recorded version, not calver, or older than the oldest
-  `<start>` across all chains (`SCHEMA_VERSION` if none ship), since a
-  release may migrate one kind only. The index is replaced (below).
-  Deleting a migration's file retires it.
+- too old: a missing or invalid version, or one older than the
+  applicable migration chain. For registry and project files the floor
+  is the oldest `<start>` across both chains (`SCHEMA_VERSION` when
+  neither ships), and the index is replaced as described below. For
+  opinions the floor comes from their own chain. A file too old for it
+  is left untouched and reported as `OpinionsTooOldError`. With no opinion
+  migrations, a valid older version can be advanced by updating `meta`
+  alone, so keep the last released opinion migration in the chain.
 
 A read-only open refuses any file it would change and names
 `rbtr watch`.
 
-The registry migrates first, in place, because it names the other
-files. A project file that migrations change is migrated on a copy,
-which one registry update then names, as compaction does (see
-[Switching a project's file](#index-files)), so a failure or a crash
-leaves the old file live. A copy that grew past
-`compact_growth_ratio` is compacted before the switch.
+The registry migrates in place before the store resolves project files.
+A project schema migration runs on a copy, which the registry then names
+as in compaction (see [Index files](#index-files)). A failure or crash
+leaves the old file live. A copy past `compact_growth_ratio` is compacted
+before the switch. Opinions migrate in place during open, before the
+store becomes available.
 
 The copies run during the open. The daemon passes `Migrate.LATER`
 instead, so it can report ready first (see
@@ -2993,6 +3005,12 @@ the project would be wanted by the old file and the new at once
 during a switch. Revisit if DuckDB gains a way to vacuum a file in
 place: one file would then need neither the registry nor the
 switch.
+
+**Authored data has a separate lifetime.** Re-indexing can recover
+chunks and embeddings, but it cannot recover an opinion. Keeping the
+opinion file in a project file, or naming it through the registry,
+would tie it to data that can be replaced. A fixed file with its own
+migration chain lets the index be replaced without losing authored data.
 
 **Every write in one kind of transaction.** DuckDB lets a transaction
 write one attached file, and leaves a transaction aborted after a failed

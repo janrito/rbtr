@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 
-from rbtr.errors import IndexSchemaTooNewError, RbtrError
+from rbtr.errors import IndexSchemaTooNewError, OpinionsTooOldError, RbtrError
 from rbtr.index import load_sql
 from rbtr.index.files import IndexFile, WriteSession
 
@@ -37,6 +37,7 @@ class FileKind(StrEnum):
 
     REGISTRY = "registry"
     PROJECT = "project"
+    OPINIONS = "opinions"
 
 
 class Migrate(Enum):
@@ -105,11 +106,15 @@ def plan(
 ) -> Step:
     """What opening a file of *kind* that records *stored* does to bring it to *current*.
 
-    Decides from *chains* alone.  A file recording no version, one not
-    calver, or one older than the oldest `start` across every kind's
-    migrations (*current* when none ship) is replaced.  Raises
-    `IndexSchemaTooNewError` for a newer file, and `RbtrError` naming
-    `rbtr watch` when a read-only open would change a file.
+    Decides from *chains* alone.  A registry or project file recording no
+    version, one not calver, or one older than the oldest `start` across
+    those two kinds' migrations (*current* when none ship) is replaced.
+    An opinion file is never replaced: one recording no calver version,
+    or older than the oldest `start` of its own migrations, raises
+    `OpinionsTooOldError`; with none shipped, every older one is
+    brought forward.  Raises `IndexSchemaTooNewError` for a newer file,
+    and `RbtrError` naming `rbtr watch` when a read-only open would
+    change a file.
     """
     try:
         version = parse_calver(stored) if stored is not None else None
@@ -125,12 +130,21 @@ def plan(
             "run `rbtr watch` to bring it forward."
         )
         raise RbtrError(msg)
-    oldest = min(
-        (parse_calver(shipped[0].start) for shipped in chains.values() if shipped),
-        default=parse_calver(current),
-    )
-    if version is None or version < oldest:
-        return Replace(stored=stored)
+    if kind is FileKind.OPINIONS:
+        own = chains[kind]
+        if version is None or (own and version < parse_calver(own[0].start)):
+            raise OpinionsTooOldError(stored=stored, oldest=own[0].start if own else None)
+    else:
+        oldest = min(
+            (
+                parse_calver(shipped[0].start)
+                for shipped_kind, shipped in chains.items()
+                if shipped_kind is not FileKind.OPINIONS and shipped
+            ),
+            default=parse_calver(current),
+        )
+        if version is None or version < oldest:
+            return Replace(stored=stored)
     return BringForward(
         stored=str(stored),
         migrations=tuple(m for m in chains[kind] if parse_calver(m.end) > version),

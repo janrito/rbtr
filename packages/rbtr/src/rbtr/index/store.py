@@ -1,4 +1,4 @@
-"""The index's files: one DuckDB instance holding the registry and every project's file.
+"""The index's files: one DuckDB instance holding the registry, every project's file and the opinions.
 
 Only `Index` uses `Store` (an import-linter contract keeps it
 so).  ARCHITECTURE's "Index files" and "Concurrency model" describe how.
@@ -37,7 +37,7 @@ from rbtr.git import common_dir
 from rbtr.index import load_sql
 from rbtr.index.constants import EMBEDDING_FORMAT_VERSION, SCHEMA_VERSION
 from rbtr.index.db import ViewData, build_fts, frame_of, registered_views
-from rbtr.index.files import IndexFile, Project, Registry, WriteSession
+from rbtr.index.files import IndexFile, Opinions, Project, Registry, WriteSession
 from rbtr.index.migrations import (
     BringForward,
     Chains,
@@ -54,6 +54,7 @@ from rbtr.index.progress import ProgressCallback, _noop_progress
 log = structlog.get_logger(__name__)
 
 _REGISTRY_SQL = load_sql("registry.sql")
+_OPINIONS_SQL = load_sql("opinions.sql")
 _SCHEMA_SQL = load_sql("schema.sql")
 _GET_SCHEMA_VERSION_SQL = load_sql("get_schema_version.sql")
 _SET_SCHEMA_VERSION_SQL = load_sql("set_schema_version.sql")
@@ -122,10 +123,11 @@ class Store:
 
     The registry (`index.duckdb`) is attached as `registry`, and every
     project's data file (`index/<uuid>.duckdb`), which the registry
-    names, under its alias.  Holding the registry is owning the index:
+    names, under its alias; the opinion file, beside the registry, as
+    `opinions`.  Holding the registry is owning the index:
     DuckDB's file lock on it keeps every other process out, and every
     live data file is attached by the same process.  Every change to the
-    registry is one of its methods, which reloads the copy that registry
+    registry is one of its methods, which reloads the copy that routes
     reads and writes.  Methods may be called from any thread: each thread
     gets its own cursor per file.
     """
@@ -153,6 +155,8 @@ class Store:
         if db_path is None:
             self._con.execute("ATTACH ':memory:' AS registry")
             self._create(Registry(), _REGISTRY_SQL)
+            self._con.execute(f"ATTACH ':memory:' AS {Opinions().alias}")
+            self._create(Opinions(), _OPINIONS_SQL)
             return
         path = Path(db_path)
         own_dir(path.parent)
@@ -173,6 +177,7 @@ class Store:
             self._sync()
             self._attach_projects()
             self._waiting = self._bring_project_files_forward(chains, opened)
+            self._open_opinions(chains)
             if writable:
                 self._delete_unnamed_files()
                 for file in self._registry_copy.file_of.values():
@@ -244,6 +249,42 @@ class Store:
             case Current():
                 pass
         return opened
+
+    def _open_opinions(self, chains: Chains) -> None:
+        """Attach the opinion file, creating it or bringing it forward in place.
+
+        `plan` never replaces this file: one too old to migrate raises
+        `OpinionsTooOldError`.  A read-only store with no opinion file,
+        or one holding no tables, attaches an empty one in memory: it has no
+        opinions to read, and reads need no case for their absence.
+        """
+        opinions = Opinions()
+        path = Path(str(self.db_path)).with_name(opinions.file)
+        if self._writable or path.exists():
+            self._attach_file(str(path), opinions.alias)
+            try:
+                with self._read(opinions) as cur:
+                    rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
+            except duckdb.CatalogException:
+                if self._writable:
+                    self._create(opinions, _OPINIONS_SQL)
+                    return
+            else:
+                stored = str(rows[0][0]) if rows else None
+                step = plan(
+                    chains,
+                    FileKind.OPINIONS,
+                    stored,
+                    current=SCHEMA_VERSION,
+                    writable=self._writable,
+                )
+                if isinstance(step, BringForward):
+                    run(self.session(opinions), step, current=SCHEMA_VERSION)
+                    log.info("index_file_migrated", file=opinions.alias, stored=step.stored)
+                return
+            self._con.execute(f"DETACH {opinions.alias}")
+        self._con.execute(f"ATTACH ':memory:' AS {opinions.alias}")
+        self._create(opinions, _OPINIONS_SQL)
 
     def _bring_project_files_forward(
         self, chains: Chains, opened: str | None
@@ -836,7 +877,7 @@ class Store:
     def disk_size_bytes(self) -> int:
         """Total bytes the index occupies on disk: its files and their WALs.
 
-        The registry and every live project file.  A file a compaction
+        The registry, every live project file and the opinion file.  A file a compaction
         replaced is not counted: it is deleted once `retire_delay_s` has
         passed.  It counts the actual files, so it is non-zero as soon as
         anything is committed and never depends on whether a write-ahead
@@ -846,6 +887,10 @@ class Store:
             return 0
         registry = Path(self.db_path)
         files = [registry, registry.with_name(f"{registry.name}.wal")]
+        files += [
+            registry.with_name(Opinions.file),
+            registry.with_name(f"{Opinions.file}.wal"),
+        ]
         for file in self._registry_copy.file_of.values():
             files += [self._projects_dir / file, self._projects_dir / f"{file}.wal"]
         return sum(p.stat().st_size for p in files if p.exists())

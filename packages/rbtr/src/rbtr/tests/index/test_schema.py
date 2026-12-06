@@ -1,7 +1,7 @@
 """Schema DDL, index files, version handling, and DB lifecycle tests.
 
 Covers:
-- The registry and the project files it names
+- The registry and the project files it names, and the opinion file
 - Migrating each file from an older schema version, or refusing to
 - Replacing an index too old to migrate
 - Embedding version/model change
@@ -40,12 +40,17 @@ from rbtr.index.build import build_index
 from rbtr.index.constants import EMBEDDING_FORMAT_VERSION, SCHEMA_VERSION
 from rbtr.index.embed import embed_index
 from rbtr.index.embeddings import Embedder
-from rbtr.index.files import IndexFile, Project, Registry, WriteSession
+from rbtr.index.files import IndexFile, Opinions, Project, Registry, WriteSession
 from rbtr.index.index import Index
 from rbtr.index.migrations import BringForward, FileKind, Migrate, chain, parse_calver, run
 from rbtr.tests.conftest import make_commit
 
-from .cases_index_versioning import FileAfter, MigrationScenario, VersioningScenario
+from .cases_index_versioning import (
+    FileAfter,
+    MigrationScenario,
+    OpinionsScenario,
+    VersioningScenario,
+)
 
 
 @pytest.fixture
@@ -67,7 +72,10 @@ def add(a, b):
 
 
 def test_registry_and_project_file_hold_their_tables(tmp_path: Path) -> None:
-    """The registry holds the repos; a registered repo's file, in `index_dir_of` the registry, holds its data."""
+    """The registry holds the repos; a registered repo's file, in `index_dir_of` the registry, holds its data.
+
+    The opinion file, `opinions.duckdb` beside the registry, holds the opinions.
+    """
     index = Index(tmp_path / "index.duckdb", writable=True)
     index.register("/repo")
     index.close()
@@ -77,14 +85,19 @@ def test_registry_and_project_file_hold_their_tables(tmp_path: Path) -> None:
     (project_file,) = index_dir_of(tmp_path / "index.duckdb").glob("*.duckdb")
     with duckdb.connect(str(project_file), read_only=True) as con:
         data = {row[0] for row in con.sql(query).fetchall()}
+    with duckdb.connect(str(tmp_path / "opinions.duckdb"), read_only=True) as con:
+        opinions = {row[0] for row in con.sql(query).fetchall()}
     assert {"meta", "projects", "repos"} <= registry
     assert {"meta", "file_snapshots", "chunks", "edges", "indexed_snapshots"} <= data
     assert "repos" not in data
+    assert opinions == {"meta", "opinions"}
 
 
 @fixture
 @parametrize_with_cases(
-    "scenario", cases=".cases_index_versioning", filter=~ft.has_tag("migration")
+    "scenario",
+    cases=".cases_index_versioning",
+    filter=~(ft.has_tag("migration") | ft.has_tag("opinions")),
 )
 def reopened(
     scenario: VersioningScenario,
@@ -419,6 +432,11 @@ def migration(
         con.execute("DELETE FROM meta WHERE key = 'schema_version'")
         if scenario.project_stored is not None:
             con.execute("INSERT INTO meta VALUES ('schema_version', ?)", [scenario.project_stored])
+    # The opinion file is as old as the registry, so it opens whatever `current` is.
+    with duckdb.connect(str(path.with_name("opinions.duckdb"))) as con:
+        con.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'", [scenario.registry_stored]
+        )
     for name, sql in scenario.migrations.items():
         (chains / name).parent.mkdir(exist_ok=True)
         (chains / name).write_text(sql)
@@ -465,6 +483,52 @@ def test_opening_brings_each_file_forward_or_leaves_it(
             FileAfter(version[0][0] if version else None, frozenset(r[0] for r in added))
             == expected
         )
+
+
+@fixture
+@parametrize_with_cases("scenario", cases=".cases_index_versioning", has_tag="opinions")
+def opinion_migration(
+    scenario: OpinionsScenario, tmp_path: Path, chains: Path, mocker: MockerFixture
+) -> OpinionsScenario:
+    """An index at `tmp_path / "index.duckdb"` at *scenario*'s `current`, its opinion file at `stored`.
+
+    The opinion migrations are written under `chains`, and this rbtr's
+    schema version is `current`.
+    """
+    path = tmp_path / "index.duckdb"
+    Index(path, writable=True).close()
+    with duckdb.connect(str(path)) as con:
+        con.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", [scenario.current])
+    with duckdb.connect(str(path.with_name("opinions.duckdb"))) as con:
+        con.execute("DELETE FROM meta WHERE key = 'schema_version'")
+        if scenario.stored is not None:
+            con.execute("INSERT INTO meta VALUES ('schema_version', ?)", [scenario.stored])
+    for name, sql in scenario.migrations.items():
+        (chains / name).parent.mkdir(exist_ok=True)
+        (chains / name).write_text(sql)
+    mocker.patch("rbtr.index.store.SCHEMA_VERSION", scenario.current)
+    return scenario
+
+
+def test_opening_brings_the_opinion_file_forward_in_place_or_refuses_it(
+    opinion_migration: OpinionsScenario, tmp_path: Path
+) -> None:
+    """Opening migrates the opinion file in place, or refuses and leaves it as it was."""
+    path = tmp_path / "index.duckdb"
+    if opinion_migration.raises is not None:
+        with pytest.raises(opinion_migration.raises):
+            Index(path, writable=opinion_migration.writable)
+    else:
+        Index(path, writable=opinion_migration.writable).close()
+    with duckdb.connect(str(path.with_name("opinions.duckdb")), read_only=True) as con:
+        version = con.sql("SELECT value FROM meta WHERE key = 'schema_version'").fetchall()
+        added = con.sql(
+            "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'added_%'"
+        ).fetchall()
+    assert (
+        FileAfter(version[0][0] if version else None, frozenset(r[0] for r in added))
+        == opinion_migration.after
+    )
 
 
 def test_a_deferred_migration_refuses_its_file_until_it_runs(
@@ -562,6 +626,7 @@ ALTER TABLE rebuilt RENAME TO padding;
     [
         (FileKind.REGISTRY, "registry.sql", Registry()),
         (FileKind.PROJECT, "schema.sql", Project("migrated.duckdb")),
+        (FileKind.OPINIONS, "opinions.sql", Opinions()),
     ],
 )
 def test_migrating_a_kind_from_its_base_gives_the_schema_of_a_new_file(

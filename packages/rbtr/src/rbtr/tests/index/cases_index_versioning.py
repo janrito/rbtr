@@ -2,8 +2,9 @@
 
 Cases tagged
 `migration` open an index whose files record older schema versions
-and return a `MigrationScenario`; the rest return a
-`VersioningScenario`.
+and return a `MigrationScenario`; cases tagged `opinions` open an
+opinion file recording one, and return an `OpinionsScenario`; the
+rest return a `VersioningScenario`.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 import duckdb
 from pytest_cases import case
 
-from rbtr.errors import IndexSchemaTooNewError, RbtrError
+from rbtr.errors import IndexSchemaTooNewError, OpinionsTooOldError, RbtrError
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,19 @@ def case_schema_older_than_every_shipped_migration_nukes_db() -> VersioningScena
     return VersioningScenario(
         before=DbState(schema_version="2026.10.0", built=True),
         migrations={"registry/2026.11.0__2026.12.0.sql": "CREATE TABLE added_note (x INT);"},
+        current="2026.12.0",
+        expected_chunks_survive=False,
+        expected_embeddings_survive=False,
+    )
+
+
+def case_an_opinion_migration_does_not_lower_the_floor_that_replaces_the_index() -> (
+    VersioningScenario
+):
+    """The opinion file is never replaced, so its migrations say nothing of how old an index may be."""
+    return VersioningScenario(
+        before=DbState(schema_version="2026.10.0", built=True),
+        migrations={"opinions/2026.9.0__2026.12.0.sql": "CREATE TABLE added_note (x INT);"},
         current="2026.12.0",
         expected_chunks_survive=False,
         expected_embeddings_survive=False,
@@ -272,6 +286,91 @@ def case_read_only_is_refused() -> MigrationScenario:
         migrations={},
         registry_after=FileAfter("2026.10.0"),
         project_after=FileAfter("2026.10.0"),
+        writable=False,
+        raises=RbtrError,
+    )
+
+
+@dataclass(frozen=True)
+class OpinionsScenario:
+    """An opinion file recording `stored` (`None`: no version), beside an index at `current`.
+
+    `migrations` maps `opinions/<start>__<end>.sql` to its SQL; a
+    migration adds a table whose name starts `added_`.  `raises` is what
+    the open raises, `None` when it succeeds; `after` is what the
+    opinion file records once the open is over.
+    """
+
+    stored: str | None
+    current: str
+    after: FileAfter
+    migrations: dict[str, str] = field(default_factory=dict)
+    writable: bool = True
+    raises: type[Exception] | None = None
+
+
+@case(tags="opinions")
+def case_opinions_with_no_migrations_record_the_version() -> OpinionsScenario:
+    """With no migrations the opinion schema never changed, so any older file only records the version."""
+    return OpinionsScenario(
+        stored="2026.1.0",
+        current="2026.11.0",
+        after=FileAfter("2026.11.0"),
+    )
+
+
+@case(tags="opinions")
+def case_opinions_migrate_in_place() -> OpinionsScenario:
+    """The opinion file runs its migrations in the file itself, as the registry does."""
+    return OpinionsScenario(
+        stored="2026.10.0",
+        current="2026.11.0",
+        migrations={"opinions/2026.10.0__2026.11.0.sql": "CREATE TABLE added_note (x INT);"},
+        after=FileAfter("2026.11.0", frozenset({"added_note"})),
+    )
+
+
+@case(tags="opinions")
+def case_opinions_older_than_their_chain_are_refused() -> OpinionsScenario:
+    """An opinion file older than its oldest migration is refused and left as it was, never replaced."""
+    return OpinionsScenario(
+        stored="2026.10.0",
+        current="2026.12.0",
+        migrations={"opinions/2026.11.0__2026.12.0.sql": "CREATE TABLE added_note (x INT);"},
+        after=FileAfter("2026.10.0"),
+        raises=OpinionsTooOldError,
+    )
+
+
+@case(tags="opinions")
+def case_opinions_recording_no_version_are_refused() -> OpinionsScenario:
+    """An opinion file with no version cannot be placed on any chain, so it is refused, not replaced."""
+    return OpinionsScenario(
+        stored=None,
+        current="2026.11.0",
+        after=FileAfter(None),
+        raises=OpinionsTooOldError,
+    )
+
+
+@case(tags="opinions")
+def case_opinions_newer_than_this_rbtr_are_refused() -> OpinionsScenario:
+    """An older rbtr refuses an opinion file a newer one wrote."""
+    return OpinionsScenario(
+        stored="2026.12.0",
+        current="2026.11.0",
+        after=FileAfter("2026.12.0"),
+        raises=IndexSchemaTooNewError,
+    )
+
+
+@case(tags="opinions")
+def case_opinions_read_only_are_refused() -> OpinionsScenario:
+    """Only a writable open brings the opinion file forward."""
+    return OpinionsScenario(
+        stored="2026.10.0",
+        current="2026.11.0",
+        after=FileAfter("2026.10.0"),
         writable=False,
         raises=RbtrError,
     )

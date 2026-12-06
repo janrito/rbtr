@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import TracebackType
+from typing import ClassVar
 
 import duckdb
 
@@ -34,7 +35,19 @@ class Project:
         return f"p_{self.file.removesuffix('.duckdb')}"
 
 
-type IndexFile = Registry | Project
+@dataclass(frozen=True)
+class Opinions:
+    """The opinion file, beside the registry."""
+
+    file: ClassVar[str] = "opinions.duckdb"
+
+    @property
+    def alias(self) -> str:
+        """The name the opinion file is attached under."""
+        return "opinions"
+
+
+type IndexFile = Registry | Project | Opinions
 
 
 class WriteSession[F: IndexFile]:
