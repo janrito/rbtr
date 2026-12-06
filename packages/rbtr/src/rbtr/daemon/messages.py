@@ -34,6 +34,7 @@ from pydantic_core import from_json
 
 from rbtr.config import WeightTriple, config
 from rbtr.daemon.dto import (
+    OpinionOut,
     PluginInfo,
     RefOut,
     ResolvedRef,
@@ -52,7 +53,14 @@ from rbtr.domain.models import (
     RefsByRepo,
     Work,
 )
+from rbtr.domain.opinion import (
+    Example,
+    OpinionState,
+    Origin,
+    Statement,
+)
 from rbtr.index.progress import EmbedOutcome
+from rbtr.languages.manager import get_manager
 
 
 class ErrorCode(StrEnum):
@@ -438,6 +446,51 @@ class ForgetStaleRequest(BaseModel):
     dry_run: bool = False
 
 
+def _registered_language(language: str) -> str:
+    """*language* if a plugin this rbtr loaded reads it; `ValueError` otherwise."""
+    if get_manager().get_registration(language) is None:
+        known = ", ".join(sorted(get_manager().all_language_ids()))
+        msg = f"no loaded plugin reads {language!r}; the languages are: {known}"
+        raise ValueError(msg)
+    return language
+
+
+class OpinionRecordRequest(BaseModel):
+    """Record an opinion about code in one `language`, and a diff showing it.
+
+    `example`'s `-` lines show the code objected to, its `+` lines the
+    code preferred.  Each id in `supersedes` names a live opinion of
+    the same language that the new one replaces.  A request about no
+    repo: opinions are the user's, across every repo.
+    """
+
+    model_config = _STRICT
+    kind: Literal["opinion_record"] = "opinion_record"
+    language: Annotated[str, AfterValidator(_registered_language)]
+    statement: Statement
+    example: Example
+    origin: Origin = Origin.STATED
+    repo_path: str | None = None
+    supersedes: list[str] = []
+
+
+class OpinionRetractRequest(BaseModel):
+    """Withdraw the opinions with these `ids`, live or superseded."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_retract"] = "opinion_retract"
+    ids: Annotated[list[str], BeforeValidator(_unwrap_json_list), Field(min_length=1)]
+
+
+class OpinionListRequest(BaseModel):
+    """List the opinions in one of `states`, of `language` when given, oldest first."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_list"] = "opinion_list"
+    states: Annotated[list[OpinionState], Field(min_length=1)] = [OpinionState.LIVE]
+    language: str | None = None
+
+
 type Request = Annotated[
     ShutdownRequest
     | WatchRequest
@@ -456,7 +509,10 @@ type Request = Annotated[
     | UnwatchStaleRequest
     | UnwatchStaleAllRequest
     | ForgetRequest
-    | ForgetStaleRequest,
+    | ForgetStaleRequest
+    | OpinionRecordRequest
+    | OpinionRetractRequest
+    | OpinionListRequest,
     Discriminator("kind"),
 ]
 
@@ -728,6 +784,31 @@ class ForgetResponse(BaseModel):
     dry_run: bool = False
 
 
+class OpinionRecordResponse(BaseModel):
+    """The opinion a record request stored, and the ids it superseded."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_record"] = "opinion_record"
+    opinion: OpinionOut
+    superseded: list[str] = []
+
+
+class OpinionRetractResponse(BaseModel):
+    """The ids a retract request withdrew."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_retract"] = "opinion_retract"
+    retracted: list[str]
+
+
+class OpinionListResponse(BaseModel):
+    """The opinions a list request asked for, oldest first."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_list"] = "opinion_list"
+    opinions: list[OpinionOut]
+
+
 type Response = Annotated[
     ErrorResponse
     | OkResponse
@@ -742,7 +823,10 @@ type Response = Annotated[
     | DaemonConfigResponse
     | GcResponse
     | UnwatchResponse
-    | ForgetResponse,
+    | ForgetResponse
+    | OpinionRecordResponse
+    | OpinionRetractResponse
+    | OpinionListResponse,
     Discriminator("kind"),
 ]
 

@@ -7,6 +7,7 @@ directly.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from io import StringIO
 from typing import get_args
 
@@ -15,7 +16,7 @@ from pydantic import BaseModel
 from pytest_cases import parametrize_with_cases
 
 from rbtr.cli.output import emit
-from rbtr.daemon.dto import ResolvedRef
+from rbtr.daemon.dto import OpinionOut, ResolvedRef
 from rbtr.daemon.messages import (
     ChangedSymbolsResponse,
     DaemonConfigResponse,
@@ -26,6 +27,9 @@ from rbtr.daemon.messages import (
     IndexState,
     ListSymbolsResponse,
     OkResponse,
+    OpinionListResponse,
+    OpinionRecordResponse,
+    OpinionRetractResponse,
     ReadSymbolResponse,
     Response,
     SearchResponse,
@@ -35,6 +39,7 @@ from rbtr.daemon.messages import (
     WatchSetResponse,
 )
 from rbtr.domain.models import IndexStats, RefSource
+from rbtr.domain.opinion import OpinionState, Origin
 
 from .cases_output import RenderScenario
 
@@ -57,7 +62,24 @@ def resolved() -> ResolvedRef:
 
 
 @pytest.fixture
-def one_of_each_response(resolved: ResolvedRef) -> tuple[BaseModel, ...]:
+def opinion() -> OpinionOut:
+    return OpinionOut(
+        id="a1b2c3d4e5f60718",
+        language="python",
+        statement="Return early.",
+        example="""\
+-    if user:
++    if not user:
+""",
+        state=OpinionState.LIVE,
+        created_at=datetime(2026, 11, 25, tzinfo=UTC),
+        origin=Origin.STATED,
+        repo_path=None,
+    )
+
+
+@pytest.fixture
+def one_of_each_response(resolved: ResolvedRef, opinion: OpinionOut) -> tuple[BaseModel, ...]:
     """An empty instance of every response `emit` can be handed."""
     return (
         OkResponse(),
@@ -79,6 +101,9 @@ def one_of_each_response(resolved: ResolvedRef) -> tuple[BaseModel, ...]:
         ),
         UnwatchResponse(),
         ForgetResponse(),
+        OpinionRecordResponse(opinion=opinion),
+        OpinionRetractResponse(retracted=[]),
+        OpinionListResponse(opinions=[]),
     )
 
 

@@ -28,6 +28,7 @@ from rbtr.daemon.dto import (
     RefOuts,
     ResolvedRef,
     SearchHitOut,
+    opinions,
     symbol_refs,
     symbols,
 )
@@ -50,6 +51,12 @@ from rbtr.daemon.messages import (
     IndexState,
     ListSymbolsRequest,
     ListSymbolsResponse,
+    OpinionListRequest,
+    OpinionListResponse,
+    OpinionRecordRequest,
+    OpinionRecordResponse,
+    OpinionRetractRequest,
+    OpinionRetractResponse,
     ReadSymbolRequest,
     ReadSymbolResponse,
     SearchAllRequest,
@@ -81,6 +88,7 @@ from rbtr.domain.models import (
     SnapshotRange,
     SnapshotRef,
 )
+from rbtr.domain.opinion import Opinion
 from rbtr.errors import ForgetRefusedError, RbtrError
 from rbtr.git import (
     HEAD_REF,
@@ -719,3 +727,56 @@ class WatchHandler:
             ws.add_watched_refs([HEAD_REF, *request.refs])
         log.info("watched_refs_added", repo=request.repo_path, refs=request.refs)
         return WatchSetResponse(watched=_watched_for_repo(self.index, repo))
+
+
+@dataclass(frozen=True)
+class OpinionRecordHandler:
+    """Record the request's opinion, superseding the ones it names.
+
+    Raises `OpinionConflictError` when a supersede breaks a rule.
+    """
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: OpinionRecordRequest) -> OpinionRecordResponse:
+        opinion = Opinion(
+            language=request.language, statement=request.statement, example=request.example
+        )
+        recorded_id = self.index.record_opinion(
+            opinion,
+            origin=request.origin,
+            repo_path=request.repo_path,
+            supersedes=request.supersedes,
+        )
+        log.info("opinion_recorded", id=recorded_id, superseded=request.supersedes)
+        [recorded] = opinions(self.index.opinions_by_id([recorded_id]))
+        return OpinionRecordResponse(opinion=recorded, superseded=request.supersedes)
+
+
+@dataclass(frozen=True)
+class OpinionRetractHandler:
+    """Retract the opinions the request names.
+
+    Raises `OpinionConflictError` when one does not exist.
+    """
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: OpinionRetractRequest) -> OpinionRetractResponse:
+        self.index.retract_opinions(request.ids)
+        log.info("opinions_retracted", ids=request.ids)
+        return OpinionRetractResponse(retracted=request.ids)
+
+
+@dataclass(frozen=True)
+class OpinionListHandler:
+    """List the opinions in the request's states and language, oldest first."""
+
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+
+    def __call__(self, request: OpinionListRequest) -> OpinionListResponse:
+        frame = self.index.opinions(states=request.states, language=request.language)
+        return OpinionListResponse(opinions=opinions(frame))

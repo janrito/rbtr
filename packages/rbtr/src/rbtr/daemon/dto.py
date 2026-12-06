@@ -14,12 +14,21 @@ is free to omit empty fields.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import dataframely as dy
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from rbtr.config import config
 from rbtr.domain.models import ChunkKind, EdgeKind, ImportMeta, RefSource, ScoredChunk
-from rbtr.index.results import ChunkResultRow, SymbolRefRow, SymbolRow, reply_imports
+from rbtr.domain.opinion import OpinionState, Origin
+from rbtr.index.results import (
+    ChunkResultRow,
+    OpinionRow,
+    SymbolRefRow,
+    SymbolRow,
+    reply_imports,
+)
 
 _STRICT = ConfigDict(extra="forbid")
 
@@ -231,6 +240,34 @@ def symbols(frame: dy.DataFrame[ChunkResultRow]) -> list[SymbolOut]:
     """Each row of a chunk-result frame as a `SymbolOut`, body included."""
     rows = frame.with_columns(reply_imports()).pipe(SymbolRow.validate, cast=True)
     return SymbolOuts.validate_python(rows.to_dicts())
+
+
+class OpinionOut(BaseModel):
+    """An opinion as a reply carries it: what it says, its state, what it responded to and where.
+
+    `superseded_by` names the opinion that replaced it, and is present
+    only when `state` is `superseded`.
+    """
+
+    model_config = _STRICT
+
+    id: str
+    language: str
+    statement: str
+    example: str
+    state: OpinionState
+    superseded_by: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    created_at: datetime
+    origin: Origin
+    repo_path: str | None
+
+
+OpinionOuts = TypeAdapter(list[OpinionOut])
+
+
+def opinions(frame: dy.DataFrame[OpinionRow]) -> list[OpinionOut]:
+    """Each row of an opinion frame as an `OpinionOut`."""
+    return OpinionOuts.validate_python(frame.to_dicts())
 
 
 class PluginInfo(BaseModel):

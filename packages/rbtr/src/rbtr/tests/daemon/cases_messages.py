@@ -35,6 +35,9 @@ from rbtr.daemon.messages import (
     ListSymbolsResponse,
     Notification,
     OkResponse,
+    OpinionListRequest,
+    OpinionRecordRequest,
+    OpinionRetractRequest,
     ProgressNotification,
     ReadSymbolRequest,
     ReadSymbolResponse,
@@ -59,6 +62,7 @@ from rbtr.daemon.messages import (
     response_adapter,
 )
 from rbtr.domain.models import ChunkKind, GcMode
+from rbtr.domain.opinion import OpinionState, Origin
 from rbtr.index.progress import EmbedOutcome
 
 
@@ -581,4 +585,44 @@ def case_index_error() -> MessageScenario:
         adapter=notification_adapter,
         expected_type=IndexErrorNotification,
         checks={"message": "parse failed"},
+    )
+
+
+@case(tags=["request"])
+def case_opinion_record_defaults() -> MessageScenario:
+    """An opinion recorded with no origin was stated directly, in no repo, and supersedes nothing."""
+    return MessageScenario(
+        raw=(
+            b'{"kind":"opinion_record","language":"python",\
+"statement":"  Return early.  ","example":"-    if user:\\n+    if not user:\\n"}'
+        ),
+        adapter=request_adapter,
+        expected_type=OpinionRecordRequest,
+        checks={
+            "statement": "Return early.",
+            "origin": Origin.STATED,
+            "repo_path": None,
+            "supersedes": [],
+        },
+    )
+
+
+@case(tags=["request"])
+def case_opinion_retract() -> MessageScenario:
+    return MessageScenario(
+        raw=b'{"kind":"opinion_retract","ids":["a1b2c3d4e5f60718"]}',
+        adapter=request_adapter,
+        expected_type=OpinionRetractRequest,
+        checks={"ids": ["a1b2c3d4e5f60718"]},
+    )
+
+
+@case(tags=["request"])
+def case_opinion_list_defaults() -> MessageScenario:
+    """A listing with no states lists the live opinions of every language."""
+    return MessageScenario(
+        raw=b'{"kind":"opinion_list"}',
+        adapter=request_adapter,
+        expected_type=OpinionListRequest,
+        checks={"states": [OpinionState.LIVE], "language": None},
     )

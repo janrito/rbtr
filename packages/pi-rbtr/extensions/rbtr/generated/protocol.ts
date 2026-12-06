@@ -25,7 +25,10 @@ export type Request =
   | UnwatchStaleRequest
   | UnwatchStaleAllRequest
   | ForgetRequest
-  | ForgetStaleRequest;
+  | ForgetStaleRequest
+  | OpinionRecordRequest
+  | OpinionRetractRequest
+  | OpinionListRequest;
 export type Ref = string;
 export type RefList = Ref[];
 export type OptStrList = string[] | null;
@@ -59,6 +62,16 @@ export type EveryRepoGcMode = "watched" | "watched_only";
  * @minItems 1
  */
 export type NonEmptyRefList = [Ref, ...Ref[]];
+export type Statement = string;
+export type Example = string;
+/**
+ * What an opinion responded to; not part of what it says.
+ */
+export type Origin = "feedback" | "review" | "stated";
+/**
+ * Where an opinion is in its life: in force, replaced by another, or withdrawn.
+ */
+export type OpinionState = "live" | "superseded" | "retracted";
 export type Response =
   | ErrorResponse
   | OkResponse
@@ -73,7 +86,10 @@ export type Response =
   | DaemonConfigResponse
   | GcResponse
   | UnwatchResponse
-  | ForgetResponse;
+  | ForgetResponse
+  | OpinionRecordResponse
+  | OpinionRetractResponse
+  | OpinionListResponse;
 /**
  * Error codes for the daemon protocol.
  */
@@ -381,6 +397,44 @@ export interface ForgetRequest {
 export interface ForgetStaleRequest {
   kind: "forget_stale";
   dry_run?: boolean;
+}
+/**
+ * Record an opinion about code in one `language`, and a diff showing it.
+ *
+ * `example`'s `-` lines show the code objected to, its `+` lines the
+ * code preferred.  Each id in `supersedes` names a live opinion of
+ * the same language that the new one replaces.  A request about no
+ * repo: opinions are the user's, across every repo.
+ */
+export interface OpinionRecordRequest {
+  kind: "opinion_record";
+  language: string;
+  statement: Statement;
+  example: Example;
+  origin?: Origin;
+  repo_path?: string | null;
+  supersedes?: string[];
+}
+/**
+ * Withdraw the opinions with these `ids`, live or superseded.
+ */
+export interface OpinionRetractRequest {
+  kind: "opinion_retract";
+  /**
+   * @minItems 1
+   */
+  ids: [string, ...string[]];
+}
+/**
+ * List the opinions in one of `states`, of `language` when given, oldest first.
+ */
+export interface OpinionListRequest {
+  kind: "opinion_list";
+  /**
+   * @minItems 1
+   */
+  states?: [OpinionState, ...OpinionState[]];
+  language?: string | null;
 }
 export interface ErrorResponse {
   kind: "error";
@@ -796,6 +850,45 @@ export interface ForgetResponse {
   kind: "forget";
   forgotten?: string[];
   dry_run?: boolean;
+}
+/**
+ * The opinion a record request stored, and the ids it superseded.
+ */
+export interface OpinionRecordResponse {
+  kind: "opinion_record";
+  opinion: OpinionOut;
+  superseded?: string[];
+}
+/**
+ * An opinion as a reply carries it: what it says, its state, what it responded to and where.
+ *
+ * `superseded_by` names the opinion that replaced it, and is present
+ * only when `state` is `superseded`.
+ */
+export interface OpinionOut {
+  id: string;
+  language: string;
+  statement: string;
+  example: string;
+  state: OpinionState;
+  superseded_by?: string | null;
+  created_at: string;
+  origin: Origin;
+  repo_path: string | null;
+}
+/**
+ * The ids a retract request withdrew.
+ */
+export interface OpinionRetractResponse {
+  kind: "opinion_retract";
+  retracted: string[];
+}
+/**
+ * The opinions a list request asked for, oldest first.
+ */
+export interface OpinionListResponse {
+  kind: "opinion_list";
+  opinions: OpinionOut[];
 }
 /**
  * Background work has reached *current* of *total* in its *phase*.

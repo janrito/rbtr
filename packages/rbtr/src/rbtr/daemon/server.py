@@ -27,6 +27,9 @@ from rbtr.daemon.handlers import (
     GcAllHandler,
     GcHandler,
     ListSymbolsHandler,
+    OpinionListHandler,
+    OpinionRecordHandler,
+    OpinionRetractHandler,
     ReadSymbolHandler,
     SearchAllHandler,
     SearchHandler,
@@ -316,6 +319,9 @@ class Daemon:
             ForgetHandler(index),
             ForgetStaleHandler(index),
             WatchHandler(index),
+            OpinionRecordHandler(index),
+            OpinionRetractHandler(index),
+            OpinionListHandler(index),
         ]
         self._indexer = indexer
         try:

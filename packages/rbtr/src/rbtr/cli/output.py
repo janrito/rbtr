@@ -28,7 +28,7 @@ from rich.table import Table
 from rich.text import Text
 
 from rbtr.config import config
-from rbtr.daemon.dto import RefOut, SearchHitOut, SymbolOut, SymbolRefOut
+from rbtr.daemon.dto import OpinionOut, RefOut, SearchHitOut, SymbolOut, SymbolRefOut
 from rbtr.daemon.messages import (
     ActiveJob,
     ChangedSymbol,
@@ -43,6 +43,9 @@ from rbtr.daemon.messages import (
     IndexState,
     ListSymbolsResponse,
     OkResponse,
+    OpinionListResponse,
+    OpinionRecordResponse,
+    OpinionRetractResponse,
     ReadSymbolResponse,
     SearchResponse,
     StatusResponse,
@@ -266,6 +269,12 @@ def _print_rich(model: BaseModel) -> None:
             _render_unwatch_response(model)
         case ForgetResponse():
             _render_forget_response(model)
+        case OpinionRecordResponse():
+            _render_opinion_record_response(model)
+        case OpinionRetractResponse():
+            _out.print(f"[green]retracted[/]  {', '.join(model.retracted)}")
+        case OpinionListResponse():
+            _render_opinion_list_response(model)
         case _:
             msg = f"No rich renderer for {type(model).__name__}"
             raise TypeError(msg)
@@ -655,6 +664,38 @@ def _render_forget_response(response: ForgetResponse) -> None:
         _out.print(f"[green]{verb}[/]  {repo_path}")
     if not response.dry_run:
         _out.print("[dim]   run `rbtr gc` to reclaim the freed space[/]")
+
+
+def _render_opinion(opinion: OpinionOut) -> None:
+    """A header of what identifies it, the statement, then the example."""
+    t = Text()
+    t.append(opinion.id, style="bold")
+    t.append(f"  {opinion.language}  {opinion.state}", style="dim")
+    if opinion.superseded_by is not None:
+        t.append(f"  superseded by {opinion.superseded_by}", style="yellow")
+    t.append(f"  {opinion.created_at:%Y-%m-%d %H:%M}", style="dim")
+    t.append(f"  {opinion.origin}", style="dim")
+    if opinion.repo_path is not None:
+        t.append(f"  {opinion.repo_path}", style="dim")
+    _out.print(t)
+    _out.print(f"  {opinion.statement}")
+    _out.print(Syntax(opinion.example, "diff", theme="monokai"))
+    _out.print()  # blank line between opinions
+
+
+def _render_opinion_record_response(response: OpinionRecordResponse) -> None:
+    _out.print("[green]recorded[/]")
+    _render_opinion(response.opinion)
+    for id_ in response.superseded:
+        _out.print(f"[yellow]superseded[/] {id_}")
+
+
+def _render_opinion_list_response(response: OpinionListResponse) -> None:
+    if not response.opinions:
+        _out.print("[dim]no opinions[/]")
+        return
+    for opinion in response.opinions:
+        _render_opinion(opinion)
 
 
 def _render_gc_response(response: GcResponse) -> None:

@@ -2486,6 +2486,10 @@ ignored, so an older client still finds a newer daemon's
 endpoints, and a missing or malformed file reads as no
 daemon.
 
+`opinion_record`, `opinion_retract` and `opinion_list` address the
+[opinion file](#the-opinion-file). The optional `repo_path` on a record
+is provenance; it does not determine which store the request uses.
+
 `StatusResponse` is the most complex response. For one repo (`status`), `repo_path` is
 the repository's normalised root, even when nothing in it is indexed, so a client in a
 subdirectory or behind a symlink learns what its paths are relative to. `state`

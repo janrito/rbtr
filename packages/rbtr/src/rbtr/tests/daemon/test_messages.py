@@ -114,3 +114,37 @@ def test_a_search_asks_for_at_least_one_result(raw: bytes) -> None:
     with pytest.raises(ValidationError) as excinfo:
         request_adapter.validate_json(raw)
     assert "limit" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        (
+            b'{"kind":"opinion_record","language":"klingon","statement":"o",\
+"example":"-x\\n+y\\n"}',
+            "klingon",
+        ),
+        (
+            b'{"kind":"opinion_record","language":"python","statement":"o",\
+"example":"+y\\n"}',
+            "'-' line",
+        ),
+        (
+            b'{"kind":"opinion_record","language":"python","statement":"o",\
+"example":"-x\\ny\\n"}',
+            "starts with",
+        ),
+        (
+            b'{"kind":"opinion_record","language":"python","statement":"  ",\
+"example":"-x\\n"}',
+            "statement",
+        ),
+        (b'{"kind":"opinion_retract","ids":[]}', "at least 1 item"),
+    ],
+    ids=["unknown-language", "nothing-objected-to", "unprefixed-line", "blank-statement", "no-ids"],
+)
+def test_an_opinion_request_that_could_not_be_kept_is_refused(raw: bytes, reason: str) -> None:
+    """An opinion in a language no plugin reads, a diff with nothing objected to, or an empty statement, never reaches the store."""
+    with pytest.raises(ValidationError) as excinfo:
+        request_adapter.validate_json(raw)
+    assert reason in str(excinfo.value)

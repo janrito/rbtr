@@ -40,6 +40,9 @@ from rbtr.daemon.messages import (
     ListSymbolsRequest,
     Notification,
     OkResponse,
+    OpinionListRequest,
+    OpinionRecordRequest,
+    OpinionRetractRequest,
     ProgressNotification,
     ReadSymbolRequest,
     ReadyNotification,
@@ -104,7 +107,7 @@ def test_how_a_daemon_stops(
 
 @pytest.fixture
 def one_of_each_request(fake_repo: str) -> list[Request]:
-    """One request of every kind but shutdown; dry runs where a kind writes."""
+    """One request of every kind but shutdown; dry runs where a kind writes and has one."""
     return [
         WatchRequest(repo_path=fake_repo),
         SearchRequest(repo_path=fake_repo, query="load_config"),
@@ -123,6 +126,16 @@ def one_of_each_request(fake_repo: str) -> list[Request]:
         UnwatchStaleAllRequest(dry_run=True),
         ForgetRequest(repo_path=fake_repo, dry_run=True),
         ForgetStaleRequest(dry_run=True),
+        OpinionRecordRequest(
+            language="python",
+            statement="Return early.",
+            example="""\
+-    if user:
++    if not user:
+""",
+        ),
+        OpinionRetractRequest(ids=["0000000000000000"]),
+        OpinionListRequest(),
     ]
 
 
