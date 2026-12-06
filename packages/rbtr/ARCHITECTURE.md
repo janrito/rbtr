@@ -2185,7 +2185,9 @@ delivery does not determine what a status query reports.
 background work](docs/diagrams/protocol.png)
 
 Background selection derives work from Git and stored data. A wake means
-“look again”, not “perform this queued job”. That keeps an interrupted build,
+“look again”, not “perform this queued job”; every successful write
+request wakes it, and wakes that arrive while it works become one more
+look. That keeps an interrupted build,
 a branch move and a restart on the same path: compare what should be indexed
 with what has completed, then select the outstanding work. Builds take
 priority over embedding so new source becomes readable before an older
@@ -2249,9 +2251,11 @@ has silently failed would give clients a misleadingly healthy service.
 
 Independent execution does not mean unrestricted execution. Requests are
 separated by the resource they need, so a backlog of GPU searches or writes
-does not consume the capacity reserved for ordinary reads. The default is
-two read workers, one GPU worker and one writer worker. Those counts limit
-executing requests, not the number of threads or pending requests.
+does not consume the capacity reserved for ordinary reads. Each request is
+a task that waits for its resource's limit (by default two reads, the GPU
+lock, the writer semaphore), then runs its handler on RPC's own thread
+pool, sized to those limits, so a request that holds its resource never
+waits for a thread.
 
 Each handler is a class in `daemon/handlers.py` that states the resource
 its whole call holds (`resource`), takes what it uses as fields, and
@@ -2260,16 +2264,19 @@ handler at startup, in one explicit list, and RPC files each request
 under its handler's resource ([Daemon and
 interface](#daemon-and-interface) says why).
 
-Extra requests wait in memory. The queues are uncapped, so sustained excess
-arrivals increase both waiting time and retained memory. This favours
-accepting work over returning capacity errors; it establishes neither a
-latency guarantee nor a fixed memory bound.
+Extra requests wait in memory, each for its limit. Waiting is uncapped, so
+sustained excess arrivals increase both waiting time and retained memory.
+This favours accepting work over returning capacity errors; it establishes
+neither a latency guarantee nor a fixed memory bound. On stop, requests
+still waiting reply `shutting_down`; running ones finish and reply.
 
 Foreground requests and background work share one GPU lock and one writer
 semaphore. Separate locks for the two sides would preserve apparent
 independence while allowing them to use the same resource concurrently.
 Waiting for either shared resource happens on the event loop before native
-submission, keeping those waits out of the executor.
+submission, keeping those waits out of the executor. Requests wait on the
+shared lock and semaphore themselves, in arrival order, so a burst of
+searches runs before the indexer's next embedding batch.
 
 GPU ownership covers a whole foreground search, including query embedding,
 fusion and reranking. Background embedding releases the GPU after each
@@ -2331,10 +2338,11 @@ processes. A losing start can encounter the lock before the winner has
 published discovery. Clients therefore allow the winner time to become
 ready instead of treating that lock failure as immediate startup failure.
 
-The indexer belongs to the loop it reports through: its constructor takes
-the running loop, so the daemon creates it, and the RPC that uses it, in
-`serve`. Its `run` seeds a HEAD watch for every registered repo before
-selecting work.
+The indexer and the RPC belong to the event loop: the indexer reports
+and wakes through it, and the RPC binds its socket on it as it is made.
+So the daemon creates both in `serve`, then publishes discovery once its
+sockets are bound. The indexer's `run` seeds a HEAD watch for every
+registered repo before selecting work.
 
 Readiness has a narrower meaning than a fully prepared index. The runtime
 checks required language plugins, binds its sockets and publishes process
@@ -2585,8 +2593,8 @@ single sink means level, format, and rotation are configured once.
 `console` and `json` force one. A rendered daemon line:
 
 ```json
-{"event": "request_complete", "level": "info", "logger": "rbtr.daemon.server",
- "timestamp": "2026-06-15T10:00:44Z", "func_name": "_dispatch", "lineno": 846,
+{"event": "request_complete", "level": "info", "logger": "rbtr.daemon.rpc",
+ "timestamp": "2026-06-15T10:00:44Z", "func_name": "_respond", "lineno": 846,
  "request_id": "a1b2c3d4", "kind": "search", "repo": "/p", "elapsed_ms": 12.4}
 ```
 
@@ -2595,7 +2603,7 @@ single sink means level, format, and rotation are configured once.
 Keys are bound with `structlog.contextvars` so they merge into every
 event emitted within their scope, and reset on exit:
 
-- `_dispatch` binds `request_id` (+ `kind`, `repo`) per request.
+- `_answer` binds `request_id` (+ `kind`, `repo`) per request.
 - the job worker binds `job_id` (+ `repo`, `ref`, `job_kind`) per job.
 - `_watcher_loop` binds a `watch_cycle` id per poll.
 
@@ -3243,6 +3251,33 @@ every dependency, with a method per request, gives each handler all of
 them and says nothing of what it uses. The cost is a constructor call
 per handler in the daemon's list; a test sends one request of every kind
 and fails on any the list leaves out.
+
+**A resource for the whole call.** A request holds its resource from
+before its handler starts until it returns: the GPU lock for all of a
+search, the writer for all of a write. Taking the locks where the model
+or the session is used would let a search read DuckDB without the GPU,
+but the lock is then a thread lock: a waiting search holds a thread, the
+queue for each resource becomes one, and shutdown cannot cancel a wait.
+The gain would be small, since a search spends most of its time
+reranking on the GPU.
+
+**A task per request, on RPC's own threads.** Each request is a task
+that waits on its resource's limit on the event loop, then runs its
+handler on a thread pool sized to the limits, so a request that holds its
+resource never waits for a thread and shutdown cancels only what is still
+waiting. A `TaskGroup` would wrap a failed reply in an exception group,
+changing what `serve` raises; anyio's capacity limiters would do the same
+work in a second vocabulary beside the asyncio lock and semaphore the
+indexer shares.
+
+**Every socket on the loop, asyncio locks for the GPU and the writer.**
+ZeroMQ's guide builds a multithreaded server from worker threads that own
+their sockets behind a ROUTER-DEALER proxy, and calls locks an
+anti-pattern there. The daemon keeps every socket on its event loop, as
+the guide requires, but its locks guard resources outside ZeroMQ, the GPU
+and the DuckDB writer, which the indexer takes through asyncio too. The
+guide's form would give those resources threads of their own and have the
+indexer send them its batches and builds as messages.
 
 **One form for background work, one end per kind.** Status
 (`ActiveJob`) and `progress` notifications carry a `work` union with one

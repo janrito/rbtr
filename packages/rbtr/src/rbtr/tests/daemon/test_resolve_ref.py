@@ -147,7 +147,7 @@ def test_implicit_unindexed_head_nothing_indexed_errors(
     """With nothing indexed, the implicit path errors clearly instead of
     silently resolving to an unqueryable ref.
 
-    Raises `IndexNotBuiltError` (the daemon's `_dispatch` upgrades it to
+    Raises `IndexNotBuiltError` (the daemon's `_respond` upgrades it to
     a 'building' message when a build is active); the wording is the
     plain not-indexed guidance here.
     """

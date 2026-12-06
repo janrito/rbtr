@@ -16,7 +16,7 @@ class RbtrError(Exception):
     """Top-level error raised by rbtr operations.
 
     Subclasses may set `error_code` to a daemon `ErrorCode` value
-    so that `_dispatch` maps them to the correct protocol error.
+    so that `_respond` maps them to the correct protocol error.
     The default is `"internal"`.
     """
 

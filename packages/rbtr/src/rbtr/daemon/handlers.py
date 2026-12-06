@@ -5,7 +5,7 @@ Each handler is a frozen dataclass: its fields are what it uses, its
 its request returns the success response. Errors are signalled by
 raising `RbtrError` (or subclasses like `IndexNotBuiltError`).
 
-The daemon's `_dispatch` converts errors to `ErrorResponse` for the
+The daemon's `_respond` converts errors to `ErrorResponse` for the
 protocol. CLI callers let exceptions propagate to `main()`, which prints
 them.
 """
@@ -106,7 +106,7 @@ class SearchHandler:
     """Search the repo at `request.repo_path` for `request.query`.
 
     Propagates `IndexNotBuiltError` from the store; the daemon's
-    `_dispatch` turns it into an "index is building" message when a
+    `_respond` turns it into an "index is building" message when a
     build is active.
     """
 

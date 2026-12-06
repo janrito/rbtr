@@ -295,7 +295,7 @@ export interface StatusAllRequest {
 /**
  * Ask the daemon for its live config and loaded plugins.
  *
- * Global, not repo-scoped — carries no `repo_path`, so `_dispatch`
+ * Global, not repo-scoped — carries no `repo_path`, so `_respond`
  * skips repo normalisation.
  */
 export interface DaemonConfigRequest {

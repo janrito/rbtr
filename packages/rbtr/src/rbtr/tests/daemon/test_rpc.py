@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import threading
 import time
 from collections.abc import Callable, Generator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -266,73 +265,6 @@ def test_shutdown_errors_resource_waiters_before_running_work_finishes(
         assert active.result(timeout=30).kind == "search"
         assert writer.result(timeout=30).kind == "watch_set"
         assert stop.result(timeout=30).kind == "ok"
-    assert daemon_commit not in seeded_index.watched_refs(seeded_index.repo(fake_repo))
-
-
-def test_shutdown_removes_work_waiting_in_the_executor(
-    runtime_dir: Path,
-    seeded_index: Index,
-    fake_repo: str,
-    daemon_commit: str,
-    rpc_send: Callable[[Request], Response],
-    monkeypatch: pytest.MonkeyPatch,
-    mocker: MockerFixture,
-) -> None:
-    monkeypatch.setattr(config, "embed", False)
-    monkeypatch.setattr(config, "reranker_model", "")
-    monkeypatch.setattr(config, "warmup", False)
-    released = threading.Event()
-    discovery = mocker.spy(daemon_rpc, "normalise_repo_path")
-
-    async def scenario() -> None:
-        loop = asyncio.get_running_loop()
-        occupied = asyncio.Event()
-        server = Daemon(runtime_dir, seeded_index, idle_poll_interval=60)
-        with (
-            ThreadPoolExecutor(max_workers=1) as executor,
-            ThreadPoolExecutor(max_workers=2) as clients,
-        ):
-            loop.set_default_executor(executor)
-            serving_task = asyncio.create_task(server.serve())
-            try:
-                assert await asyncio.to_thread(server.wait_ready)
-
-                def block() -> None:
-                    loop.call_soon_threadsafe(occupied.set)
-                    assert released.wait(20)
-
-                blocker = loop.run_in_executor(None, block)
-                await asyncio.wait_for(occupied.wait(), timeout=30)
-                submitted = asyncio.Event()
-                original_submit = executor.submit
-
-                def submit[**P, T](
-                    fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
-                ) -> Future[T]:
-                    future = original_submit(fn, *args, **kwargs)
-                    submitted.set()
-                    return future
-
-                mocker.patch.object(executor, "submit", side_effect=submit)
-                write = loop.run_in_executor(
-                    clients, rpc_send, WatchRequest(repo_path=fake_repo, refs=[daemon_commit])
-                )
-                await asyncio.wait_for(submitted.wait(), timeout=30)
-                stop = loop.run_in_executor(clients, rpc_send, ShutdownRequest())
-                response = await asyncio.wait_for(asyncio.shield(write), timeout=30)
-                assert isinstance(response, ErrorResponse)
-                assert response.code is ErrorCode.SHUTTING_DOWN
-                assert not stop.done()
-                released.set()
-                await blocker
-                assert (await stop).kind == "ok"
-            finally:
-                released.set()
-                server.request_shutdown()
-                await serving_task
-
-    asyncio.run(scenario())
-    discovery.assert_not_called()
     assert daemon_commit not in seeded_index.watched_refs(seeded_index.repo(fake_repo))
 
 

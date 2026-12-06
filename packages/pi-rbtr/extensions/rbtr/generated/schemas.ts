@@ -128,7 +128,7 @@ export const PROTOCOL_DEFS = {
   DaemonConfigRequest: {
     additionalProperties: false,
     description:
-      "Ask the daemon for its live config and loaded plugins.\n\nGlobal, not repo-scoped — carries no `repo_path`, so `_dispatch`\nskips repo normalisation.",
+      "Ask the daemon for its live config and loaded plugins.\n\nGlobal, not repo-scoped — carries no `repo_path`, so `_respond`\nskips repo normalisation.",
     properties: { kind: { const: "daemon_config", default: "daemon_config", type: "string" } },
     title: "DaemonConfigRequest",
     type: "object",
