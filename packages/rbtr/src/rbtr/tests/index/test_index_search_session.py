@@ -429,6 +429,37 @@ def test_a_tie_at_a_channels_cut_off_goes_to_the_lower_chunk_id(
     assert result["id"].to_list() == [min(twins)]
 
 
+def test_a_chunk_every_channel_gathers_is_one_result_carrying_every_score(
+    index: Index, twin_ref: SnapshotRef, stubbed_embedder: Embedder
+) -> None:
+    """`tally_votes` is named, holds the query's words and is embedded: one result each, all scored."""
+    results = search(index, "tally_votes", within=[twin_ref], top_k=10, embedder=stubbed_embedder)
+
+    twins = [r for r in results if r.name == "tally_votes"]
+    assert len(twins) == len({r.id for r in twins}) == 2
+    assert all(r.lexical > 0 and r.semantic > 0 and r.name_match > 0 for r in twins)
+
+
+def test_scores_not_the_channels_that_gathered_a_chunk_decide_its_fusion(
+    index: Index,
+    twin_ref: SnapshotRef,
+    stubbed_embedder: Embedder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With room for one, meaning gathers one twin and not the other; both still fuse alike.
+
+    The twins have the same text, so the same BM25, cosine and name
+    score; being gathered by one channel more adds nothing.
+    """
+    monkeypatch.setattr(config, "retrieval_candidates_semantic", 1)
+
+    results = search(index, "tally_votes", within=[twin_ref], top_k=10, embedder=stubbed_embedder)
+
+    fusions = {r.fusion for r in results if r.name == "tally_votes"}
+    assert len([r for r in results if r.name == "tally_votes"]) == 2
+    assert len(fusions) == 1
+
+
 @pytest.fixture
 def copied_ref(index: Index, git_repo: pygit2.Repository, repo_path: str) -> SnapshotRef:
     """One file committed at two paths: one chunk, two rows."""
