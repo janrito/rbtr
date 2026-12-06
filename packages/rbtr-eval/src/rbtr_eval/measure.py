@@ -22,12 +22,10 @@ channel per query kind.
 
 from __future__ import annotations
 
-import json
 import time
 from enum import StrEnum
 from importlib import resources
 from pathlib import Path
-from typing import Any
 
 import dataframely as dy
 import minijinja
@@ -568,27 +566,21 @@ def _render_report(
     )
 
 
-def _charts(breakdowns: dy.DataFrame[Breakdown]) -> dict[str, dict[str, Any]]:
-    """The report's Vega-Lite specs, by name, each holding the no-expansion MRR it plots."""
+def _render_charts(breakdowns: dy.DataFrame[Breakdown], directory: Path) -> None:
+    """Render the report's charts into *directory*, each plotting the no-expansion MRR by one dimension."""
     baseline = breakdowns.filter(pl.col("arm") == ArmKind.NONE)
-    data = {
-        "mrr_by_repo": (Dimension.SLUG, "slug"),
-        "mrr_by_provenance": (Dimension.PROVENANCE, "provenance"),
-        "mrr_by_kind": (Dimension.SYMBOL_KIND, "symbol_kind"),
-    }
-    specs = {}
-    for name, (dimension, field) in data.items():
-        spec = json.loads(
-            resources.files("rbtr_eval.templates").joinpath(f"{name}.vl.json").read_text()
-        )
-        spec["data"]["values"] = (
+    for name, dimension, field in (
+        ("mrr_by_repo", Dimension.SLUG, "slug"),
+        ("mrr_by_provenance", Dimension.PROVENANCE, "provenance"),
+        ("mrr_by_kind", Dimension.SYMBOL_KIND, "symbol_kind"),
+    ):
+        rows = (
             baseline.filter(pl.col("dimension") == dimension)
             .sort("value")
             .select(pl.col("value").alias(field), "mrr")
             .to_dicts()
         )
-        specs[name] = spec
-    return specs
+        render_vl_to_png(name, rows, directory / f"{name}.png")
 
 
 class MeasureCmd(BaseModel):
@@ -648,8 +640,7 @@ class MeasureCmd(BaseModel):
             ),
             encoding="utf-8",
         )
-        for name, spec in _charts(by_dimension).items():
-            render_vl_to_png(spec, self.report.parent / f"{name}.png")
+        _render_charts(by_dimension, self.report.parent)
         self.metrics.parent.mkdir(parents=True, exist_ok=True)
         self.metrics.write_text(
             metrics_file(by_arm, by_dimension, headers, elapsed_seconds).model_dump_json(indent=2),

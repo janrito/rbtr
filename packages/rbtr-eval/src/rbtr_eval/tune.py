@@ -13,13 +13,11 @@ returns MRR.  Ask-and-tell interface for progress control.
 
 from __future__ import annotations
 
-import json
 import math
 import time
 from enum import StrEnum
 from importlib import resources
 from pathlib import Path
-from typing import Any
 
 import dataframely as dy
 import minijinja
@@ -472,16 +470,6 @@ def render_tuning_report(
     )
 
 
-def _tuning_charts(trials_data: list[TrialRow]) -> dict[str, dict[str, Any]]:
-    """The report's Vega-Lite specs, by name, each holding every trial it plots."""
-    templates = resources.files("rbtr_eval.templates")
-    convergence = json.loads(templates.joinpath("convergence.vl.json").read_text())
-    convergence["data"]["values"] = trials_data
-    simplex = json.loads(templates.joinpath("simplex.vl.json").read_text())
-    simplex["layer"][1]["data"]["values"] = trials_data
-    return {"convergence": convergence, "simplex": simplex}
-
-
 def _impact_overall(
     baseline: dy.DataFrame[DetailedOutcome],
     best: dy.DataFrame[DetailedOutcome],
@@ -791,5 +779,5 @@ class TuneCmd(BaseModel):
             ),
             encoding="utf-8",
         )
-        for name, spec in _tuning_charts(all_trials_data).items():
-            render_vl_to_png(spec, self.report.parent / f"{name}.png")
+        for name in ("convergence", "simplex"):
+            render_vl_to_png(name, all_trials_data, self.report.parent / f"{name}.png")

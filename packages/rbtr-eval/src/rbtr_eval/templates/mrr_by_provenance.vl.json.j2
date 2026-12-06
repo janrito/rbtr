@@ -1,16 +1,16 @@
 {
   "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
-  "description": "MRR by repository",
-  "title": "MRR by repo",
+  "description": "MRR by provenance",
+  "title": "MRR by provenance",
   "width": 400,
   "height": 250,
-  "data": {"values": []},
+  "data": {"values": {{ values | tojson }}},
   "mark": {"type": "bar"},
   "encoding": {
     "x": {
-      "field": "slug",
+      "field": "provenance",
       "type": "nominal",
-      "title": "Repo",
+      "title": "Provenance",
       "sort": "-y"
     },
     "y": {
@@ -20,7 +20,7 @@
       "scale": {"domain": [0, 1]}
     },
     "tooltip": [
-      {"field": "slug", "type": "nominal"},
+      {"field": "provenance", "type": "nominal"},
       {"field": "mrr", "type": "quantitative", "format": ".3f"}
     ]
   }
