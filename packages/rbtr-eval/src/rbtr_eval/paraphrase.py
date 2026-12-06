@@ -37,7 +37,6 @@ from rbtr.domain.models import CODE_KINDS, ChunkKind, Repo
 from rbtr.git import read_head
 from rbtr.index.index import Index
 from rbtr.index.refs import latest_refs
-from rbtr.index.results import ChunkResultRow
 from rbtr_eval.formatting import heading_label, md_table
 from rbtr_eval.shared_schemas import QueryRow
 
@@ -164,22 +163,6 @@ def _check_excluded(ctx: RunContext[SymbolContext], data: ConceptQuery) -> Conce
     return data
 
 
-def _load_symbol_content(
-    index: Index,
-    repo: Repo,
-) -> dy.DataFrame[ChunkResultRow]:
-    """Every chunk at HEAD.
-
-    The caller (`paraphrase_symbols`) joins it against `QueryRow` on
-    `id`, so only chunks that were sampled by extract survive.
-    """
-    sha = read_head(repo.repo_path)
-    if sha is None:
-        msg = f"no HEAD in {repo.repo_path}"
-        raise SystemExit(msg)
-    return index.chunks(at=repo.at(sha))
-
-
 def excluded_identifiers(name: str, scope: str) -> list[str]:
     """Build the list of identifiers the LLM must not use.
 
@@ -279,16 +262,21 @@ def paraphrase_symbols(
 ) -> dy.DataFrame[QueryRow]:
     """Generate concept queries for each unique symbol in *queries*.
 
-    Loads symbol content from the index, calls the LLM
+    Reads the targets' chunks at *repo*'s HEAD, calls the LLM
     concurrently for each symbol, and returns validated
     concept QueryRows.
     """
+    sha = read_head(repo.repo_path)
+    if sha is None:
+        msg = f"no HEAD in {repo.repo_path}"
+        raise SystemExit(msg)
+    targets = queries.select("slug", "id").unique()
     symbols = (
-        _load_symbol_content(index, repo)
+        index.chunks_by_id(targets["id"].to_list(), at=repo.at(sha))
         .select("id", "scope", "name", pl.col("kind").alias("symbol_kind"), "language", "content")
         .unique("id")
     )
-    joined = queries.select("slug", "id").unique().join(symbols, on="id", how="inner")
+    joined = targets.join(symbols, on="id", how="inner")
 
     total = joined.height
     log.info("Paraphrasing %d symbols with concurrency %d", total, concurrency)
@@ -327,14 +315,6 @@ def paraphrase_symbols(
     return pl.DataFrame(rows).pipe(QueryRow.validate, cast=True)
 
 
-class SymbolContent(dy.Schema):
-    """A sampled symbol's source text, keyed by its repo and chunk `id`."""
-
-    slug = dy.String(primary_key=True)
-    id = dy.String(primary_key=True)
-    content = dy.String()
-
-
 class ConceptCount(dy.Schema):
     """Concept queries per repo and language; every count the report shows sums these."""
 
@@ -356,29 +336,6 @@ class ParaphraseExample(dy.Schema):
     content = dy.String(nullable=True)
 
 
-def _sampled_content(index: Index, sampled: dy.DataFrame[QueryRow]) -> dy.DataFrame[SymbolContent]:
-    """Source text for *sampled*, keyed by repo and chunk `id`.
-
-    A corpus holds one snapshot per repo and repeats files across
-    them — a licence sits in most of them — so the slug is part of the
-    key, and content is read per repo rather than from one frame
-    spanning the corpus.
-    """
-    slugs = set(sampled["slug"].unique())
-    named = [(ref, ref.repo.repo_path.rsplit("/", 1)[-1]) for ref in latest_refs(index)]
-    frames = [
-        index.chunks(at=ref)
-        .select("id", "content")
-        .unique("id")
-        .with_columns(pl.lit(slug).alias("slug"))
-        for ref, slug in named
-        if slug in slugs
-    ]
-    if not frames:
-        return SymbolContent.create_empty()
-    return pl.concat(frames).pipe(SymbolContent.validate, cast=True)
-
-
 def _concept_counts(concepts: dy.DataFrame[QueryRow]) -> dy.DataFrame[ConceptCount]:
     """How many concept queries each repo and language has."""
     return (
@@ -392,14 +349,17 @@ def _concept_counts(concepts: dy.DataFrame[QueryRow]) -> dy.DataFrame[ConceptCou
 def paraphrase_examples(
     index: Index, sampled: dy.DataFrame[QueryRow]
 ) -> dy.DataFrame[ParaphraseExample]:
-    """*sampled* with each target's source text, read from its own repo, in sampled order."""
+    """*sampled* with each target's source text, in sampled order.
+
+    A chunk id names its bytes, so the text is the same in every repo
+    that holds the chunk.
+    """
+    ids = sampled["id"].unique().to_list()
+    content = pl.concat(
+        index.chunks_by_id(ids, at=ref).select("id", "content") for ref in latest_refs(index)
+    ).unique("id")
     return (
-        sampled.join(
-            _sampled_content(index, sampled),
-            on=["slug", "id"],
-            how="left",
-            maintain_order="left",
-        )
+        sampled.join(content, on="id", how="left", maintain_order="left")
         .select("slug", "name", "language", "text", "content")
         .pipe(ParaphraseExample.validate, cast=True)
     )

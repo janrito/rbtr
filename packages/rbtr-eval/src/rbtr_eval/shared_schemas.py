@@ -29,9 +29,8 @@ class QueryRow(dy.Schema):
     The per-repo `<slug>.parquet` file is the
     persisted form of this schema.  `measure` and `tune`
     read those files via `pl.read_parquet` + `QueryRow.validate`.
-    `symbol_kind` spans the whole `ChunkKind` domain, so a target frame
-    joins one read from the index store; a `check` restricts the values
-    to the kinds the eval measures — every kind except `EXCLUDED_KINDS`.
+    A `check` restricts `symbol_kind` to the kinds the eval measures —
+    every kind except `EXCLUDED_KINDS`.
 
     The target is the chunk `id` within a `slug`, the one a search hit
     carries; the key adds the `provenance` that generated the text: one
