@@ -62,7 +62,6 @@ is a strict expected failure, so fixing one fails its test.
 | What happens                                                                                                                                                                                       | Why                                                                                           | Pinned by                                                  |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | A JavaScript default import of an export named otherwise (`import Button from "./widget.js"`, `export default function Widget`) reaches nothing                                                    | It binds its local name, which the module does not define.                                    | `test_a_default_import_reaches_the_default_export`         |
-| An import through a re-export (`import { log } from "./index.js"`, where `index.js` has `export { log } from "./util.js"`) makes no import edge to `util.js`'s `log`; calls through it do reach it | An import edge reaches the definitions in the module it names, and `index.js` defines nothing | `test_an_import_through_a_reexport_reaches_the_definition` |
 
 ## Grammar & dependencies
 

@@ -22,9 +22,10 @@ from __future__ import annotations
 import dataframely as dy
 import polars as pl
 
-from rbtr.domain.calls import called_targets
+from rbtr.domain.calls import called_targets, exports
 from rbtr.domain.edge_frames import (
     EdgeChunkRow,
+    ExportRow,
     FileMatchRow,
     ImportRow,
     ImportWay,
@@ -188,6 +189,7 @@ def reached_targets(
     imports: dy.DataFrame[ImportRow],
     files: dy.DataFrame[FileMatchRow],
     chunks: dy.DataFrame[EdgeChunkRow],
+    names: dy.DataFrame[ExportRow],
     resolutions: dy.DataFrame[LanguageResolutionRow],
 ) -> dy.DataFrame[InferredEdgeRow]:
     """The chunks of *chunks* each import reaches, at each location it reaches them.
@@ -199,7 +201,8 @@ def reached_targets(
       chunk its files bring into scope (`brought_into_scope`).
     - `MODULE` naming names (`from x import y`, `doc.md#heading`): in each
       of its files, the first symbol of each name by line, else the first
-      section whose key matches it.
+      section whose key matches it, else the definition the file makes the
+      name available as (*names*, `calls.exports`): a re-export's.
     - `NAME`: the first symbol of each name, by file then line, in its hinted
       language, else the first section there; unhinted, the first symbol of
       that name in any language.
@@ -255,12 +258,30 @@ def reached_targets(
         .join(sections, on=["target_path", "key", "folded"])
         .with_columns(priority=pl.lit(1))
     )
-    file_named = (
+    defined_here = (
         pl.concat([file_symbols, file_sections], how="diagonal_relaxed")
         .sort("priority", "target_line", maintain_order=True)
         .unique([*location, "target_path", "target_name"], keep="first", maintain_order=True)
+    )
+    reexported = (
+        named_files.join(
+            defined_here.select(*location, "target_path", "target_name"),
+            on=[*location, "target_path", "target_name"],
+            how="anti",
+        )
+        .join(
+            names.filter((pl.col("scope") == "") & pl.col("def_id").is_not_null()).select(
+                target_path="file_path",
+                target_name="name",
+                reached_id="def_id",
+                reached_path="def_path",
+            ),
+            on=["target_path", "target_name"],
+        )
+        .with_columns(target_id="reached_id", target_path="reached_path")
         .select(columns)
     )
+    file_named = pl.concat([defined_here.select(columns), reexported])
     named = (
         imports.filter(pl.col("way") == ImportWay.NAME)
         .with_columns(target_name=pl.col("names"))
@@ -312,9 +333,10 @@ def infer_edges(
     """
     imports = requested_imports(chunks, resolutions)
     files = resolved_files(imports, repo_files, resolutions)
+    names = exports(imports, chunks, files, repo_files, resolutions, steps)
     return pl.concat(
         [
-            reached_targets(imports, files, chunks, resolutions),
-            called_targets(imports, chunks, files, repo_files, resolutions, steps),
+            reached_targets(imports, files, chunks, names, resolutions),
+            called_targets(chunks, names, resolutions, steps),
         ]
     ).pipe(InferredEdgeRow.validate, cast=True)

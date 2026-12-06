@@ -653,21 +653,16 @@ def path_targets(
 
 
 def called_targets(
-    imports: dy.DataFrame[ImportRow],
     chunks: dy.DataFrame[EdgeChunkRow],
-    files: dy.DataFrame[FileMatchRow],
-    repo_files: set[str],
+    names: dy.DataFrame[ExportRow],
     resolutions: dy.DataFrame[LanguageResolutionRow],
     steps: int,
 ) -> dy.DataFrame[InferredEdgeRow]:
     """The `inherits` edges every base makes and the `calls` edges every call makes.
 
-    *imports* are the snapshot's imports (`edges.requested_imports`) and
-    *files* the files each reaches (`resolution.resolved_files`); chains
-    are followed at most *steps* times. The module docstring lists
-    the steps.
+    *names* are what each file makes available (`exports`); chains are
+    followed at most *steps* times. The module docstring lists the steps.
     """
-    names = exports(imports, chunks, files, repo_files, resolutions, steps)
     bases = path_targets(
         paths(chunks, EdgeKind.INHERITS),
         chunks,

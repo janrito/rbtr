@@ -16,6 +16,8 @@
 - `package-roots-in-two-fixtures`: Of two roots holding the module, the one
   above the importing file wins; from elsewhere the import is ambiguous and
   reaches neither.
+- `through-a-reexport`: An import of a name a package only re-exports
+  reaches the definition the re-export reaches.
 - `imports-that-reach-nothing`: Imports whose module the repository does not
   hold reach nothing.
 - `import-with-no-module`: An import its extractor records nothing for
@@ -125,6 +127,16 @@ an import names one of them, which matches no chunk's name",
                 ("fixtures/two/pkg/__init__.py", "make"): set(),
             },
             id="package-roots-in-two-fixtures",
+        ),
+        pytest.param(
+            "through-a-reexport",
+            {
+                ("pkg/models.py", "User"): {
+                    ("pkg/__init__.py", "from .models import User", "imports"),
+                    ("app.py", "from pkg import User", "imports"),
+                },
+            },
+            id="through-a-reexport",
         ),
         pytest.param(
             "imports-that-reach-nothing",

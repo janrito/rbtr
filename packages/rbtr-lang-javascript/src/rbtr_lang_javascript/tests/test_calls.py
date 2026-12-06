@@ -68,66 +68,10 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             },
             id="an-implemented-interfaces-signature-is-not-reached",
         ),
-        # `const { log } = require("./util")` then `log()` calls `util.js`'s `log`.
-        pytest.param(
-            "commonjs",
-            {
-                ("util.js", "log"): {
-                    ("app.js", 'const util = require("./util");', "imports"),
-                    ("app.js", 'const { log } = require("./util");', "imports"),
-                    ("app.js", "run", "calls"),
-                    ("index.js", 'export { log } from "./util.js";', "imports"),
-                    ("start.js", "start", "calls"),
-                },
-            },
-            id="a-required-name-reaches-its-definition",
-        ),
-        # `export { log } from "./util.js"` in `index.js`: `log()` imported from it reaches `util.js`'s `log`.
-        pytest.param(
-            "commonjs",
-            {
-                ("util.js", "log"): {
-                    ("app.js", 'const util = require("./util");', "imports"),
-                    ("app.js", 'const { log } = require("./util");', "imports"),
-                    ("app.js", "run", "calls"),
-                    ("index.js", 'export { log } from "./util.js";', "imports"),
-                    ("start.js", "start", "calls"),
-                },
-            },
-            id="a-reexported-name-reaches-its-definition",
-        ),
-        # `const util = require("./util")` then `util.warn()` calls `util.js`'s `warn`.
-        pytest.param(
-            "commonjs",
-            {
-                ("util.js", "warn"): {
-                    ("app.js", 'const util = require("./util");', "imports"),
-                    ("app.js", "run", "calls"),
-                },
-            },
-            id="a-required-module-reaches-its-members",
-        ),
-        # Each call reaches only its definition; a required name's variable is no target.
-        #
-        # A whole-module `require` imports every name, as `import * as` does.
-        pytest.param(
-            "commonjs",
-            {
-                ("util.js", "log"): {
-                    ("app.js", 'const util = require("./util");', "imports"),
-                    ("app.js", 'const { log } = require("./util");', "imports"),
-                    ("app.js", "run", "calls"),
-                    ("index.js", 'export { log } from "./util.js";', "imports"),
-                    ("start.js", "start", "calls"),
-                },
-                ("util.js", "warn"): {
-                    ("app.js", 'const util = require("./util");', "imports"),
-                    ("app.js", "run", "calls"),
-                },
-            },
-            id="commonjs-edges",
-        ),
-        # `import { log } from "./index.js"`, which re-exports it, imports `util.js`'s `log`.
+        # `const { log } = require("./util")` and a whole-module `require` (every
+        # name, as `import * as`) reach `util.js`'s definitions, a call each only
+        # its own; `index.js` re-exports `log`, and an import of it from there
+        # reaches `util.js`'s. A required name's variable is no target.
         pytest.param(
             "commonjs",
             {
@@ -139,13 +83,12 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
                     ("start.js", 'import { log } from "./index.js";', "imports"),
                     ("start.js", "start", "calls"),
                 },
+                ("util.js", "warn"): {
+                    ("app.js", 'const util = require("./util");', "imports"),
+                    ("app.js", "run", "calls"),
+                },
             },
-            id="an-import-through-a-reexport-reaches-the-definition",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="an import edge reaches definitions in the module it names; index.js "
-                "only re-exports log, so the import stops there though the call follows it",
-            ),
+            id="required-and-reexported-names-reach-their-definitions",
         ),
     ],
 )
