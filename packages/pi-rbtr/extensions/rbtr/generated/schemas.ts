@@ -747,7 +747,13 @@ export const PROTOCOL_DEFS = {
     description: "Search every indexed repo, each at its latest indexed snapshot.",
     properties: {
       query: { type: "string" },
-      limit: { default: 10, type: "integer" },
+      limit: {
+        default: 10,
+        description:
+          "How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.",
+        minimum: 1,
+        type: "integer",
+      },
       weights: { anyOf: [{ $ref: "#/$defs/WeightTriple" }, { type: "null" }], default: null },
       reranker_pool: { anyOf: [{ type: "integer" }, { type: "null" }], default: null },
       reranker_blend_weight: { anyOf: [{ type: "number" }, { type: "null" }], default: null },
@@ -801,7 +807,13 @@ export const PROTOCOL_DEFS = {
     description: "Search the repo at `repo_path`, at `ref` or its latest indexed snapshot.",
     properties: {
       query: { type: "string" },
-      limit: { default: 10, type: "integer" },
+      limit: {
+        default: 10,
+        description:
+          "How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.",
+        minimum: 1,
+        type: "integer",
+      },
       weights: { anyOf: [{ $ref: "#/$defs/WeightTriple" }, { type: "null" }], default: null },
       reranker_pool: { anyOf: [{ type: "integer" }, { type: "null" }], default: null },
       reranker_blend_weight: { anyOf: [{ type: "number" }, { type: "null" }], default: null },

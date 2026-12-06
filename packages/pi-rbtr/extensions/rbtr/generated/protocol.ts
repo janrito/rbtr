@@ -167,6 +167,9 @@ export interface WatchRequest {
  */
 export interface SearchRequest {
   query: string;
+  /**
+   * How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.
+   */
   limit?: number;
   weights?: WeightTriple | null;
   reranker_pool?: number | null;
@@ -210,6 +213,9 @@ export interface WeightTriple {
  */
 export interface SearchAllRequest {
   query: string;
+  /**
+   * How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.
+   */
   limit?: number;
   weights?: WeightTriple | null;
   reranker_pool?: number | null;

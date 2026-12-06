@@ -187,7 +187,12 @@ class SearchQuery(BaseModel):
 
     model_config = _STRICT
     query: str
-    limit: int = 10
+    limit: int = Field(
+        default=10,
+        ge=1,
+        description="How many results come back. The candidates a search gathers do not \
+depend on it; the reranker scores at least this many.",
+    )
     weights: WeightTriple | None = None
     reranker_pool: int | None = None
     reranker_blend_weight: float | None = None

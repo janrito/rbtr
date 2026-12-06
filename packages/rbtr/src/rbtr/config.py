@@ -336,14 +336,17 @@ its size after it was last written whole.  Only used by the daemon.",
         description="Pre-load GPU models (embedder, reranker) when the daemon starts.  \
 Disable in tests or resource-constrained environments.",
     )
-    retrieval_multiplier_lexical: int = Field(
-        default=5,
-        description="BM25 retrieval pool = limit * this multiplier.",
+    retrieval_candidates_lexical: int = Field(
+        default=50,
+        ge=1,
+        description="Candidates the BM25 channel gathers for every search, whatever its \
+limit; the semantic channel is trimmed to as many after its cosine cutoff.",
     )
-    retrieval_multiplier_semantic: int = Field(
-        default=10,
-        description="Semantic retrieval pool = limit * this multiplier.  "
-        "Pre-filter; trimmed to the lexical pool size after cosine cutoff.",
+    retrieval_candidates_semantic: int = Field(
+        default=100,
+        ge=1,
+        description="Candidates the semantic channel fetches for every search, whatever \
+its limit, before its cosine cutoff.",
     )
     max_expansion_keywords: int = Field(
         default=10,

@@ -12,8 +12,11 @@ file-category penalty, and importance.
 
 from __future__ import annotations
 
+import pytest
+
 from rbtr.domain.models import ScoredChunk
 from rbtr.index.index import Index
+from rbtr.index.reranker import Reranker
 from rbtr.index.search import search
 
 from .asserts import assert_outranks, assert_ranked_within
@@ -220,3 +223,24 @@ def test_match_preview_populated_for_lexical_hit(ranking_index: Index, ranking_c
     assert hit.match_line_offset is not None
     assert "load" in hit.matched_terms
     assert "config" in hit.matched_terms
+
+
+@pytest.mark.parametrize("query", ["config", "load_config"])
+def test_a_searchs_limit_does_not_change_what_it_ranks(
+    ranking_index: Index, ranking_commit: str, query: str
+) -> None:
+    """`limit` sets how many results come back, not which candidates are ranked.
+
+    The first result of a one-result search, its score included, is the
+    first of a three-result search; the reranker scores the same pool of
+    three in both.
+    """
+    [repo] = ranking_index.repos()
+    within = [repo.at(ranking_commit)]
+    one = search(ranking_index, query, within=within, top_k=1, reranker=Reranker(), reranker_pool=3)
+    three = search(
+        ranking_index, query, within=within, top_k=3, reranker=Reranker(), reranker_pool=3
+    )
+
+    assert len(three) == 3
+    assert [(r.id, r.score) for r in one] == [(r.id, r.score) for r in three[:1]]

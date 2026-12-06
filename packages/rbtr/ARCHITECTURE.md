@@ -1753,6 +1753,16 @@ any file found, and a chunk's inbound degree is summed over files.
 Each file scores BM25 against its own document lengths, so lexical
 scores differ slightly from those of one shared index.
 
+The *k* each channel keeps is fixed by config
+(`retrieval_candidates_lexical`, `retrieval_candidates_semantic`),
+whatever the request's `limit`. `limit` sets only how many results
+come back, so a search for five returns the first five of the
+ranking a search for ten makes, and a caller can ask for the whole
+reranked pool without widening what is ranked. Deriving *k* from
+`limit` does not work here: a five-result search becomes a narrower
+search, and a fifty-result capture ranks candidates no ordinary search
+ranks.
+
 `handle_search` builds the refs list: a one-element list
 from `resolve_read_ref` for `workspace`, or
 `latest_refs(index)` for `all`. `latest_refs`

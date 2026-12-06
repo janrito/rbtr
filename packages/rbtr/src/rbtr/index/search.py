@@ -572,7 +572,6 @@ def _retrieve(
     lex_query: str,
     query_vecs: list[list[float]],
     *,
-    top_k: int = 10,
     changed_files: set[str] | None = None,
 ) -> dy.DataFrame[FusionInputRow]:
     """Three-channel retrieval + merge + importance + proximity.
@@ -585,17 +584,19 @@ def _retrieve(
     `lex_query` is the BM25 query (already augmented with
     expansion keywords if applicable).  `query_vecs` are the
     pre-embedded query vectors for the semantic channel (empty
-    to skip semantic).
+    to skip semantic).  Each channel gathers the candidate count
+    its config sets (`retrieval_candidates_lexical`,
+    `retrieval_candidates_semantic`), whatever the search's limit.
     """
     # Channel 1: BM25 lexical
-    pool_size = top_k * config.retrieval_multiplier_lexical
+    pool_size = config.retrieval_candidates_lexical
     lex_frame = index.fulltext_matches(lex_query, within=refs, top_k=pool_size)
 
     # Channel 2: semantic (embedding cosine)
     sem_frame = ScoredChunkResultRow.create_empty()
     if query_vecs:
         try:
-            sem_fetch = top_k * config.retrieval_multiplier_semantic
+            sem_fetch = config.retrieval_candidates_semantic
             raw_sem = index.similar_matches(query_vecs, within=refs, top_k=sem_fetch)
             sem_frame = _filter_semantic(raw_sem, pool_size)
         except duckdb.OutOfMemoryException:
@@ -720,7 +721,6 @@ def search(
         query,
         lex_query,
         query_vecs,
-        top_k=top_k,
         changed_files=changed_files,
     )
 

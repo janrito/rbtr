@@ -99,3 +99,18 @@ def test_a_request_across_every_repo_carries_nothing_of_one_repo(raw: bytes, fie
     with pytest.raises(ValidationError) as excinfo:
         request_adapter.validate_json(raw)
     assert field in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"kind":"search","repo_path":"/r","query":"q","limit":0}',
+        b'{"kind":"search_all","query":"q","limit":-1}',
+    ],
+    ids=["zero", "negative"],
+)
+def test_a_search_asks_for_at_least_one_result(raw: bytes) -> None:
+    """A search for no results is a mis-shaped call, refused before it reaches search."""
+    with pytest.raises(ValidationError) as excinfo:
+        request_adapter.validate_json(raw)
+    assert "limit" in str(excinfo.value)
