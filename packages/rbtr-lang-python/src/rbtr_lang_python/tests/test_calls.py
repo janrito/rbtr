@@ -3,6 +3,8 @@
 - `rebinding`: an import in a `try` body and one in its `except` body are
   alternatives, so a call reaches both; a later import of a name in the
   same block replaces the earlier, which names alone do not tell.
+- `reassigned-local`: a call on a local reaches the type of its latest
+  binding before the call, the same in every build.
 - `member-order`: which inherited member a call on the instance reaches,
   by Python's method resolution order (C3): an override hides what it
   overrides, the first listed base wins, a base's base precedes a later
@@ -23,6 +25,25 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        pytest.param(
+            "reassigned-local",
+            {
+                ("ops.py", "AddField"): {
+                    ("migrate.py", "migrate", "calls"),
+                    ("migrate.py", "before_and_after", "calls"),
+                },
+                ("ops.py", "RemoveField"): {
+                    ("migrate.py", "migrate", "calls"),
+                    ("migrate.py", "before_and_after", "calls"),
+                },
+                ("ops.py", "AddField::run"): {("migrate.py", "before_and_after", "calls")},
+                ("ops.py", "RemoveField::run"): {
+                    ("migrate.py", "migrate", "calls"),
+                    ("migrate.py", "before_and_after", "calls"),
+                },
+            },
+            id="a-call-on-a-local-reaches-its-latest-binding-before-it",
+        ),
         pytest.param(
             "rebinding",
             {

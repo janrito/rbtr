@@ -565,6 +565,12 @@ def fold_comments(
     )
 
 
+def binding_order() -> pl.Expr:
+    """A local's binding (`bound_at`) ranked for a call at `start_byte`: the latest before it first, then the earliest after."""
+    before = pl.col("bound_at") <= pl.col("start_byte")
+    return pl.when(before).then(-pl.col("bound_at")).otherwise(pl.col("bound_at") + 2**40)
+
+
 def written_names(text: pl.Expr) -> pl.Expr:
     """A callee, base or type written as *text*, as its names: split on `.`, `?.`, `::` and `->`."""
     return text.str.replace_all(r"\s", "").str.replace_all(r"\?\.|::|->", ".").str.split(".")
@@ -842,7 +848,9 @@ def with_metadata(
         .filter(
             pl.col("kind").is_in([ChunkKind.FUNCTION, ChunkKind.METHOD, ChunkKind.TEST_FUNCTION])
         )
-        .select("file", "source", "local", "type", "holder_start", "holder_end")
+        .select(
+            "file", "source", "local", "type", "holder_start", "holder_end", bound_at="start_byte"
+        )
     )
     defined = captures.filter(pl.col("kind").is_in(DEFINITION_KINDS)).select(
         "file", "source", "name", defined_at="start_byte"
@@ -895,7 +903,8 @@ def with_metadata(
     )
     # A call whose head is a local of a function around it, unless that
     # function defines the name itself, is on a value: the innermost local wins,
-    # one with a written type over one without.
+    # one with a written type over one without, then the latest binding before
+    # the call, else the earliest after it.
     on_values = (
         paths.filter(
             (pl.col("capture") == MetadataCaptureName.CALL)
@@ -914,10 +923,10 @@ def with_metadata(
             defined_inside=(pl.col("holder_start") <= pl.col("defined_at"))
             & (pl.col("defined_at") <= pl.col("holder_end"))
         )
-        .group_by("reference", "holder_start", "holder_end", "type")
+        .group_by("reference", "start_byte", "holder_start", "holder_end", "type", "bound_at")
         .agg(pl.col("defined_inside").any())
         .filter(~pl.col("defined_inside"))
-        .sort(span, pl.col("type").is_null())
+        .sort(span, pl.col("type").is_null(), binding_order())
         .unique("reference", keep="first", maintain_order=True)
         .select("reference", "type", lookup=pl.lit(Lookup.TYPE.value))
     )
