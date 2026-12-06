@@ -2019,6 +2019,12 @@ public contract. The boundary is also a vocabulary shift: the
 internal unit is a content-addressed `chunk`, but the public
 API speaks of `symbol`s — the term agents actually navigate by.
 
+`SearchHitOut` keeps one identity hash, the chunk `id`. Two hits
+can agree on every other field, as same-named methods on one
+minified line do, and a caller that has to tell them apart (the
+evaluation, matching a hit to the chunk it targets) can only do so
+by `id`. pi-rbtr leaves it out of the text it gives the model.
+
 How much source a shape carries follows from what its command
 is for. `read-symbol` returns a body, in `SymbolOut`; that is
 the command whose whole job is to fetch one. `search` returns
