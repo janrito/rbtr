@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from rbtr.domain.models import ChunkKind
@@ -96,3 +101,58 @@ def test_a_file_is_extracted_by_the_language_it_is(
     with indexed({file_path: file_content}) as build:
         symbols = outline(build, [file_path])
     assert [(s.language, s.kind, s.name) for s in symbols] == expected
+
+
+@pytest.fixture
+def many_keys(tmp_path: Path) -> Path:
+    """A 200 KB JSON document of about 6,000 chunks, nested as a converted document's pages are."""
+    pages = [
+        {
+            "cells": [
+                {"bbox": {"l": i, "t": j, "r": i + 1, "b": j + 1}, "text": f"cell {i}.{j}"}
+                for j in range(10)
+            ],
+            "size": {"width": 612, "height": 792},
+        }
+        for i in range(98)
+    ]
+    path = tmp_path / "pages.json"
+    path.write_text(json.dumps({"pages": pages}, indent=2))
+    return path
+
+
+def test_a_file_of_many_chunks_is_extracted_without_a_copy_of_it_per_chunk(
+    many_keys: Path,
+) -> None:
+    """Extracting a file grows memory by about its size, not its size times its chunks.
+
+    Copied into each of this file's 6,000 chunks, its 200 KB would take
+    1.2 GB. It runs in a process of its own, so the peak is this
+    extraction's and no earlier test's.
+    """
+    measured = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """\
+import resource, sys
+import polars as pl
+from rbtr.domain.rules import FileRow
+from rbtr.languages.extract import extract_batch
+content = sys.stdin.buffer.read()
+files = FileRow.validate(pl.DataFrame({"file": [0], "path": ["pages.json"], "blob_sha": [""], \
+"language": ["json"], "content": [content]}), cast=True)
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+chunks = extract_batch(files).chunks
+print(len(chunks), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before)
+""",
+        ],
+        input=many_keys.read_bytes(),
+        check=True,
+        capture_output=True,
+    ).stdout.split()
+    chunks, grown = int(measured[0]), int(measured[1])
+    # ru_maxrss is in bytes on macOS and in kilobytes on Linux.
+    grown_mib = grown / 2**20 if sys.platform == "darwin" else grown / 2**10
+    assert chunks > 6000
+    assert grown_mib < 300

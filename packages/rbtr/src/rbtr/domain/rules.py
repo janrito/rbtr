@@ -352,6 +352,14 @@ def contiguous(a_end: pl.Expr, b_start: pl.Expr) -> pl.Expr:
     return (gap.str.strip_chars(ASCII_WHITESPACE) == "") & (newlines < 2)
 
 
+def flush_with_above() -> pl.Expr:
+    """Only whitespace, and no blank line, between the span above (`above_end`) and this one.
+
+    Reads `content` row by row; false for the first span of a source.
+    """
+    return contiguous(pl.col("above_end"), pl.col("start_byte")).fill_null(False)
+
+
 def starts_line() -> pl.Expr:
     """Only spaces and tabs precede a span on its line.
 
@@ -368,11 +376,7 @@ def starts_line() -> pl.Expr:
 def starts_block() -> pl.Expr:
     """Every span starts a block but a comment that starts its line, flush below another that does."""
     line_comment = (pl.col("kind") == ChunkKind.COMMENT.value) & pl.col("starts_line")
-    joins = (
-        line_comment
-        & line_comment.shift(1).over("source")
-        & contiguous(pl.col("end_byte").shift(1).over("source"), pl.col("start_byte"))
-    )
+    joins = line_comment & line_comment.shift(1).over("source") & pl.col("flush")
     return ~joins.fill_null(False)
 
 
@@ -384,7 +388,7 @@ def takes_block_above() -> pl.Expr:
             [ChunkKind.COMMENT.value, ChunkKind.IMPORT.value, ChunkKind.FRAGMENT.value]
         )
         & above.shift(1).over("source")
-        & contiguous(pl.col("end_byte").shift(1).over("source"), pl.col("start_byte"))
+        & pl.col("flush")
     ).fill_null(False)
 
 
@@ -515,11 +519,16 @@ def fold_comments(
     spans lead its docs. A block that ends within an earlier symbol is
     that symbol's; any other is a comment chunk.
     """
+    # The file's content is joined only to be sliced row by row, and dropped
+    # before any sort, window or group: those copy it into every row.
+    contents = files.select("file", "content").rechunk().lazy()
+    above_end = pl.col("end_byte").shift(1).over("source")
     return (
-        # In one chunk: joined from several, polars copies the content into every row.
-        captures.join(files.select("file", "content").rechunk().lazy(), on="file")
-        .sort("source", "order")
-        .with_columns(starts_line=starts_line())
+        captures.sort("source", "order")
+        .with_columns(above_end=above_end)
+        .join(contents, on="file", maintain_order="left")
+        .with_columns(starts_line=starts_line(), flush=flush_with_above())
+        .drop("content", "above_end")
         .with_columns(block=starts_block().cum_sum().over("source"))
         .group_by("source", "block", maintain_order=True)
         .agg(
@@ -527,6 +536,10 @@ def fold_comments(
             pl.col("end_byte", "line_end").max(),
             spans=pl.struct(start="start_byte", end="end_byte"),
         )
+        .with_columns(above_end=above_end)
+        .join(contents, on="file", maintain_order="left")
+        .with_columns(flush=flush_with_above())
+        .drop("content", "above_end")
         .with_columns(takes=takes_block_above())
         .with_columns(
             taken=pl.col("takes").shift(-1).over("source").fill_null(False),
@@ -959,20 +972,22 @@ def capture_chunks(
     (`promoted`), and an import's `#` is read (`module_before_fragment`,
     `fragment_as_names`). A fragment whose text is blank is no chunk.
     """
+    # As in `fold_comments`: the content is joined to be sliced, never grouped.
+    contents = files.select("file", "content").rechunk().lazy()
     return (
         fold_comments(files, captures)
-        # In one chunk: joined from several, polars copies the content into every row.
         .join(
-            files.select("file", "path", "blob_sha", "content", file_language="language")
-            .rechunk()
-            .lazy(),
+            files.select("file", "path", "blob_sha", file_language="language").lazy(),
             on="file",
         )
         .with_row_index("row")
         .explode("docs", empty_as_null=True)
+        .join(contents, on="file", maintain_order="left")
         .with_columns(doc=doc_text())
+        .drop("content")
         .group_by("row", maintain_order=True)
         .agg(pl.exclude("docs", "doc").first(), docs=joined_docs())
+        .join(contents, on="file", maintain_order="left")
         .with_columns(
             kind=promoted(),
             metadata=pl.col("metadata").struct.with_fields(
