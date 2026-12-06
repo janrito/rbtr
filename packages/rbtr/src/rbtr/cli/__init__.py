@@ -24,7 +24,7 @@ import asyncio
 import sys
 import threading
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Self, get_type_hints
 
 import duckdb
 import structlog
@@ -49,6 +49,7 @@ from rbtr.cli.output import (
     stderr_track,
 )
 from rbtr.config import Config, WeightTriple, config
+from rbtr.daemon import handlers
 from rbtr.daemon.client import (
     live_status,
     start_daemon,
@@ -113,6 +114,7 @@ from rbtr.daemon.messages import (
     WatchSetResponse,
     protocol_json_schema,
 )
+from rbtr.daemon.rpc import request_type
 from rbtr.daemon.server import Daemon
 from rbtr.daemon.status import DaemonStatusReport, uptime_seconds as _uptime_seconds
 from rbtr.domain.models import ChunkKind, GcMode, Scope
@@ -991,6 +993,24 @@ class Gc(BaseModel):
                 emit(GcAllHandler(index, track=stderr_track)(request))
 
 
+def reply_kind_by_request_kind() -> dict[str, str]:
+    """Each request kind's reply kind, as its handler class declares its request and reply.
+
+    The handler classes are those in `rbtr.daemon.handlers` with a `resource`.
+    """
+    return {
+        request_type(handler).model_fields["kind"].default: get_type_hints(handler.__call__)[
+            "return"
+        ]
+        .model_fields["kind"]
+        .default
+        for handler in vars(handlers).values()
+        if isinstance(handler, type)
+        and handler.__module__ == handlers.__name__
+        and "resource" in vars(handler)
+    }
+
+
 class SchemaDump(BaseModel):
     """Dump JSON Schema for the daemon protocol.
 
@@ -999,7 +1019,9 @@ class SchemaDump(BaseModel):
 
     def cli_cmd(self) -> None:
         # Always outputs JSON — ignore json_output mode.
-        print_json_schema(protocol_json_schema())
+        print_json_schema(
+            {**protocol_json_schema(), "reply_kind_by_request_kind": reply_kind_by_request_kind()}
+        )
 
 
 class ConfigCmd(BaseModel):

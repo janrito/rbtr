@@ -2540,10 +2540,15 @@ choose `index_in_progress` when that exact target will be built, otherwise
 request's target will become readable.
 
 **Schema generation.** `messages.py` is the source of
-truth. `rbtr schema-dump` produces JSON Schema.
+truth for the messages, and the handlers' annotations for which
+reply each request gets. `rbtr schema-dump` produces JSON Schema
+and, from each handler class's `__call__` parameter and return
+type, each request kind's reply kind (`reply_kind_by_request_kind`); TypeScript
+can send only a request some handler answers.
 `just schema-check` regenerates `protocol.ts` (the
-TypeScript types used by `pi-rbtr`) and fails CI if the
-generated file is stale.
+TypeScript types used by `pi-rbtr`) and `schemas.ts` (the
+schemas and the pairing, which pi-rbtr checks every reply
+against) and fails CI if a generated file is stale.
 
 ## Observability
 

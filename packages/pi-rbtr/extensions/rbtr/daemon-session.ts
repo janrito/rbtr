@@ -9,9 +9,9 @@
 
 import { Subscriber as ZmqSubscriber } from "zeromq";
 
-import { type DaemonStatus, queryDaemonStatus, type ResponseFor, send } from "./daemon-client.js";
+import { type DaemonStatus, type HandledRequest, queryDaemonStatus, type ResponseFor, send } from "./daemon-client.js";
 import type { ResolvedCommand } from "./exec.js";
-import type { Notification, Request } from "./generated/protocol.js";
+import type { Notification } from "./generated/protocol.js";
 
 /**
  * A transport-level failure talking to the daemon — socket
@@ -133,7 +133,7 @@ export class DaemonSession {
    * A daemon known by its pid is checked before the request is sent,
    * because a request to a gone daemon is never answered.
    */
-  async send<R extends Request>(request: R, signal?: AbortSignal): Promise<ResponseFor<R["kind"]>> {
+  async send<R extends HandledRequest>(request: R, signal?: AbortSignal): Promise<ResponseFor<R["kind"]>> {
     const pid = this.status?.pid;
     if (pid != null && !isAlive(pid)) this.status = null;
     if (!this.rpcEndpoint) {

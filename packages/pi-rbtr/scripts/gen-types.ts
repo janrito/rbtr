@@ -35,6 +35,8 @@ const HEADER = `/**
 
 interface ProtocolSchema {
   $defs: Record<string, JSONSchema>;
+  /** Each request kind's reply kind, from its handler's annotations. */
+  reply_kind_by_request_kind: Record<string, string>;
 }
 
 function runSchemaDump(): ProtocolSchema {
@@ -56,7 +58,8 @@ async function main(): Promise<void> {
   // model, and every named union (`Request`, `Response`,
   // `Notification`, `Work`, each a `type` alias), is already a single
   // shared `$defs` entry.  Only the bundle wrapper is dropped.
-  const { ProtocolSchema: _bundle, ...memberDefs } = runSchemaDump().$defs;
+  const dump = runSchemaDump();
+  const { ProtocolSchema: _bundle, ...memberDefs } = dump.$defs;
 
   const combined: JSONSchema = {
     $defs: memberDefs,
@@ -75,7 +78,17 @@ async function main(): Promise<void> {
   requireKind(combined);
 
   // Serialised before `compile`, which annotates the schema it is given.
-  const schemas = `${HEADER}export const PROTOCOL_DEFS = ${JSON.stringify(combined.$defs)} as const;\n`;
+  // The model of each reply kind, as pydantic's discriminator names it.
+  const { mapping } = (memberDefs.Response as { discriminator: { mapping: Record<string, string> } }).discriminator;
+  const responseModels = Object.fromEntries(
+    Object.entries(mapping).map(([kind, ref]) => [kind, ref.replace("#/$defs/", "")]),
+  );
+  const schemas =
+    `${HEADER}export const PROTOCOL_DEFS = ${JSON.stringify(combined.$defs)} as const;\n\n` +
+    `/** The kind of each request kind's successful reply. Any request may get an error instead. */\n` +
+    `export const REPLIES = ${JSON.stringify(dump.reply_kind_by_request_kind)} as const;\n\n` +
+    `/** The protocol model of each reply kind. */\n` +
+    `export const RESPONSE_MODELS = ${JSON.stringify(responseModels)} as const;\n`;
 
   const compiled = await compile(combined, "RbtrProtocol", {
     bannerComment: "",

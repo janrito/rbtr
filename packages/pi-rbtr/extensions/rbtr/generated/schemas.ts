@@ -1095,3 +1095,42 @@ export const PROTOCOL_DEFS = {
     ],
   },
 } as const;
+
+/** The kind of each request kind's successful reply. Any request may get an error instead. */
+export const REPLIES = {
+  search: "search",
+  search_all: "search",
+  read_symbol: "read_symbol",
+  list_symbols: "list_symbols",
+  find_refs: "find_refs",
+  changed_symbols: "changed_symbols",
+  status: "status",
+  status_all: "status",
+  daemon_config: "daemon_config",
+  gc: "gc",
+  gc_all: "gc",
+  unwatch: "unwatch",
+  unwatch_stale: "unwatch",
+  unwatch_stale_all: "unwatch",
+  forget_stale: "forget",
+  forget: "forget",
+  watch: "watch_set",
+} as const;
+
+/** The protocol model of each reply kind. */
+export const RESPONSE_MODELS = {
+  changed_symbols: "ChangedSymbolsResponse",
+  daemon_config: "DaemonConfigResponse",
+  error: "ErrorResponse",
+  find_refs: "FindRefsResponse",
+  forget: "ForgetResponse",
+  gc: "GcResponse",
+  list_symbols: "ListSymbolsResponse",
+  ok: "OkResponse",
+  read_symbol: "ReadSymbolResponse",
+  search: "SearchResponse",
+  status: "StatusResponse",
+  unwatch: "UnwatchResponse",
+  watch: "WatchResponse",
+  watch_set: "WatchSetResponse",
+} as const;

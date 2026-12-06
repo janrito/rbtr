@@ -13,8 +13,8 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import type { DaemonStatusReport, ErrorResponse } from "./generated/protocol.js";
-import { RbtrReplyError } from "./reply-error.js";
+import type { DaemonStatusReport, ErrorResponse, Response } from "./generated/protocol.js";
+import { expectReply, RbtrReplyError } from "./reply-error.js";
 
 export interface ResolvedCommand {
   executable: string;
@@ -182,20 +182,21 @@ export async function runRbtr(
 let previousCommand: Promise<unknown> = Promise.resolve();
 
 /**
- * Run an rbtr subcommand and parse its single JSON response object.
- * Commands run one at a time (`previousCommand`); one aborted while
- * waiting does not start.
+ * Run an rbtr subcommand and return its single JSON reply, one of the
+ * reply *kinds* (checked as `expectReply` does). Commands run one at a
+ * time (`previousCommand`); one aborted while waiting does not start.
  */
-export async function runRbtrJson<T>(
-  pi: ExtensionAPI,
+export async function runRbtrJson<const K extends Response["kind"]>(
+  pi: Pick<ExtensionAPI, "exec">,
   resolved: ResolvedCommand,
   args: string[],
+  kinds: readonly K[],
   options?: { signal?: AbortSignal; timeout?: number },
-): Promise<T> {
+): Promise<Extract<Response, { kind: K }>> {
   const command = previousCommand.then(async () => {
     options?.signal?.throwIfAborted();
     const result = await runRbtr(pi, resolved, args, options);
-    return JSON.parse(result.stdout) as T;
+    return expectReply(`\`rbtr ${args.join(" ")}\``, kinds, JSON.parse(result.stdout), result.stdout);
   });
   previousCommand = command.catch(() => undefined);
   return command;

@@ -23,7 +23,7 @@ import { Container, type SettingItem, SettingsList } from "@earendil-works/pi-tu
 import { Type } from "typebox";
 
 import { classifyDaemonFailure, decideStartupDecision, notificationRepo } from "./classify.js";
-import type { ResponseFor } from "./daemon-client.js";
+import type { HandledRequest, ResponseFor } from "./daemon-client.js";
 import { DaemonSession, DaemonUnavailableError, type ReconcileResult } from "./daemon-session.js";
 import {
   errorReply,
@@ -43,7 +43,6 @@ import type {
   ListSymbolsResponse,
   ProgressNotification,
   ReadSymbolResponse,
-  Request,
   Response,
   SearchResponse,
   StatusResponse,
@@ -238,7 +237,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
    * The listener goes on before the request, so a build that ends between
    * the reply and the wait is not missed.
    */
-  async function sendWaitingOutBuild<R extends Request>(
+  async function sendWaitingOutBuild<R extends HandledRequest>(
     request: R,
     signal: AbortSignal | undefined,
     onUpdate: AgentToolUpdateCallback | undefined,
@@ -336,7 +335,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     }
     if (!resolved) return null;
     try {
-      return await runRbtrJson<StatusResponse>(pi, resolved, ["status"], { timeout: STATUS_CLI_TIMEOUT_MS });
+      return await runRbtrJson(pi, resolved, ["status"], ["status"], { timeout: STATUS_CLI_TIMEOUT_MS });
     } catch (err) {
       if (err instanceof RbtrReplyError) return { kind: "error", code: err.code, message: err.message };
       return null;
@@ -705,7 +704,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         () => session.send({ kind: "watch", repo_path: ctx.cwd, refs: targetRefs }, signal),
         () => {
           if (!resolved) throw new Error("rbtr CLI not available");
-          return runRbtrJson<WatchSetResponse | WatchResponse>(pi, resolved, ["watch", ...targetRefs], {
+          return runRbtrJson(pi, resolved, ["watch", ...targetRefs], ["watch_set", "watch"], {
             signal,
             timeout: 600_000,
           });
@@ -742,7 +741,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       () => session.send({ kind: "unwatch", repo_path: ctx.cwd, refs }, signal),
       () => {
         if (!resolved) throw new Error("rbtr CLI not available");
-        return runRbtrJson<UnwatchResponse>(pi, resolved, ["unwatch", ...refs], { signal, timeout: 60_000 });
+        return runRbtrJson(pi, resolved, ["unwatch", ...refs], ["unwatch"], { signal, timeout: 60_000 });
       },
       signal,
     );
@@ -756,7 +755,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       () => session.send({ kind: "unwatch_stale", repo_path: ctx.cwd }, signal),
       () => {
         if (!resolved) throw new Error("rbtr CLI not available");
-        return runRbtrJson<UnwatchResponse>(pi, resolved, ["unwatch", "--stale"], { signal, timeout: 60_000 });
+        return runRbtrJson(pi, resolved, ["unwatch", "--stale"], ["unwatch"], { signal, timeout: 60_000 });
       },
       signal,
     );
@@ -775,7 +774,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         const args = ["gc"];
         if (opts.watchedOnly) args.push("--keep", "watched-only");
         if (opts.dryRun) args.push("--dry-run");
-        return runRbtrJson<GcResponse>(pi, resolved, args, { signal, timeout: 120_000 });
+        return runRbtrJson(pi, resolved, args, ["gc"], { signal, timeout: 120_000 });
       },
       signal,
     );
@@ -972,7 +971,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             if (params.ref !== undefined) args.push("--ref", params.ref);
             if (params.limit !== undefined) args.push("--limit", String(params.limit));
             if (params.scope !== undefined) args.push("--scope", params.scope);
-            return runRbtrJson<SearchResponse>(pi, resolved, args, { signal, timeout: READ_CLI_TIMEOUT_MS });
+            return runRbtrJson(pi, resolved, args, ["search"], { signal, timeout: READ_CLI_TIMEOUT_MS });
           },
           signal,
         );
@@ -1038,7 +1037,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             const readArgs = ["read-symbol", params.symbol];
             if (params.ref !== undefined) readArgs.push("--ref", params.ref);
             for (const fp of params.file_paths ?? []) readArgs.push("--file-path", fp);
-            return runRbtrJson<ReadSymbolResponse>(pi, resolved, readArgs, { signal, timeout: READ_CLI_TIMEOUT_MS });
+            return runRbtrJson(pi, resolved, readArgs, ["read_symbol"], { signal, timeout: READ_CLI_TIMEOUT_MS });
           },
           signal,
         );
@@ -1103,7 +1102,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             const findArgs = ["find-refs", params.symbol];
             if (params.ref !== undefined) findArgs.push("--ref", params.ref);
             for (const fp of params.file_paths ?? []) findArgs.push("--file-path", fp);
-            return runRbtrJson<FindRefsResponse>(pi, resolved, findArgs, { signal, timeout: READ_CLI_TIMEOUT_MS });
+            return runRbtrJson(pi, resolved, findArgs, ["find_refs"], { signal, timeout: READ_CLI_TIMEOUT_MS });
           },
           signal,
         );
@@ -1163,7 +1162,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             if (!resolved) throw new Error("rbtr CLI not available");
             const changedArgs = ["changed-symbols", params.base, params.head];
             for (const fp of params.file_paths ?? []) changedArgs.push("--file-path", fp);
-            return runRbtrJson<ChangedSymbolsResponse>(pi, resolved, changedArgs, {
+            return runRbtrJson(pi, resolved, changedArgs, ["changed_symbols"], {
               signal,
               timeout: READ_CLI_TIMEOUT_MS,
             });
@@ -1224,7 +1223,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
               ...OUTLINE_EXCLUDES.flatMap((kind) => ["--exclude-kind", kind]),
             ];
             if (params.ref !== undefined) listArgs.push("--ref", params.ref);
-            return runRbtrJson<ListSymbolsResponse>(pi, resolved, listArgs, {
+            return runRbtrJson(pi, resolved, listArgs, ["list_symbols"], {
               signal,
               timeout: READ_CLI_TIMEOUT_MS,
             });
@@ -1337,7 +1336,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
           () => {
             if (!resolved) throw new Error("rbtr CLI not available");
             const args = scope === "all" ? ["status", "--scope", "all"] : ["status"];
-            return runRbtrJson<StatusResponse>(pi, resolved, args, { timeout: STATUS_CLI_TIMEOUT_MS });
+            return runRbtrJson(pi, resolved, args, ["status"], { timeout: STATUS_CLI_TIMEOUT_MS });
           },
           signal,
         );

@@ -18,8 +18,9 @@ It does no indexing. rbtr's daemon does the work, and
 pi-rbtr asks it over ZMQ; when no daemon answers, it runs
 the `rbtr` CLI instead. Both reply with the same JSON
 objects, defined in Python and generated into TypeScript
-(`generated/`). pi-rbtr keeps no index or build state of its
-own, only how to reach rbtr.
+(`generated/`); pi-rbtr checks every reply, from the daemon or
+the CLI, against the generated schema of the reply it asked for. pi-rbtr keeps no
+index or build state of its own, only how to reach rbtr.
 
 ---
 

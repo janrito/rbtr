@@ -70,7 +70,7 @@ class Handler[R](Protocol):
 
 
 def request_type(handler: type[Handler[Never]]) -> type[BaseModel]:
-    """The request type *handler* answers: the annotation of its `__call__`'s parameter."""
+    """The request type the handler class *handler* answers: its `__call__`'s parameter's annotation."""
     parameter = list(inspect.signature(handler.__call__).parameters)[1]
     answered: type[BaseModel] = get_type_hints(handler.__call__)[parameter]
     return answered

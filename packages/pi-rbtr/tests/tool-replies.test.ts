@@ -9,7 +9,8 @@ import type { TSchema } from "typebox";
 import { Check } from "typebox/schema";
 import { describe, expect, inject } from "vitest";
 
-import type { Request, Response } from "../extensions/rbtr/generated/protocol.js";
+import type { HandledRequest } from "../extensions/rbtr/daemon-client.js";
+import type { Response } from "../extensions/rbtr/generated/protocol.js";
 import { modelText, OUTLINE_EXCLUDES, SEARCH_PREVIEW_LINES } from "../extensions/rbtr/model-text.js";
 import { type Ask, type Call, type PiSession, type ToolEnd, test, textOf, until } from "./session.fixtures.js";
 
@@ -36,7 +37,7 @@ type Reply = { kind: string } & Record<string, unknown>;
  * the session's repository, which shows what `shows` holds; or a reply the
  * extension writes itself.
  */
-type Expected = { ask: DistributiveOmit<Request, "repo_path">; shows: Reply } | { reply: Reply };
+type Expected = { ask: DistributiveOmit<HandledRequest, "repo_path">; shows: Reply } | { reply: Reply };
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -66,7 +67,7 @@ async function checkReplies(pi: PiSession, ask: Ask, cwd: string, steps: [Call, 
             typeof field === "number" && !Number.isInteger(field) ? Number(field.toPrecision(12)) : field,
           ),
         );
-      expect(rounded(reply), label).toEqual(rounded(await ask({ ...expected.ask, repo_path: cwd } as Request)));
+      expect(rounded(reply), label).toEqual(rounded(await ask({ ...expected.ask, repo_path: cwd } as HandledRequest)));
       expect(reply, label).toMatchObject(expected.shows);
     } else {
       expect(reply, label).toMatchObject(expected.reply);

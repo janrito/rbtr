@@ -61,7 +61,7 @@ import {
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { test as base, inject } from "vitest";
 
-import { type DaemonStatus, type ResponseFor, send } from "../extensions/rbtr/daemon-client.js";
+import { type DaemonStatus, type HandledRequest, type ResponseFor, send } from "../extensions/rbtr/daemon-client.js";
 import type { ErrorResponse, Request, Response } from "../extensions/rbtr/generated/protocol.js";
 import rbtrIndexExtension from "../extensions/rbtr/index.js";
 import { RbtrReplyError } from "../extensions/rbtr/reply-error.js";
@@ -279,7 +279,7 @@ async function sessionRuntime(
 }
 
 /** Ask a daemon *request*, getting its reply, or the error it answered with. */
-export type Ask = <R extends Request>(request: R) => Promise<ResponseFor<R["kind"]> | ErrorResponse>;
+export type Ask = <R extends HandledRequest>(request: R) => Promise<ResponseFor<R["kind"]> | ErrorResponse>;
 
 export const test = base.extend<{
   temp: string;
