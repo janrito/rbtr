@@ -158,8 +158,10 @@ class ProjectSession:
         if not blob_shas:
             return set()
         self._session.require_active()
-        with registered_views(self._session.cursor, _serial_map=serials) as cur:
-            rows = cur.sql(CURRENT_BLOBS_SQL, params={"blob_shas": list(blob_shas)}).fetchall()
+        with registered_views(
+            self._session.cursor, _serial_map=serials, _blob_shas=list(blob_shas)
+        ) as cur:
+            rows = cur.sql(CURRENT_BLOBS_SQL).fetchall()
             return {(blob_sha, language) for blob_sha, language in rows}
 
     def snapshot_languages(self, file_paths: Sequence[str]) -> dict[str, str]:
@@ -170,10 +172,10 @@ class ProjectSession:
         if not file_paths:
             return {}
         self._session.require_active()
-        rows = self._session.cursor.sql(
-            SNAPSHOT_LANGUAGES_SQL,
-            params={"repo_id": self._repo.repo_id, "file_paths": list(file_paths)},
-        ).fetchall()
+        with registered_views(self._session.cursor, _file_paths=list(file_paths)) as cur:
+            rows = cur.sql(
+                SNAPSHOT_LANGUAGES_SQL, params={"repo_id": self._repo.repo_id}
+            ).fetchall()
         return dict(rows)
 
     def add_chunks(self, chunks: dy.DataFrame[ChunkStagingRow]) -> None:
@@ -237,14 +239,12 @@ class ProjectSession:
         if not blob_shas:
             return
         self._session.require_active()
-        self._session.cursor.execute(
-            _DELETE_CHUNKS_FOR_BLOBS_SQL,
-            {
-                "blob_shas": list(blob_shas),
-                "file_language": file_language,
-                "keep": sorted(keep or ()),
-            },
-        )
+        with registered_views(
+            self._session.cursor,
+            _blob_shas=blob_shas,
+            _kept_ids=keep or set(),
+        ) as cur:
+            cur.execute(_DELETE_CHUNKS_FOR_BLOBS_SQL, {"file_language": file_language})
         self._chunks_modified = True
 
     def add_watched_refs(self, refs: list[str]) -> None:
@@ -252,18 +252,16 @@ class ProjectSession:
         if not refs:
             return
         self._session.require_active()
-        self._session.cursor.execute(
-            _ADD_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id, "refs": refs}
-        )
+        with registered_views(self._session.cursor, _ref_names=refs) as cur:
+            cur.execute(_ADD_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id})
 
     def remove_watched_refs(self, refs: list[str]) -> None:
         """Remove *refs* from the repo's watch set."""
         if not refs:
             return
         self._session.require_active()
-        self._session.cursor.execute(
-            _REMOVE_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id, "refs": refs}
-        )
+        with registered_views(self._session.cursor, _ref_names=refs) as cur:
+            cur.execute(_REMOVE_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id})
 
     def replace_snapshots(self, snapshots: list[FileSnapshot], *, snapshot_sha: str) -> None:
         """Atomically replace all of the repo's snapshots at *snapshot_sha*."""

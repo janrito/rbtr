@@ -86,15 +86,15 @@ chosen AS (
     s.semantic,
     bk.id IS NOT NULL AS by_keyword,
     bm.id IS NOT NULL AS by_meaning,
-    n.id IS NOT NULL AS named
+    n.value IS NOT NULL AS named
   FROM scored AS s
   LEFT JOIN by_keyword AS bk
     ON s.id = bk.id AND s.repo_id = bk.repo_id AND s.file_path = bk.file_path
   LEFT JOIN by_meaning AS bm
     ON s.id = bm.id AND s.repo_id = bm.repo_id AND s.file_path = bm.file_path
   LEFT JOIN _named AS n
-    ON s.id = n.id
-  WHERE bk.id IS NOT NULL OR bm.id IS NOT NULL OR n.id IS NOT NULL
+    ON s.id = n.value
+  WHERE bk.id IS NOT NULL OR bm.id IS NOT NULL OR n.value IS NOT NULL
 ),
 
 degrees AS (

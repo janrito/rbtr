@@ -61,9 +61,7 @@ from rbtr.index.results import (
     SnapshotFileRow,
     WatchedRefRow,
     best_name_match,
-    chunk_ids_view,
     edge_weights_view,
-    file_paths_view,
     frame_to_snapshot_counts,
 )
 from rbtr.index.store import Store
@@ -289,8 +287,10 @@ class Index:
         """
         if not drop_shas:
             return 0
-        params = {"repo_id": repo.repo_id, "drop_shas": drop_shas}
-        frame = self._store.sql_in(repo, COUNT_GC_DROPPED_CHUNKS_SQL, params, CountRow)
+        params = {"repo_id": repo.repo_id}
+        frame = self._store.sql_in(
+            repo, COUNT_GC_DROPPED_CHUNKS_SQL, params, CountRow, _drop_shas=drop_shas
+        )
         return int(frame["n"].item())
 
     def chunk_counts_by_snapshot(
@@ -402,7 +402,7 @@ class Index:
             GET_CHUNKS_BY_ID_SQL,
             params,
             ChunkResultRow,
-            _chunk_ids=chunk_ids_view(chunk_ids),
+            _chunk_ids=chunk_ids,
         )
 
     def distinct_chunk_languages(self) -> set[str]:
@@ -449,7 +449,7 @@ class Index:
         if not target_ids:
             return InboundRefResultRow.create_empty()
         [frame] = self._store.sql_within(
-            [at], INBOUND_REFS_SQL, {"target_ids": target_ids}, InboundRefResultRow
+            [at], INBOUND_REFS_SQL, {}, InboundRefResultRow, _chunk_ids=target_ids
         )
         return frame
 
@@ -501,9 +501,12 @@ class Index:
             "base_sha": between.base_sha,
             "scope_all": not file_paths,
         }
-        paths = file_paths_view(file_paths or [])
         return self._store.sql_in(
-            between.repo, CHANGED_SYMBOLS_SQL, params, ChangedSymbolRow, _file_paths=paths
+            between.repo,
+            CHANGED_SYMBOLS_SQL,
+            params,
+            ChangedSymbolRow,
+            _file_paths=file_paths or [],
         )
 
     def name_matches(
@@ -647,7 +650,7 @@ class Index:
             params,
             FileCandidateRow,
             _qvecs=pl.DataFrame({"vec": query_embeddings}, schema={"vec": pl.List(pl.Float32)}),
-            _named=chunk_ids_view(named_ids),
+            _named=named_ids,
             _edge_weights=edge_weights_view(edge_weights),
         )
         if not frames:
@@ -709,7 +712,11 @@ class Index:
         if not chunk_ids:
             return ChunkPathResultRow.create_empty()
         frames = self._store.sql_within(
-            within, GET_CHUNK_PATHS_SQL, {"chunk_ids": chunk_ids}, ChunkPathResultRow
+            within,
+            GET_CHUNK_PATHS_SQL,
+            {},
+            ChunkPathResultRow,
+            _chunk_ids=chunk_ids,
         )
         return validated_concat(frames, ChunkPathResultRow)
 

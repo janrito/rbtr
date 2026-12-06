@@ -258,10 +258,16 @@ Rules:
   `FROM _stg` against the registered frame.
 - **The registered frame still gets a `dataframely` schema.**
   Build it through a schema'd builder — `*_view` for a join
-  input (`snapshot_refs_view`, `chunk_ids_view`), `staged_*`
+  input (`snapshot_refs_view`, `edge_weights_view`), `staged_*`
   for an upsert source (`staged_chunks`, `staged_edges`) — so
   its columns and dtypes are declared once and match the table
-  it joins against. A width mismatch (e.g. `Int64` vs the
+  it joins against.
+- **A set of strings is passed as itself.** Hand
+  `registered_views` (or `Store.sql_*`) the list or set:
+  `_chunk_ids=ids`. It registers one `String` column named
+  `value`, which the SQL matches as
+  `IN (SELECT k.value FROM _chunk_ids AS k)`. A string has one
+  width, so there is nothing for a schema to pin. A width mismatch (e.g. `Int64` vs the
   table's `Int32`) is a silent correctness trap DuckDB will
   paper over, unless the builder validates against a schema
   that pins the width, which `.pipe(Schema.validate, cast=True)`

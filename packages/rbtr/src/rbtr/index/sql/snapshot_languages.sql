@@ -7,5 +7,5 @@ SELECT
 FROM file_snapshots
 WHERE
   repo_id = $repo_id
-  AND file_path IN (SELECT unnest($file_paths::TEXT[]))
+  AND file_path IN (SELECT fp.value FROM _file_paths AS fp)
 GROUP BY file_path

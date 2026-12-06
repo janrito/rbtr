@@ -11,7 +11,7 @@
 -- plugin; a chunk with no matching serial row leaves `v.language` NULL
 -- and forces re-extraction.  Multi-language files (SFCs) list every
 -- embedded language plus the host, so a bump to any contributor
--- invalidates. The bound list limits results to the requested blobs;
+-- invalidates. `_blob_shas` limits results to the requested blobs;
 -- the query returns their current host-language extractions.
 SELECT
   c.blob_sha,
@@ -21,6 +21,6 @@ LEFT JOIN _serial_map AS v
   ON
     c.language = v.language
     AND c.extraction_serial = v.extraction_serial
-WHERE c.blob_sha IN (SELECT unnest($blob_shas::TEXT[]))
+WHERE c.blob_sha IN (SELECT b.value FROM _blob_shas AS b)
 GROUP BY c.blob_sha, c.file_language
 HAVING count(*) FILTER (WHERE v.language IS NULL) = 0

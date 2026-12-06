@@ -36,7 +36,7 @@ from rbtr.errors import (
 from rbtr.git import common_dir
 from rbtr.index import load_sql
 from rbtr.index.constants import EMBEDDING_FORMAT_VERSION, SCHEMA_VERSION
-from rbtr.index.db import build_fts, frame_of, registered_views
+from rbtr.index.db import ViewData, build_fts, frame_of, registered_views
 from rbtr.index.files import IndexFile, Project, Registry, WriteSession
 from rbtr.index.migrations import (
     BringForward,
@@ -50,7 +50,6 @@ from rbtr.index.migrations import (
     run,
 )
 from rbtr.index.progress import ProgressCallback, _noop_progress
-from rbtr.index.results import snapshot_refs_view
 
 log = structlog.get_logger(__name__)
 
@@ -80,6 +79,28 @@ _FORGET_ROWS_SQL = [
 ]
 _LIST_MISSING_REPOS_SQL = load_sql("list_missing_repos.sql")
 _SET_MISSING_SINCE_SQL = load_sql("set_missing_since.sql")
+
+
+class SnapshotRefRow(dy.Schema):
+    """The `_snapshot_refs` view: the snapshots a read spans in one file.
+
+    `repo_id` is `Int32` to match the column on `file_snapshots`/`edges`.
+    """
+
+    repo_id = dy.Int32(nullable=False)
+    snapshot_sha = dy.String(nullable=False)
+
+
+def snapshot_refs_view(refs: list[SnapshotRef]) -> dy.DataFrame[SnapshotRefRow]:
+    """*refs* as a `SnapshotRefRow` frame."""
+    frame = pl.DataFrame(
+        {
+            "repo_id": [r.repo.repo_id for r in refs],
+            "snapshot_sha": [r.snapshot_sha for r in refs],
+        },
+        schema={"repo_id": pl.Int32, "snapshot_sha": pl.String},
+    )
+    return SnapshotRefRow.validate(frame)
 
 
 @dataclass(frozen=True)
@@ -718,7 +739,7 @@ class Store:
         sql: str,
         params: Mapping[str, object],
         schema: type[S],
-        **views: pl.DataFrame,
+        **views: ViewData,
     ) -> dy.DataFrame[S]:
         """*sql*'s rows in *repo*'s project file, as a frame of *schema*.
 
@@ -741,7 +762,7 @@ class Store:
         sql: str,
         params: Mapping[str, object],
         schema: type[S],
-        **views: pl.DataFrame,
+        **views: ViewData,
     ) -> list[dy.DataFrame[S]]:
         """*sql*'s rows in each project file that holds a ref in *within*, one frame of *schema* each.
 

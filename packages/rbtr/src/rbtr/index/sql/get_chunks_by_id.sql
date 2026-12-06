@@ -28,8 +28,8 @@ SELECT DISTINCT ON (c.id)
     ELSE 'full'
   END AS embedding_state
 FROM chunks AS c
-INNER JOIN _chunk_ids AS w
-  ON c.id = w.id
+INNER JOIN _chunk_ids AS k
+  ON c.id = k.value
 INNER JOIN file_snapshots AS fs
   ON
     c.blob_sha = fs.blob_sha

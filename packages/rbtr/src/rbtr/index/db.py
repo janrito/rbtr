@@ -32,18 +32,30 @@ def build_fts(session: WriteSession[Project]) -> None:
     session.cursor.execute(_NEUTRALISE_FTS_IDF_SQL)
 
 
+type ViewData = pl.DataFrame | list[str] | set[str]
+"""What a view is registered from: a frame, or a set of strings."""
+
+
 @contextmanager
 def registered_views(
-    cur: duckdb.DuckDBPyConnection, **frames: pl.DataFrame
+    cur: duckdb.DuckDBPyConnection, **views: ViewData
 ) -> Iterator[duckdb.DuckDBPyConnection]:
-    """*cur* with *frames* registered as temp views for the block.
+    """*cur* with *views* registered as temp views for the block.
 
-    Registering on the cursor keeps the views private to it, so threads
-    reading at once never see each other's.  The views are dropped when
-    the block exits.  When the block raises inside a transaction, the
-    block's exception propagates and the owner's rollback drops them.
+    A frame is registered as it is.  A list or set of strings is
+    registered as one `String` column named `value`, which SQL matches
+    as `IN (SELECT v.value FROM _name AS v)`.  Registering on the cursor
+    keeps the views private to it, so threads reading at once never see
+    each other's.  The views are dropped when the block exits.  When the
+    block raises inside a transaction, the block's exception propagates
+    and the owner's rollback drops them.
     """
-    for name, frame in frames.items():
+    for name, data in views.items():
+        frame = (
+            data
+            if isinstance(data, pl.DataFrame)
+            else pl.DataFrame({"value": list(data)}, schema={"value": pl.String})
+        )
         cur.register(name, frame)
     try:
         yield cur
@@ -51,8 +63,8 @@ def registered_views(
         # A failed statement aborts the transaction, which then refuses
         # `unregister`; the rollback drops the views instead.
         with suppress(duckdb.TransactionException):
-            for name in frames:
+            for name in views:
                 cur.unregister(name)
         raise
-    for name in frames:
+    for name in views:
         cur.unregister(name)

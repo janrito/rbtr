@@ -1415,6 +1415,12 @@ win (7–32× for 3 vectors).
 - **Writes** register a staging frame the upsert reads from:
   `_stg` (chunks / snapshots / edges) and `_emb_stg`
   (embeddings), via `ProjectSession._bulk_insert`.
+- **Sets of strings** a statement matches rows against are
+  registered views too, never list parameters: `_chunk_ids`,
+  `_named`, `_file_paths`, `_blob_shas`, `_ref_names`,
+  `_kept_ids` and `_drop_shas`. The caller passes the list or
+  set itself; `registered_views` registers it as one `String`
+  column, `value`.
 
 Write/staging schemas live in `index/staging.py` and read-result
 schemas in `index/results.py`, kept independent by import-linter.
@@ -1430,7 +1436,8 @@ thread-local cursor per thread (see
 calls register identically-named views without colliding —
 no locking needed. Registered frames carry a `dataframely`
 schema like any other frame, so the view's column types
-match the table it joins against. The caller-side
+match the table it joins against; a set of strings has one
+type, fixed where `registered_views` encodes it. The caller-side
 convention lives in the `rbtr-data` skill.
 
 Reads run through `cur.sql(...)` and are read to the end with
@@ -2983,6 +2990,22 @@ ref. `Store` taking a function to call on each file was rejected: its
 only use was this one, and every read then built that function as a
 closure. So was `Index` opening reads and registering views itself: both
 sides then ran SQL, and both bound `_snapshot_refs`.
+
+**A set of keys reaches SQL as a registered view.** A list of
+chunk ids, paths, blob SHAs or ref names is registered as a view and
+matched by name, the way search already joins `_snapshot_refs` and
+`_qvecs`. List parameters
+(`IN (SELECT unnest($ids))`) were the other form, and measured the
+same: on rbtr's project, fetching a 1,000-id embed page took 17.0 ms
+through a view against 16.4 ms as a list, and a changed-symbols diff
+scoped to all 1,417 files 28.4 ms against 26.5 ms. With speed equal,
+one form wins on consistency. A set is a statement's parameter, so
+the binder encodes it: callers pass the strings, and
+`registered_views` gives every set the same column. A schema and a
+builder per set was rejected: seven one-column classes named after
+what each set holds, with a `String` column whose width needs no
+pinning, built by hand at every call. A gap of several times at the
+sizes the index passes would justify a second form.
 
 **One store; scope is a value; a session holds its repo.**
 Callers name what they read by value: a `Repo` from the registry,

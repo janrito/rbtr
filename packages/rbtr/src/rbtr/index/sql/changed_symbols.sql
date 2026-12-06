@@ -55,7 +55,7 @@ WITH head AS (
       $scope_all
       OR EXISTS (
         SELECT 1 FROM _file_paths AS fp
-        WHERE fp.file_path = fs.file_path
+        WHERE fp.value = fs.file_path
       )
     )
 ),
@@ -95,7 +95,7 @@ base AS (
       $scope_all
       OR EXISTS (
         SELECT 1 FROM _file_paths AS fp
-        WHERE fp.file_path = fs.file_path
+        WHERE fp.value = fs.file_path
       )
     )
 )

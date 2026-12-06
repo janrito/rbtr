@@ -1,10 +1,9 @@
 """Result-row schemas and read transforms for the index query path.
 
 Schemas here validate the columns DuckDB projects back to Python
-(`*ResultRow`), the cursor-registered join views (`_snapshot_refs`,
-`_file_paths`, `_serial_map`), and the fusion/ranking frames.  The `*_view`
-builders produce those join inputs; the `*_to_*` transforms map a validated
-frame to domain models.  The write/staging schemas live in `staging.py`; the
+(`*ResultRow`), the frames a read registers as views (`_readings`,
+`_edge_weights`), and the fusion/ranking frames.  The `*_to_*`
+transforms map a validated frame to domain models.  The write/staging schemas live in `staging.py`; the
 two are kept independent (see the import-linter CQRS contracts).
 
 These are pure functions -- they never touch DuckDB directly.
@@ -28,18 +27,6 @@ from rbtr.domain.models import (
     SnapshotRef,
 )
 from rbtr.domain.rules import ChunkRow, binding_list
-
-
-class SnapshotRefRow(dy.Schema):
-    """Backs the cursor-registered `_snapshot_refs` join view.
-
-    Not an insert target: search/edge SQL joins against this view
-    to scope rows to one or more `(repo_id, snapshot_sha)` snapshots.
-    `repo_id` is `Int32` to match the column on `file_snapshots`/`edges`.
-    """
-
-    repo_id = dy.Int32(nullable=False)
-    snapshot_sha = dy.String(nullable=False)
 
 
 class IndexedSnapshotRow(dy.Schema):
@@ -72,16 +59,6 @@ class SnapshotCountsRow(dy.Schema):
         return cls.embedded.col <= cls.total.col
 
 
-class FilePathRow(dy.Schema):
-    """Backs the cursor-registered `_file_paths` join view.
-
-    Not an insert target: the diff SQL inner-joins against this view
-    to scope changed symbols to a caller-supplied set of files.
-    """
-
-    file_path = dy.String(nullable=False)
-
-
 class NameReadingRow(dy.Schema):
     """Backs the cursor-registered `_readings` view: one reading of a requested name.
 
@@ -103,17 +80,6 @@ class SnapshotFileRow(dy.Schema):
     repo_id = dy.Int32(nullable=False)
     file_path = dy.String(nullable=False)
     detected_language = dy.String(nullable=False)
-
-
-class ChunkIdRow(dy.Schema):
-    """Backs the cursor-registered `_chunk_ids` join view.
-
-    Not an insert target: the embed path registers one page of its work
-    list here and joins chunks against it by id.  `id` is `String` to
-    match the column on `chunks`.
-    """
-
-    id = dy.String(nullable=False)
 
 
 class _ChunkIdentity(dy.Schema):
@@ -292,16 +258,22 @@ class ChunkPathResultRow(dy.Schema):
     file_path = dy.String(nullable=False)
 
 
-class CountRow(dy.Schema):
-    """A count: of one file's orphan chunks, a gc's freed chunks, a snapshot's file snapshots or edges, or its completion row."""
+class ChunkIdRow(dy.Schema):
+    """Projected by `unembedded_chunk_ids.sql`: a chunk still lacking a vector."""
 
-    n = dy.Int64(nullable=False)
+    id = dy.String(nullable=False)
 
 
 class WatchedRefRow(dy.Schema):
     """Projected by `list_watched_refs.sql`: a ref a repo watches."""
 
     ref = dy.String(nullable=False)
+
+
+class CountRow(dy.Schema):
+    """A count: of one file's orphan chunks, a gc's freed chunks, a snapshot's file snapshots or edges, or its completion row."""
+
+    n = dy.Int64(nullable=False)
 
 
 class LanguageRow(dy.Schema):
@@ -332,31 +304,6 @@ class FusedRow(_ChunkIdentity, _SignalColumns):
     file_penalty = dy.Float64(nullable=False)
     fusion = dy.Float64(nullable=False)
     reranker = dy.Float64(nullable=False)
-
-
-def snapshot_refs_view(refs: list[SnapshotRef]) -> dy.DataFrame[SnapshotRefRow]:
-    """Build the `_snapshot_refs` join view from a list of `SnapshotRef`."""
-    if not refs:
-        return SnapshotRefRow.create_empty()
-    return pl.DataFrame(
-        {
-            "repo_id": [r.repo.repo_id for r in refs],
-            "snapshot_sha": [r.snapshot_sha for r in refs],
-        }
-    ).pipe(SnapshotRefRow.validate, cast=True)
-
-
-def file_paths_view(file_paths: list[str]) -> dy.DataFrame[FilePathRow]:
-    """Build the `_file_paths` join view from a list of file paths."""
-    if not file_paths:
-        return FilePathRow.create_empty()
-    return pl.DataFrame({"file_path": file_paths}).pipe(FilePathRow.validate, cast=True)
-
-
-def chunk_ids_view(chunk_ids: list[str]) -> dy.DataFrame[ChunkIdRow]:
-    """Build the `_chunk_ids` join view from a page of chunk ids."""
-    frame = pl.DataFrame({"id": chunk_ids}, schema={"id": pl.String})
-    return ChunkIdRow.validate(frame, cast=True)
 
 
 def best_name_match() -> pl.Expr:
