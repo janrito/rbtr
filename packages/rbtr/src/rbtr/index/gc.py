@@ -123,7 +123,7 @@ def run_gc(
     if dry_run:
         # Predict only the chunks the drop set would free (read-only split,
         # graph intact). Pre-existing orphans the global prune would also
-        # reclaim are added once by the caller (`handle_gc`).
+        # reclaim are added once by the caller (`GcHandler`).
         counts = _dry_run_counts(index, repo, drop_set=drop_set)
         return GcCounts(
             snapshots=counts.snapshots,

@@ -12,7 +12,7 @@ import dataclasses
 import pytest
 from pytest_cases import parametrize_with_cases
 
-from rbtr.daemon.handlers import handle_find_refs
+from rbtr.daemon.handlers import FindRefsHandler
 from rbtr.daemon.messages import FindRefsRequest
 from rbtr.domain.models import ChunkKind
 from rbtr.languages.manager import get_manager
@@ -84,8 +84,8 @@ if __name__ == "__main__":
     main()
 """
     with get_manager().limited_to(code), indexed({"a.code": text}) as build:
-        refs = handle_find_refs(
-            FindRefsRequest(repo_path=repo_path(build), symbol="main"), build.index
+        refs = FindRefsHandler(build.index)(
+            FindRefsRequest(repo_path=repo_path(build), symbol="main")
         ).refs
     assert [(r.kind, r.line_start, r.edge.value) for r in refs] == [
         (ChunkKind.STATEMENT, 5, "calls")

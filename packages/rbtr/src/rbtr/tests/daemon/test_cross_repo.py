@@ -1,6 +1,6 @@
 """Cross-repo search and status handlers.
 
-Drives `handle_search` / `handle_status` directly against an
+Drives `SearchHandler` / `StatusHandler` directly against an
 in-memory two-repo store — no socket round-trip — across the
 workspace and all scopes (see `cases_cross_repo`).
 """

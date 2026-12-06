@@ -12,7 +12,7 @@ from pathlib import Path
 import pygit2
 
 from rbtr.daemon.dto import SymbolOut, SymbolRefOut
-from rbtr.daemon.handlers import handle_list_symbols, handle_read_symbol
+from rbtr.daemon.handlers import ListSymbolsHandler, ReadSymbolHandler
 from rbtr.daemon.messages import ListSymbolsRequest, ReadSymbolRequest
 from rbtr.testing import IndexBuild
 
@@ -46,19 +46,18 @@ def outline(build: IndexBuild, paths: Iterable[str] | None = None) -> list[Symbo
     return [
         symbol
         for path in paths
-        for symbol in handle_list_symbols(
-            ListSymbolsRequest(repo_path=root, file_path=path), build.index
+        for symbol in ListSymbolsHandler(build.index)(
+            ListSymbolsRequest(repo_path=root, file_path=path)
         ).chunks
     ]
 
 
 def read(build: IndexBuild, symbol: str, path: str | None = None) -> list[SymbolOut]:
     """The definitions `read-symbol` gives for *symbol*, with their text; only *path*'s when given."""
-    return handle_read_symbol(
+    return ReadSymbolHandler(build.index)(
         ReadSymbolRequest(
             repo_path=repo_path(build),
             symbol=symbol,
             file_paths=None if path is None else [path],
-        ),
-        build.index,
+        )
     ).chunks

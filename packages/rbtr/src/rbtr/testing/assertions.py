@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 
-from rbtr.daemon.handlers import handle_find_refs
+from rbtr.daemon.handlers import FindRefsHandler
 from rbtr.daemon.messages import FindRefsRequest
 from rbtr.domain.models import EdgeKind
 from rbtr.testing import IndexBuild
@@ -38,8 +38,8 @@ def assert_reached(
     found = {
         (path, symbol): {
             (ref.file_path, ref.name, ref.edge.value)
-            for ref in handle_find_refs(
-                FindRefsRequest(repo_path=root, symbol=symbol, file_paths=[path]), build.index
+            for ref in FindRefsHandler(build.index)(
+                FindRefsRequest(repo_path=root, symbol=symbol, file_paths=[path])
             ).refs
             if ref.edge in edges
         }

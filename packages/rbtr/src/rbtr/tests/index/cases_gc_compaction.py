@@ -1,6 +1,6 @@
 """Scenarios for the `gc` compaction flag.
 
-Each scenario runs `handle_gc` with a given `compact` flag against a
+Each scenario runs `GcHandler` with a given `compact` flag against a
 churned, file-backed index and states whether the on-disk file should
 shrink.  Compaction and `--no-compact` share the same assertion logic
 (measure size before/after, then check data survives), differing only

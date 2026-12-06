@@ -22,14 +22,14 @@ from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.dto import ResolvedRef
 from rbtr.daemon.handlers import (
-    handle_daemon_config,
-    handle_find_refs,
-    handle_gc_all,
-    handle_read_symbol,
-    handle_status,
-    handle_status_all,
-    handle_unwatch,
-    handle_watch,
+    DaemonConfigHandler,
+    FindRefsHandler,
+    GcAllHandler,
+    ReadSymbolHandler,
+    StatusAllHandler,
+    StatusHandler,
+    UnwatchHandler,
+    WatchHandler,
 )
 from rbtr.daemon.messages import (
     DaemonConfigRequest,
@@ -93,7 +93,7 @@ def unindexed_ref(seeded_index: Index, fake_repo: str) -> str:
 def test_daemon_config_reports_version_config_and_plugins() -> None:
     """The handler wires the daemon's own version, config dump, and
     loaded plugins together; it needs no store or repo."""
-    resp = handle_daemon_config(DaemonConfigRequest())
+    resp = DaemonConfigHandler()(DaemonConfigRequest())
     assert resp.rbtr_version
     assert "chunk_lines" in resp.config
     # Manager records are projected into PluginInfo DTOs by pydantic.
@@ -102,12 +102,12 @@ def test_daemon_config_reports_version_config_and_plugins() -> None:
 
 
 @pytest.mark.parametrize("mode", [GcMode.WATCHED, GcMode.WATCHED_ONLY])
-def test_handle_gc_global_accepts_a_retention_every_repo_can_answer(
+def test_gc_all_accepts_a_retention_every_repo_can_answer(
     mode: EveryRepoGcMode, index: Index
 ) -> None:
     """Both retentions are expressed in each repo's own terms — its HEAD,
     its watch set — so either can be applied to every repo at once."""
-    resp = handle_gc_all(GcAllRequest(mode=mode), index)
+    resp = GcAllHandler(index)(GcAllRequest(mode=mode))
 
     assert resp.repos_collected == 0  # nothing registered, but not refused
 
@@ -509,9 +509,9 @@ def test_status_reports_what_the_index_holds(scenario: IndexStateScenario) -> No
     """The index missing, the repo missing from it, and the read ref missing from the repo are told apart."""
     match scenario.request:
         case StatusAllRequest():
-            resp = handle_status_all(scenario.request, scenario.index)
+            resp = StatusAllHandler(scenario.index)(scenario.request)
         case StatusRequest():
-            resp = handle_status(scenario.request, scenario.index)
+            resp = StatusHandler(scenario.index)(scenario.request)
     assert resp.state is scenario.expected
 
 
@@ -529,7 +529,7 @@ def test_status_unknown_repo(running_daemon: Daemon, second_repo: str) -> None:
 
 
 #
-# `handle_watch` writes the watch set and nothing else, so these
+# `WatchHandler` writes the watch set and nothing else, so these
 # drive it against the store directly.
 
 
@@ -537,16 +537,16 @@ def test_index_always_watches_head(seeded_index: Index, tmp_path: Path) -> None:
     """A repo first seen via `index <ref>` (not startup backfill) still
     watches HEAD — the invariant that HEAD is always watched."""
     other = str(tmp_path / "other")
-    handle_watch(WatchRequest(repo_path=other, refs=["main"]), seeded_index)
+    WatchHandler(seeded_index)(WatchRequest(repo_path=other, refs=["main"]))
     watched = seeded_index.watched_refs(seeded_index.repo(other))
     assert "HEAD" in watched
     assert "main" in watched
 
 
 def test_index_records_a_ref_in_the_watch_set(seeded_index: Index, fake_repo: str) -> None:
-    """`index` records a ref; dropping one is `handle_unwatch`."""
+    """`index` records a ref; dropping one is `UnwatchHandler`."""
     repo = seeded_index.repo(fake_repo)
-    added = handle_watch(WatchRequest(repo_path=fake_repo, refs=["main"]), seeded_index)
+    added = WatchHandler(seeded_index)(WatchRequest(repo_path=fake_repo, refs=["main"]))
     assert "main" in seeded_index.watched_refs(repo)
     # The reply is the watch set now, each ref with its SHA and state.
     assert isinstance(added, WatchSetResponse)
@@ -559,7 +559,7 @@ def test_status_reports_watch_set_states(seeded_index: Index, fake_repo: str) ->
     pending_sha = "0" * 40  # a bare SHA: resolves to itself, never indexed
     with seeded_index.session(repo) as ws:
         ws.add_watched_refs(["main", pending_sha, "nonexistent-branch"])
-    resp = handle_status(StatusRequest(repo_path=fake_repo), seeded_index)
+    resp = StatusHandler(seeded_index)(StatusRequest(repo_path=fake_repo))
     watched = {w.ref: w for w in resp.watched}
     assert watched["main"].indexed is True  # resolves to the indexed HEAD
     assert watched[pending_sha].indexed is False
@@ -573,8 +573,8 @@ def test_watch_refs_logs_intent(
     log_output: structlog.testing.LogCapture,
 ) -> None:
     """Add and remove each emit a correlated intent event."""
-    handle_watch(WatchRequest(repo_path=fake_repo, refs=["main"]), seeded_index)
-    handle_unwatch(UnwatchRequest(repo_path=fake_repo, refs=["main"]), seeded_index)
+    WatchHandler(seeded_index)(WatchRequest(repo_path=fake_repo, refs=["main"]))
+    UnwatchHandler(seeded_index)(UnwatchRequest(repo_path=fake_repo, refs=["main"]))
     events = [e["event"] for e in log_output.entries]
     assert "watched_refs_added" in events
     assert "watched_refs_removed" in events
@@ -603,11 +603,11 @@ class Order(Base):
     path = normalise_repo_path(module_repo.workdir)
     build_index(path, sha, module_index)
 
-    read = handle_read_symbol(
-        ReadSymbolRequest(repo_path=path, symbol="Order.check", ref=sha), module_index
+    read = ReadSymbolHandler(module_index)(
+        ReadSymbolRequest(repo_path=path, symbol="Order.check", ref=sha)
     )
-    refs = handle_find_refs(
-        FindRefsRequest(repo_path=path, symbol="Order.check", ref=sha), module_index
+    refs = FindRefsHandler(module_index)(
+        FindRefsRequest(repo_path=path, symbol="Order.check", ref=sha)
     )
 
     assert [(c.file_path, c.scope, c.name) for c in read.chunks] == [("base.py", "Base", "check")]

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pytest_cases import parametrize_with_cases
 
-from rbtr.daemon.handlers import handle_search
+from rbtr.daemon.handlers import SearchHandler
 from rbtr.daemon.messages import SearchRequest
 from rbtr.domain.models import ChunkKind
 from rbtr.index.refs import resolve_read_ref
@@ -221,8 +221,8 @@ def test_search_finds_a_declaration_of_several_names_by_each(
 ) -> None:
     """A search for `high` finds the declaration of `low, high`."""
     with get_manager().limited_to(python), indexed(several_names) as build:
-        results = handle_search(
-            SearchRequest(repo_path=repo_path(build), query="high"), build.index
+        results = SearchHandler(build.index)(
+            SearchRequest(repo_path=repo_path(build), query="high")
         ).results
     assert "low, high" in [r.name for r in results]
 

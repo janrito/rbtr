@@ -32,7 +32,7 @@ from rbtr.index.embed import embedded, embedding_batches, write_embedding_batch
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
 from rbtr.index.maintenance import run_maintenance
-from rbtr.index.progress import EmbedOutcome, ProgressCallback
+from rbtr.index.progress import EmbedOutcome, ProgressCallback, _noop_progress
 from rbtr.logging import elapsed_ms
 
 log = structlog.get_logger(__name__)
@@ -84,6 +84,17 @@ class MigrateJob:
 
 
 type Job = BuildJob | EmbedJob | CollectJob | MigrateJob
+
+type Track = Callable[
+    [CollectJob | MigrateJob, str], contextlib.AbstractContextManager[ProgressCallback]
+]
+"""Shows *job* as running for a block, which reports its progress through the yielded callback."""
+
+
+@contextlib.contextmanager
+def untracked(_job: CollectJob | MigrateJob, _phase: str) -> Iterator[ProgressCallback]:
+    """A `Track` that shows nothing."""
+    yield _noop_progress
 
 
 @dataclass(frozen=True)

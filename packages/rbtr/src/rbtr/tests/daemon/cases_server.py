@@ -86,9 +86,11 @@ def message_multiple_bodies(rpc_peer: zmq.Socket[bytes]) -> MalformedMessage:
     )
 
 
-def case_shutdown_request(runtime_dir: Path) -> StopScenario:
+def case_shutdown_request(runtime_dir: Path, empty_index: Index) -> StopScenario:
     """A shutdown request is answered, and the daemon stops cleanly."""
-    server = Daemon(runtime_dir, index=None, idle_poll_interval=60.0, busy_poll_interval=60.0)
+    server = Daemon(
+        runtime_dir, index=empty_index, idle_poll_interval=60.0, busy_poll_interval=60.0
+    )
 
     def stop() -> None:
         with DaemonClient(runtime_dir) as client:
@@ -380,8 +382,10 @@ def case_stop_with_running_and_queued_rpc(
     )
 
 
-def case_reply_transport_fails(runtime_dir: Path, mocker: MockerFixture) -> StopScenario:
-    server = Daemon(runtime_dir, idle_poll_interval=60)
+def case_reply_transport_fails(
+    runtime_dir: Path, empty_index: Index, mocker: MockerFixture
+) -> StopScenario:
+    server = Daemon(runtime_dir, empty_index, idle_poll_interval=60)
     error = zmq.ZMQError(errno.EIO)
     mocker.patch.object(zmq.asyncio.Socket, "send_multipart", side_effect=error)
 

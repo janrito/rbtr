@@ -191,7 +191,7 @@ def test_status_returns_promptly_during_live_build(
     """Status must also serve while the build is in flight.
 
     Covers the same concurrency property for the status path
-    (which has its own code path through `handle_status` ->
+    (which has its own code path through `StatusHandler` ->
     `_build_queue.snapshot_status()`).
     """
     repo_path, _sha = large_repo

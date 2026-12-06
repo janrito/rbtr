@@ -8,9 +8,8 @@ import contextlib
 import os
 import signal
 import threading
-from functools import partial
 from pathlib import Path
-from typing import assert_never
+from typing import Never, assert_never
 
 import structlog
 import zmq
@@ -19,23 +18,23 @@ import zmq.asyncio
 from rbtr import get_version
 from rbtr.config import config
 from rbtr.daemon.handlers import (
-    handle_changed_symbols,
-    handle_daemon_config,
-    handle_find_refs,
-    handle_forget,
-    handle_forget_stale,
-    handle_gc,
-    handle_gc_all,
-    handle_list_symbols,
-    handle_read_symbol,
-    handle_search,
-    handle_search_all,
-    handle_status,
-    handle_status_all,
-    handle_unwatch,
-    handle_unwatch_stale,
-    handle_unwatch_stale_all,
-    handle_watch,
+    ChangedSymbolsHandler,
+    DaemonConfigHandler,
+    FindRefsHandler,
+    ForgetHandler,
+    ForgetStaleHandler,
+    GcAllHandler,
+    GcHandler,
+    ListSymbolsHandler,
+    ReadSymbolHandler,
+    SearchAllHandler,
+    SearchHandler,
+    StatusAllHandler,
+    StatusHandler,
+    UnwatchHandler,
+    UnwatchStaleAllHandler,
+    UnwatchStaleHandler,
+    WatchHandler,
 )
 from rbtr.daemon.messages import (
     ActiveJob,
@@ -43,17 +42,17 @@ from rbtr.daemon.messages import (
     EmbedEndedNotification,
     ErrorCode,
     ErrorResponse,
-    GcAllRequest,
     GcEndedNotification,
-    GcRequest,
     IndexErrorNotification,
     MigrationEndedNotification,
     Notification,
     ProgressNotification,
     ReadyNotification,
+    Request,
     Response,
+    WatchRequest,
 )
-from rbtr.daemon.rpc import RPC, Handler, RpcResource
+from rbtr.daemon.rpc import RPC, Handler
 from rbtr.daemon.status import remove_status, write_status
 from rbtr.domain.models import BuildWork, CollectWork, EmbedWork, MigrateWork, Work
 from rbtr.errors import IndexNotBuiltError, MissingSnapshot
@@ -93,8 +92,7 @@ class Daemon:
     """Serve code requests and background indexing for a caller-owned Index.
 
     `serve` makes the indexer and the RPC on its loop, migrates the files the
-    Index left waiting once ready, then indexes. With `index=None`, only
-    configuration and shutdown are available.
+    Index left waiting once ready, then indexes.
 
     Use `serve` once on one event loop. Stop through `request_shutdown` rather
     than cancellation, then await serving before closing the supplied Index.
@@ -104,7 +102,7 @@ class Daemon:
     def __init__(
         self,
         runtime_dir: Path,
-        index: Index | None = None,
+        index: Index,
         *,
         idle_poll_interval: float | None = None,
         busy_poll_interval: float | None = None,
@@ -143,20 +141,19 @@ class Daemon:
         # and a build ends before its next file.
         self._stopping = threading.Event()
 
-        if index is not None:
-            if config.embed:
-                self._embedder = Embedder(
-                    idle_timeout=config.embed_idle_timeout,
-                    gpu_lock=self._gpu_lock,
-                    load_lock=self._gpu_load_lock,
-                    abort=self._stopping,
-                )
-            if config.reranker_model:
-                self._reranker = Reranker(
-                    idle_timeout=config.reranker_idle_timeout,
-                    gpu_lock=self._gpu_lock,
-                    load_lock=self._gpu_load_lock,
-                )
+        if config.embed:
+            self._embedder = Embedder(
+                idle_timeout=config.embed_idle_timeout,
+                gpu_lock=self._gpu_lock,
+                load_lock=self._gpu_load_lock,
+                abort=self._stopping,
+            )
+        if config.reranker_model:
+            self._reranker = Reranker(
+                idle_timeout=config.reranker_idle_timeout,
+                gpu_lock=self._gpu_lock,
+                load_lock=self._gpu_load_lock,
+            )
 
     def _cleanup(self) -> None:
         remove_status(self.runtime_dir)
@@ -172,72 +169,6 @@ class Daemon:
                 self._reranker.close()
             except Exception:
                 log.exception("reranker_cleanup_failed")
-
-    def _index_handlers(self, index: Index, indexer: Indexer) -> dict[str, Handler]:
-        """Bind operations over `index` to their request kinds and resource classes."""
-        return {
-            "search": Handler(
-                RpcResource.GPU,
-                partial(
-                    handle_search, index=index, embedder=self._embedder, reranker=self._reranker
-                ),
-            ),
-            "search_all": Handler(
-                RpcResource.GPU,
-                partial(
-                    handle_search_all,
-                    index=index,
-                    embedder=self._embedder,
-                    reranker=self._reranker,
-                ),
-            ),
-            "read_symbol": Handler(RpcResource.READ, partial(handle_read_symbol, index=index)),
-            "list_symbols": Handler(RpcResource.READ, partial(handle_list_symbols, index=index)),
-            "find_refs": Handler(RpcResource.READ, partial(handle_find_refs, index=index)),
-            "changed_symbols": Handler(
-                RpcResource.READ, partial(handle_changed_symbols, index=index)
-            ),
-            "status": Handler(
-                RpcResource.READ,
-                partial(handle_status, index=index, active_jobs=self._active_jobs),
-            ),
-            "status_all": Handler(
-                RpcResource.READ,
-                partial(handle_status_all, index=index, active_jobs=self._active_jobs),
-            ),
-            "gc": Handler(RpcResource.WRITE, partial(self._collect, index=index, indexer=indexer)),
-            "gc_all": Handler(
-                RpcResource.WRITE, partial(self._collect, index=index, indexer=indexer)
-            ),
-            "unwatch": Handler(RpcResource.WRITE, partial(handle_unwatch, index=index)),
-            "unwatch_stale": Handler(RpcResource.WRITE, partial(handle_unwatch_stale, index=index)),
-            "unwatch_stale_all": Handler(
-                RpcResource.WRITE, partial(handle_unwatch_stale_all, index=index)
-            ),
-            "forget": Handler(RpcResource.WRITE, partial(handle_forget, index=index)),
-            "forget_stale": Handler(RpcResource.WRITE, partial(handle_forget_stale, index=index)),
-            "watch": Handler(
-                RpcResource.WRITE, partial(handle_watch, index=index), self._watch_result
-            ),
-        }
-
-    def _collect(
-        self, request: GcRequest | GcAllRequest, index: Index, indexer: Indexer
-    ) -> Response:
-        """Collect garbage for a request, which the indexer tracks as a `CollectJob`."""
-        with indexer.track(CollectJob(), "collecting") as report:
-            match request:
-                case GcRequest():
-                    return handle_gc(request, index, allow_compact=True)
-                case GcAllRequest():
-                    return handle_gc_all(
-                        request,
-                        index,
-                        allow_compact=True,
-                        on_progress=lambda _repo_path, done, total: report(
-                            "collecting", done, total
-                        ),
-                    )
 
     def _require_languages(self, index: Index) -> None:
         """Refuse an index holding languages this rbtr cannot load, unless allowed."""
@@ -284,10 +215,7 @@ class Daemon:
         builds = [run.job for run in runs if isinstance(run.job, BuildJob)]
         if missing is None:
             return bool(builds)
-        # A snapshot was named, so a handler read the store: it is open.
         index = self._index
-        if index is None:
-            return False
         building_it = any(
             missing.snapshot_sha in build.refs and build.repo_path == missing.repo_path
             for build in builds
@@ -323,9 +251,13 @@ class Daemon:
         if self._indexer is not None:
             self._indexer.wake()
 
-    def _watch_result(self, response: Response) -> None:
+    def _watch_result(self, request: Request, response: Response) -> None:
         """Wake selection for a returned successful watch response, on the loop."""
-        if not isinstance(response, ErrorResponse) and self._indexer is not None:
+        if (
+            isinstance(request, WatchRequest)
+            and not isinstance(response, ErrorResponse)
+            and self._indexer is not None
+        ):
             self._indexer.wake()
 
     def _index_error(self, error: IndexNotBuiltError) -> ErrorResponse:
@@ -367,7 +299,7 @@ class Daemon:
         """
         # Refuse before readiness if rebuilding would lose unavailable language
         # data; files waiting for migration are checked in `_prepare`.
-        if self._index is not None and not self._index.migrating:
+        if not self._index.migrating:
             self._require_languages(self._index)
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         atexit.register(self._cleanup)
@@ -387,20 +319,35 @@ class Daemon:
         index_tasks: list[asyncio.Task[None]] = []
         relay_task: asyncio.Task[None] | None = None
         index = self._index
-        handlers = {"daemon_config": Handler(RpcResource.READ, handle_daemon_config)}
-        indexer: Indexer | None = None
-        if index is not None:
-            indexer = Indexer(
-                index,
-                embedder=self._embedder,
-                gpu_lock=self._gpu_lock,
-                write_sem=self._write_sem,
-                stop=self._stopping,
-                on_output=self._publish_index_output,
-                idle_poll_interval=self._idle_poll_interval,
-                busy_poll_interval=self._busy_poll_interval,
-            )
-            handlers.update(self._index_handlers(index, indexer))
+        indexer = Indexer(
+            index,
+            embedder=self._embedder,
+            gpu_lock=self._gpu_lock,
+            write_sem=self._write_sem,
+            stop=self._stopping,
+            on_output=self._publish_index_output,
+            idle_poll_interval=self._idle_poll_interval,
+            busy_poll_interval=self._busy_poll_interval,
+        )
+        handlers: list[Handler[Never]] = [
+            SearchHandler(index, self._embedder, self._reranker),
+            SearchAllHandler(index, self._embedder, self._reranker),
+            ReadSymbolHandler(index),
+            ListSymbolsHandler(index),
+            FindRefsHandler(index),
+            ChangedSymbolsHandler(index),
+            StatusHandler(index, self._active_jobs),
+            StatusAllHandler(index, self._active_jobs),
+            DaemonConfigHandler(),
+            GcHandler(index, track=indexer.track),
+            GcAllHandler(index, track=indexer.track),
+            UnwatchHandler(index),
+            UnwatchStaleHandler(index),
+            UnwatchStaleAllHandler(index),
+            ForgetHandler(index),
+            ForgetStaleHandler(index),
+            WatchHandler(index),
+        ]
         self._indexer = indexer
         rpc = RPC(
             ctx,
@@ -411,6 +358,7 @@ class Daemon:
             index_error=self._index_error,
             on_shutdown=self.request_shutdown,
             on_failure=self._stop_when_it_fails,
+            on_result=self._watch_result,
         )
         self._rpc = rpc
         if self._stopping.is_set():
@@ -425,7 +373,7 @@ class Daemon:
                 rpc=self.rpc_addr,
                 pub=self.pub_addr,
                 version=get_version(),
-                replaced=index.replaced if index is not None else None,
+                replaced=index.replaced,
             )
             log.info("daemon_listening", rpc=self.rpc_addr, pub=self.pub_addr)
             self._ready.set()
@@ -439,12 +387,11 @@ class Daemon:
                         asyncio.create_task(asyncio.to_thread(self._reranker.warmup))
                     )
             relay_task = asyncio.create_task(self._notification_relay(progress_pull, pub))
-            if index is not None and indexer is not None:
-                prepare = asyncio.create_task(
-                    self._prepare(index, indexer, index_tasks), name="prepare"
-                )
-                prepare.add_done_callback(self._stop_when_it_fails)
-                index_tasks.append(prepare)
+            prepare = asyncio.create_task(
+                self._prepare(index, indexer, index_tasks), name="prepare"
+            )
+            prepare.add_done_callback(self._stop_when_it_fails)
+            index_tasks.append(prepare)
 
         try:
             pub.bind(self.pub_addr)

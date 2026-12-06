@@ -156,7 +156,7 @@ def test_build_index_resolves_monorepo_absolute_import(
 ) -> None:
     """An absolute import across packages/*/src yields a retrievable edge.
 
-    Mirrors the path handle_find_refs walks: resolve the target chunk, then
+    Mirrors the path FindRefsHandler walks: resolve the target chunk, then
     query edges by target_id.
     """
     sha = str(monorepo_repo.head.target)

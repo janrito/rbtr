@@ -15,7 +15,7 @@ import pygit2
 import pytest
 from structlog.testing import capture_logs
 
-from rbtr.daemon.handlers import handle_find_refs
+from rbtr.daemon.handlers import FindRefsHandler
 from rbtr.daemon.messages import FindRefsRequest
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
@@ -87,8 +87,8 @@ def test_an_older_commit_keeps_its_edges_when_a_newer_build_re_extracts_its_file
         build_index(str(tmp_path), older, index)
     with get_manager().limited_to(python_without_comments):
         build_index(str(tmp_path), newer, index)
-    refs = handle_find_refs(
-        FindRefsRequest(repo_path=str(tmp_path), symbol="f", ref=older), index
+    refs = FindRefsHandler(index)(
+        FindRefsRequest(repo_path=str(tmp_path), symbol="f", ref=older)
     ).refs
     assert {(ref.file_path, ref.name, ref.edge.value) for ref in refs} == {
         ("b.py", "from a import f", "imports"),
@@ -135,8 +135,8 @@ def test_an_older_commit_follows_what_a_re_extraction_says_when_no_id_changes(
         build_index(str(tmp_path), older, index)
     with get_manager().limited_to(python_without_calls):
         build_index(str(tmp_path), newer, index)
-    refs = handle_find_refs(
-        FindRefsRequest(repo_path=str(tmp_path), symbol="f", ref=older), index
+    refs = FindRefsHandler(index)(
+        FindRefsRequest(repo_path=str(tmp_path), symbol="f", ref=older)
     ).refs
     assert {(ref.file_path, ref.name, ref.edge.value) for ref in refs} == {
         ("b.py", "from a import f", "imports")
@@ -153,8 +153,8 @@ def test_a_build_that_re_extracts_nothing_an_older_commit_lists_re_infers_nothin
         with capture_logs() as logs:
             build_index(str(tmp_path), newer, index)
     assert [log["sha"] for log in logs if log["event"] == "inferred_edges"] == [newer[:12]]
-    refs = handle_find_refs(
-        FindRefsRequest(repo_path=str(tmp_path), symbol="f", ref=older), index
+    refs = FindRefsHandler(index)(
+        FindRefsRequest(repo_path=str(tmp_path), symbol="f", ref=older)
     ).refs
     assert {(ref.file_path, ref.name, ref.edge.value) for ref in refs} == {
         ("b.py", "from a import f", "imports"),
@@ -175,7 +175,7 @@ def test_a_build_that_fails_after_re_extracting_leaves_an_older_commit_as_it_was
     [repo] = index.repos()
     ids_before = set(index.chunks(at=repo.at(older))["id"])
     find_refs_f = FindRefsRequest(repo_path=str(tmp_path), symbol="f", ref=older)
-    refs_before = handle_find_refs(find_refs_f, index).refs
+    refs_before = FindRefsHandler(index)(find_refs_f).refs
     with (
         get_manager().limited_to(python_with_an_unreadable_manifest),
         pytest.raises(ValueError, match="name = example"),
@@ -184,4 +184,4 @@ def test_a_build_that_fails_after_re_extracting_leaves_an_older_commit_as_it_was
     assert index.has_indexed(at=repo.at(older))
     assert not index.has_indexed(at=repo.at(newer))
     assert set(index.chunks(at=repo.at(older))["id"]) == ids_before
-    assert handle_find_refs(find_refs_f, index).refs == refs_before
+    assert FindRefsHandler(index)(find_refs_f).refs == refs_before

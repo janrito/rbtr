@@ -46,6 +46,7 @@ from rbtr.cli.output import (
     print_json_schema,
     progress_reporter,
     reject_arguments,
+    stderr_track,
 )
 from rbtr.config import Config, WeightTriple, config
 from rbtr.daemon.client import (
@@ -55,22 +56,22 @@ from rbtr.daemon.client import (
     try_daemon,
 )
 from rbtr.daemon.handlers import (
-    handle_changed_symbols,
-    handle_daemon_config,
-    handle_find_refs,
-    handle_forget,
-    handle_forget_stale,
-    handle_gc,
-    handle_gc_all,
-    handle_list_symbols,
-    handle_read_symbol,
-    handle_search,
-    handle_search_all,
-    handle_status,
-    handle_status_all,
-    handle_unwatch,
-    handle_unwatch_stale,
-    handle_unwatch_stale_all,
+    ChangedSymbolsHandler,
+    DaemonConfigHandler,
+    FindRefsHandler,
+    ForgetHandler,
+    ForgetStaleHandler,
+    GcAllHandler,
+    GcHandler,
+    ListSymbolsHandler,
+    ReadSymbolHandler,
+    SearchAllHandler,
+    SearchHandler,
+    StatusAllHandler,
+    StatusHandler,
+    UnwatchHandler,
+    UnwatchStaleAllHandler,
+    UnwatchStaleHandler,
 )
 from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
@@ -480,11 +481,11 @@ class Unwatch(BaseModel):
             try:
                 match request:
                     case UnwatchStaleAllRequest():
-                        resp = handle_unwatch_stale_all(request, index)
+                        resp = UnwatchStaleAllHandler(index)(request)
                     case UnwatchStaleRequest():
-                        resp = handle_unwatch_stale(request, index)
+                        resp = UnwatchStaleHandler(index)(request)
                     case UnwatchRequest():
-                        resp = handle_unwatch(request, index)
+                        resp = UnwatchHandler(index)(request)
             finally:
                 index.close()
         match resp:
@@ -536,9 +537,9 @@ class Forget(BaseModel):
             index = Index.from_config(writable=True)
             try:
                 resp = (
-                    handle_forget_stale(request, index)
+                    ForgetStaleHandler(index)(request)
                     if isinstance(request, ForgetStaleRequest)
-                    else handle_forget(request, index)
+                    else ForgetHandler(index)(request)
                 )
             finally:
                 index.close()
@@ -644,12 +645,12 @@ class Search(BaseModel):
                 try:
                     match request:
                         case SearchAllRequest():
-                            resp = handle_search_all(
-                                request, index, embedder=embedder, reranker=reranker
+                            resp = SearchAllHandler(index, embedder=embedder, reranker=reranker)(
+                                request
                             )
                         case SearchRequest():
-                            resp = handle_search(
-                                request, index, embedder=embedder, reranker=reranker
+                            resp = SearchHandler(index, embedder=embedder, reranker=reranker)(
+                                request
                             )
                     emit(resp)
                 except RbtrError as exc:
@@ -693,7 +694,7 @@ class ReadSymbol(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_read_symbol(request, index))
+                    emit(ReadSymbolHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -746,7 +747,7 @@ class ListSymbols(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_list_symbols(request, index))
+                    emit(ListSymbolsHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -783,7 +784,7 @@ class FindRefs(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_find_refs(request, index))
+                    emit(FindRefsHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -818,7 +819,7 @@ class ChangedSymbols(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_changed_symbols(request, index))
+                    emit(ChangedSymbolsHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -866,9 +867,9 @@ class Status(BaseModel):
                 try:
                     match request:
                         case StatusAllRequest():
-                            emit(handle_status_all(request, index))
+                            emit(StatusAllHandler(index)(request))
                         case StatusRequest():
-                            emit(handle_status(request, index))
+                            emit(StatusHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -963,7 +964,7 @@ class Gc(BaseModel):
                 fail(err)
             case None:
                 # No daemon: this process holds DuckDB's exclusive lock, so
-                # compaction's connection swap is safe here (allow_compact).
+                # compaction's connection swap is safe here.
                 index = Index.from_config(writable=True)
 
                 try:
@@ -985,16 +986,9 @@ class Gc(BaseModel):
         """
         match request:
             case GcRequest():
-                emit(handle_gc(request, index, allow_compact=True))
+                emit(GcHandler(index)(request))
             case GcAllRequest():
-                with progress_reporter("Collecting repos") as (on_repo,):
-                    response = handle_gc_all(
-                        request,
-                        index,
-                        allow_compact=True,
-                        on_progress=lambda _repo_path, done, total: on_repo(done, total),
-                    )
-                emit(response)
+                emit(GcAllHandler(index, track=stderr_track)(request))
 
 
 class SchemaDump(BaseModel):
@@ -1022,7 +1016,7 @@ class ConfigCmd(BaseModel):
                 emit(resp)
             case None:
                 print_err("[dim]daemon not running — showing local config[/]")
-                emit(handle_daemon_config(DaemonConfigRequest()))
+                emit(DaemonConfigHandler()(DaemonConfigRequest()))
             case ErrorResponse() as err:
                 fail(err)
             case resp:

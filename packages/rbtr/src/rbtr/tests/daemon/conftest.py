@@ -25,16 +25,14 @@ from pytest_mock import MockerFixture
 
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
-    GcAllRequest,
     GcEndedNotification,
     GcRequest,
-    GcResponse,
     Request,
     Response,
     notification_adapter,
 )
 from rbtr.daemon.server import Daemon
-from rbtr.domain.models import GcMode, IndexResult, Repo
+from rbtr.domain.models import EveryRepoGcMode, GcCounts, GcMode, IndexResult, Repo
 from rbtr.index.build import build_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
@@ -141,27 +139,21 @@ def held_gc(
     """A gc request reports one repo of two collected, then waits for `gc_released`."""
 
     def collect(
-        request: GcAllRequest,
         index: Index,
         *,
-        allow_compact: bool = False,
+        mode: EveryRepoGcMode,
+        dry_run: bool,
+        compact: bool = False,
         on_progress: RepoProgressCallback,
-    ) -> GcResponse:
+    ) -> tuple[GcCounts, int]:
         on_progress(fake_repo, 1, 2)
         gc_started.set()
         if not gc_released.wait(20):
             msg = "gc was not released"
             raise TimeoutError(msg)
-        return GcResponse(
-            snapshots_dropped=0,
-            file_snapshots_dropped=0,
-            edges_dropped=0,
-            chunks_freed=0,
-            elapsed_seconds=0.0,
-            dry_run=True,
-        )
+        return GcCounts(), 1
 
-    mocker.patch("rbtr.daemon.server.handle_gc_all", autospec=True, side_effect=collect)
+    mocker.patch("rbtr.daemon.handlers.run_gc_all", autospec=True, side_effect=collect)
 
 
 @pytest.fixture

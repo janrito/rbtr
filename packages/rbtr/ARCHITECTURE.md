@@ -1612,9 +1612,9 @@ The size `gc` reports counts live files only, not the old ones
 waiting out `retire_delay_s`.
 
 Both modes rewrite the same way: standalone, `rbtr gc` owns the
-database (`handle_gc(..., allow_compact=True)`); in the daemon gc
-takes `_write_sem` like every write, and searches keep running
-throughout (see [Concurrency model](#concurrency-model)).
+database; in the daemon gc holds the writer (its handler's `resource`)
+like every write, and searches keep running throughout (see
+[Concurrency model](#concurrency-model)).
 
 The keep-set depends on the `GcMode`. The **default** is
 `WATCHED`: keep HEAD, every local branch / tag / note,
@@ -1834,7 +1834,7 @@ reranked pool without widening what is ranked. Deriving *k* from
 search, and a fifty-result capture ranks candidates no ordinary search
 ranks.
 
-`handle_search` builds the refs list: a one-element list
+`SearchHandler` builds the refs list: a one-element list
 from `resolve_read_ref` for `workspace`, or
 `latest_refs(index)` for `all`. `latest_refs`
 applies the same dirty-or-HEAD resolution as
@@ -2252,6 +2252,13 @@ separated by the resource they need, so a backlog of GPU searches or writes
 does not consume the capacity reserved for ordinary reads. The default is
 two read workers, one GPU worker and one writer worker. Those counts limit
 executing requests, not the number of threads or pending requests.
+
+Each handler is a class in `daemon/handlers.py` that states the resource
+its whole call holds (`resource`), takes what it uses as fields, and
+answers the request type its `__call__` takes. The daemon builds every
+handler at startup, in one explicit list, and RPC files each request
+under its handler's resource ([Daemon and
+interface](#daemon-and-interface) says why).
 
 Extra requests wait in memory. The queues are uncapped, so sustained excess
 arrivals increase both waiting time and retained memory. This favours
@@ -3218,6 +3225,19 @@ so `--scope all` would fail outside a git repository, and it lets a
 `ref` or a single-repo gc mode ride along unread. The CLI
 keeps its `--scope` flag and pi its `scope` argument; each picks the
 request kind.
+
+**One class per handler, built by hand.** A handler states the
+resource its call holds and the request it answers where it is
+defined, and takes exactly the dependencies it uses as fields, so mypy
+checks each one where the daemon builds it. Three other forms were
+tried and dropped. A `match` over requests in the daemon keeps every
+resource away from its handler. A decorator that registers handlers
+needs their dependencies bound by name at startup, which mypy cannot
+check, and a module-level registry filled on import. One class holding
+every dependency, with a method per request, gives each handler all of
+them and says nothing of what it uses. The cost is a constructor call
+per handler in the daemon's list; a test sends one request of every kind
+and fails on any the list leaves out.
 
 **One form for background work, one end per kind.** Status
 (`ActiveJob`) and `progress` notifications carry a `work` union with one

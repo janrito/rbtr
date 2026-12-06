@@ -4,19 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any
+from typing import ClassVar, Never, Protocol, get_type_hints
 from uuid import uuid4
 
 import duckdb
 import structlog
 import zmq
 import zmq.asyncio
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from rbtr.config import config
 from rbtr.daemon.messages import (
@@ -34,13 +35,6 @@ from rbtr.git import normalise_repo_path
 from rbtr.logging import elapsed_ms
 
 log = structlog.get_logger(__name__)
-
-# A validated kind selects a concrete request model from heterogeneous handlers.
-type RequestHandler = Callable[[Any], Response]
-
-
-def _ignore_result(_response: Response) -> None:
-    pass
 
 
 class RpcResource(Enum):
@@ -67,20 +61,19 @@ class RpcPhase(Enum):
     REJECTED = auto()
 
 
-@dataclass(frozen=True)
-class Handler:
-    """Register a synchronous operation, its resource class and result callback.
+class Handler[R](Protocol):
+    """Answers requests of type `R` on an executor thread, holding `resource` while it runs."""
 
-    `call` receives the validated request model for its registration key and
-    returns a response on an executor thread. `on_result` is a short synchronous
-    callback on the serving loop, after resource release and before the reply.
-    It receives returned responses, including errors returned by `call`; raised
-    exceptions use RPC error handling instead.
-    """
+    resource: ClassVar[RpcResource]
 
-    resource: RpcResource
-    call: RequestHandler
-    on_result: Callable[[Response], None] = _ignore_result
+    def __call__(self, request: R, /) -> Response: ...
+
+
+def request_type(handler: type[Handler[Never]]) -> type[BaseModel]:
+    """The request type *handler* answers: the annotation of its `__call__`'s parameter."""
+    parameter = list(inspect.signature(handler.__call__).parameters)[1]
+    answered: type[BaseModel] = get_type_hints(handler.__call__)[parameter]
+    return answered
 
 
 @dataclass(eq=False)
@@ -93,7 +86,7 @@ class RpcCall:
     """
 
     request: Request
-    handler: Handler
+    handler: Handler[Never]
     envelope: list[bytes]
     phase: RpcPhase = RpcPhase.QUEUED
 
@@ -137,17 +130,19 @@ class RPC:
         context: zmq.asyncio.Context,
         endpoint: str,
         *,
-        handlers: Mapping[str, Handler],
+        handlers: Sequence[Handler[Never]],
         gpu_lock: asyncio.Lock,
         write_sem: asyncio.Semaphore,
         index_error: Callable[[IndexNotBuiltError], ErrorResponse],
         on_shutdown: Callable[[], None],
         on_failure: Callable[[asyncio.Task[None]], None],
+        on_result: Callable[[Request, Response], None],
     ) -> None:
         """Configure handlers, shared resources and serving callbacks.
 
-        `handlers` maps request kinds to matching handlers. Supply the same
-        GPU/write locks used by other work sharing those resources.
+        `handlers` answer one request type each, read from their `__call__`;
+        two for one type raise `ValueError`. Supply the same GPU/write locks
+        used by other work sharing those resources.
 
         Callbacks have these contracts:
 
@@ -157,12 +152,21 @@ class RPC:
           It can be called more than once and must tolerate repeated calls.
         - `on_failure(task)` runs on that loop when a queue worker finishes.
           The caller inspects the task to distinguish failure from normal exit.
+        - `on_result(request, response)` runs on that loop after a handler
+          returns, after its resource is released and before the reply.
 
         Loop callbacks must return promptly.
         """
         self._context = context
         self._endpoint = endpoint
-        self._handlers = dict(handlers)
+        self._handlers: dict[type[BaseModel], Handler[Never]] = {}
+        for handler in handlers:
+            answered = request_type(type(handler))
+            if answered in self._handlers:
+                msg = f"Two handlers answer {answered.__name__}."
+                raise ValueError(msg)
+            self._handlers[answered] = handler
+        self._on_result = on_result
         self._index_error = index_error
         self._on_shutdown = on_shutdown
         self._on_failure = on_failure
@@ -254,7 +258,7 @@ class RPC:
                     self.request_shutdown()
                     self._on_shutdown()
                     break
-                handler = self._handlers.get(request.kind)
+                handler = self._handlers.get(type(request))
                 if handler is None:
                     await self._reply(
                         router,
@@ -379,7 +383,7 @@ class RPC:
                 log.warning("request_rejected", kind=request.kind, error=str(exc))
                 return ErrorResponse(code=ErrorCode.REPO_NOT_FOUND, message=str(exc))
             structlog.contextvars.bind_contextvars(repo=request.repo_path)
-        return call.handler.call(request)
+        return call.handler(request)  # type: ignore[arg-type]  # the table holds, under type(request), the handler whose __call__ takes it
 
     async def _dispatch(self, call: RpcCall) -> Response:
         """Run a call under its resource, mapping ordinary handler failures to responses."""
@@ -412,7 +416,7 @@ class RPC:
                     # into this request's loop-side completion/error logs.
                     if isinstance(request, HasRepoPath):
                         structlog.contextvars.bind_contextvars(repo=request.repo_path)
-                call.handler.on_result(result)
+                self._on_result(request, result)
             except IndexNotBuiltError as exc:
                 # Build-awareness may read data; preserve its position after
                 # resource release and keep the work off this loop.

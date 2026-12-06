@@ -85,7 +85,7 @@ def indexer_loop(
     selector = selectors.DefaultSelector()
     select = selector.select
 
-    def observed_select(timeout: float | None = None) -> list[tuple[selectors.SelectorKey, int]]:
+    def observed_select(timeout: float | None = None) -> list[tuple[selectors.SelectorKey, int]]:  # type: ignore[explicit-any]  # stdlib selectors.SelectorKey declares data: Any
         if timeout is None and observe_sleep.is_set():
             sleeping.set()
         return select(timeout)

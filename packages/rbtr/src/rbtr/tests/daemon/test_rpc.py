@@ -16,7 +16,7 @@ from pytest_cases import parametrize_with_cases
 from pytest_mock import MockerFixture
 
 from rbtr.config import config
-from rbtr.daemon import rpc as daemon_rpc
+from rbtr.daemon import handlers as daemon_handlers, rpc as daemon_rpc
 from rbtr.daemon.messages import (
     DaemonConfigRequest,
     ErrorCode,
@@ -33,6 +33,7 @@ from rbtr.daemon.messages import (
     response_adapter,
 )
 from rbtr.daemon.server import Daemon
+from rbtr.domain.models import GcMode
 from rbtr.index.index import Index
 
 from .conftest import serving
@@ -120,6 +121,36 @@ def test_reads_finish_while_gpu_and_writer_requests_wait(
     assert len({entry["request_id"] for entry in completed}) == len(completed)
     assert all(entry["repo"] == fake_repo for entry in completed)
     assert completed[0]["kind"] == read_request.kind
+
+
+def test_a_gc_waits_while_another_write_runs(
+    held_watch: None,
+    running_daemon: Daemon,
+    fake_repo: str,
+    write_started: threading.Event,
+    write_released: threading.Event,
+    rpc_send: Callable[[Request], Response],
+    rpc_peer: zmq.Socket[bytes],
+    mocker: MockerFixture,
+) -> None:
+    """A compacting gc rewrites the project's file, so it starts only once the write before it ends."""
+    collect = mocker.spy(daemon_handlers, "run_gc")
+    with ThreadPoolExecutor(max_workers=1) as clients:
+        writer = clients.submit(rpc_send, WatchRequest(repo_path=fake_repo, refs=["main"]))
+        try:
+            assert write_started.wait(30)
+            gc = GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, compact=True)
+            for tag, request in ((b"gc", gc), (b"fence", DaemonConfigRequest())):
+                rpc_peer.send_multipart([tag, b"", request.model_dump_json().encode()])
+            assert rpc_peer.recv_multipart()[0] == b"fence"
+            assert collect.call_count == 0
+        finally:
+            write_released.set()
+        assert writer.result(timeout=30).kind == "watch_set"
+    frames = rpc_peer.recv_multipart()
+    assert frames[:2] == [b"gc", b""]
+    assert response_adapter.validate_json(frames[-1]).kind == "gc"
+    assert collect.call_count == 1
 
 
 @pytest.mark.parametrize("limit", [1, 2])

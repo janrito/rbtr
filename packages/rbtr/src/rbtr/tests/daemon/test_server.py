@@ -23,21 +23,35 @@ from pytest_mock import MockerFixture
 from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
+    ChangedSymbolsRequest,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
+    FindRefsRequest,
+    ForgetRequest,
+    ForgetStaleRequest,
     GcAllRequest,
     GcEndedNotification,
+    GcRequest,
     IndexState,
+    ListSymbolsRequest,
     Notification,
     OkResponse,
     ProgressNotification,
     ReadSymbolRequest,
+    Request,
+    SearchAllRequest,
+    SearchRequest,
     ShutdownRequest,
     StatusAllRequest,
     StatusRequest,
     StatusResponse,
+    UnwatchRequest,
+    UnwatchStaleAllRequest,
+    UnwatchStaleRequest,
+    WatchRequest,
     notification_adapter,
+    request_adapter,
     response_adapter,
 )
 from rbtr.daemon.server import Daemon
@@ -82,6 +96,46 @@ def test_how_a_daemon_stops(
 
     assert [str(exc) for exc in raised] == scenario.raised
     assert [e["event"] for e in log_output.entries if e["log_level"] == "error"] == scenario.logged
+
+
+@pytest.fixture
+def one_of_each_request(fake_repo: str) -> list[Request]:
+    """One request of every kind but shutdown; dry runs where a kind writes."""
+    return [
+        WatchRequest(repo_path=fake_repo),
+        SearchRequest(repo_path=fake_repo, query="load_config"),
+        SearchAllRequest(query="load_config"),
+        ReadSymbolRequest(repo_path=fake_repo, symbol="load_config"),
+        ListSymbolsRequest(repo_path=fake_repo, file_path="config.py"),
+        FindRefsRequest(repo_path=fake_repo, symbol="load_config"),
+        ChangedSymbolsRequest(repo_path=fake_repo, base="HEAD", head="HEAD"),
+        StatusRequest(repo_path=fake_repo),
+        StatusAllRequest(),
+        DaemonConfigRequest(),
+        GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, dry_run=True),
+        GcAllRequest(mode=GcMode.WATCHED, dry_run=True),
+        UnwatchRequest(repo_path=fake_repo, refs=["main"], dry_run=True),
+        UnwatchStaleRequest(repo_path=fake_repo, dry_run=True),
+        UnwatchStaleAllRequest(dry_run=True),
+        ForgetRequest(repo_path=fake_repo, dry_run=True),
+        ForgetStaleRequest(dry_run=True),
+    ]
+
+
+def test_the_daemon_answers_every_kind_of_request(
+    running_daemon: Daemon, one_of_each_request: list[Request]
+) -> None:
+    """The daemon builds its handlers in one list, so a kind left out of it would go unanswered."""
+    kinds = request_adapter.json_schema()["discriminator"]["mapping"].keys()
+    assert {request.kind for request in one_of_each_request} == set(kinds) - {"shutdown"}
+    with DaemonClient(running_daemon.runtime_dir) as client:
+        unanswered = [
+            request.kind
+            for request in one_of_each_request
+            if isinstance(reply := client.send(request), ErrorResponse)
+            and reply.message.startswith("No handler")
+        ]
+    assert unanswered == []
 
 
 def test_multiple_requests(running_daemon: Daemon, fake_repo: str) -> None:
@@ -214,7 +268,7 @@ def test_a_gc_that_fails_still_ends(
     running_daemon: Daemon, fake_repo: str, mocker: MockerFixture
 ) -> None:
     """A failing gc publishes its end and leaves status, as one that succeeds does."""
-    mocker.patch("rbtr.daemon.server.handle_gc_all", side_effect=RbtrError("the gc failed"))
+    mocker.patch("rbtr.daemon.handlers.run_gc_all", side_effect=RbtrError("the gc failed"))
     with subscribed(running_daemon, fake_repo) as sub:
         with DaemonClient(running_daemon.runtime_dir) as client:
             reply = client.send(GcAllRequest(mode=GcMode.WATCHED))
