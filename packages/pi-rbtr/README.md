@@ -21,6 +21,19 @@ uv tool install rbtr
 pi install npm:@janrito/pi-rbtr
 ```
 
+Optionally, name a decision model. Before some index facts,
+pi-rbtr asks a model a yes-or-no question, such as whether code
+the agent just wrote is worth searching for. A decision model is
+made for such questions and answers with a probability; without
+one, the session's model answers. To use Jev through OpenRouter,
+put this in `~/.pi/agent/rbtr-index.json`:
+
+```json
+{ "decider": { "kind": "classifier", "model": "openrouter/~typesafe/jev-latest" } }
+```
+
+[The decider](#the-decider) lists the other choices.
+
 For development from a local clone (no global install):
 
 ```bash
@@ -231,15 +244,39 @@ trusts the project (`/trust`), like pi's own `.pi/` files:
 {
   "command": "rbtr",
   "autoIndex": true,
-  "annotate": true
+  "annotate": true,
+  "decider": { "kind": "llm" }
 }
 ```
 
-| Key         | Default  | Description                                                                                |
-| ----------- | -------- | ------------------------------------------------------------------------------------------ |
-| `command`   | `"rbtr"` | How to invoke the CLI (see below)                                                          |
-| `autoIndex` | `true`   | Index this repository when it is not indexed, at session start and when the daemon returns |
-| `annotate`  | `true`   | Append index facts to `bash` searches and to the first read of a large file (see below)    |
+| Key         | Default             | Description                                                                                |
+| ----------- | ------------------- | ------------------------------------------------------------------------------------------ |
+| `command`   | `"rbtr"`            | How to invoke the CLI (see below)                                                          |
+| `autoIndex` | `true`              | Index this repository when it is not indexed, at session start and when the daemon returns |
+| `annotate`  | `true`              | Append index facts to `bash` searches and to the first read of a large file (see below)    |
+| `decider`   | `{ "kind": "llm" }` | The model that answers pi-rbtr's yes-or-no questions (see below)                           |
+
+### The decider
+
+Before an index fact that needs a judgement, such as whether
+written code is worth searching for, pi-rbtr asks a yes-or-no
+question of the model the `decider` setting names:
+
+```jsonc
+"decider": { "kind": "classifier", "model": "openrouter/~typesafe/jev-latest" } // a decision model
+"decider": { "kind": "llm", "model": "anthropic/claude-haiku-4-5" }             // a chat model
+"decider": { "kind": "llm" }                                                     // the session's model (default)
+```
+
+A decision model is made for such questions and answers with a
+probability; pi's `docs/models.md` lists the ones pi supports. A
+chat model answers in one short call. `/rbtr-settings`
+shows the decider in use.
+
+A malformed setting falls back to the session's model. A named
+model that cannot be called, because it is not in pi's catalog
+or has no credentials, answers nothing, and the facts that need
+it are not added. pi warns about either, once per session.
 
 ### Index facts in `bash` and `read` output
 

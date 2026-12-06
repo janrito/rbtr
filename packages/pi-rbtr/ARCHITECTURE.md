@@ -224,6 +224,42 @@ the files this turn's reads outline, and empties the set
 when the next turn starts, by which time the results are
 entries.
 
+### One decider for yes-or-no questions
+
+Some facts need a judgement no rule makes, such as whether
+code is worth searching for. Each feature owns its question and
+what it does with the answer; `decider.ts` owns who answers.
+The `decider` setting names one of two kinds of model:
+
+- `{ "kind": "llm" }` asks a chat model, the session's unless
+  `model` names another, through
+  `ctx.modelRegistry.streamSimple`, with no reasoning and a few
+  tokens, and reads the first word of the reply.
+- `{ "kind": "classifier", "model": … }` asks a decision model
+  a `bool` question through `ctx.modelRegistry.classify`, and
+  takes a probability of `YES_FROM` or more as yes.
+
+`loadSettings` parses the setting once. A decision model
+without a model name cannot be represented, and a malformed
+setting falls back to the default with a warning.
+
+When no decision comes, the feature carries on as if it had
+not asked: a model that is missing or has no credentials, an
+error, a reply that is neither yes nor no, or a wait past
+`DECIDE_TIMEOUT_MS`. A named model that cannot be called is
+reported once per session, because every running process must
+be visible. Strings in the question's state are cut at
+`STATE_STRING_LIMIT`, so a long diff cannot break the call.
+
+pi has no setting that picks a decision model for extensions:
+`ctx.modelRegistry.classify()` takes its model from the caller,
+and pi's own Jev router example names its model in code. So
+pi-rbtr owns the choice and exposes it as one setting. A
+setting per feature would be several settings for one choice.
+A decider that could be turned off would leave a feature
+running that never decides; a feature's own setting turns the
+feature off instead.
+
 ### The repository root comes from rbtr
 
 rbtr names a repository by its git root's real path, which
@@ -339,4 +375,6 @@ made to send.
 
 Pure functions with many edge cases keep table tests:
 `args`, `classify`, `render`, `daemon-reconcile` and
-`annotate`.
+`annotate`. The decider is tested against pi's own model
+registry, over faux chat models and a fake decision-model
+provider (`decider.test.ts`).

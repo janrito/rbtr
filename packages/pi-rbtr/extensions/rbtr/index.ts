@@ -85,6 +85,7 @@ export const HEALTH_CHECK_MS = 30_000;
 
 import { block, type IndexLookups, outlinedIn, readFacts, searchesOutside, searchFacts } from "./annotate.js";
 import { commandRefs, prepareStringLists } from "./args.js";
+import { onceEach, type Report } from "./decider.js";
 import { modelText, OUTLINE_EXCLUDES, SEARCH_PREVIEW_LINES } from "./model-text.js";
 import { replySchema } from "./output-schema.js";
 import {
@@ -106,7 +107,7 @@ import {
   renderStatusResult,
   statusFooter,
 } from "./render.js";
-import { loadSettings, type RbtrIndexSettings, saveProjectSettings } from "./settings.js";
+import { DEFAULTS, loadSettings, type RbtrIndexSettings, saveProjectSettings } from "./settings.js";
 import { LOADER, ON_REQUEST, withOnRequest } from "./tool-set.js";
 
 type ToolReturn = AgentToolResult<Record<string, unknown>>;
@@ -184,7 +185,9 @@ function notifyReconcile(ctx: ExtensionContext, result: ReconcileResult): void {
 export default function rbtrIndexExtension(pi: ExtensionAPI) {
   const session = new DaemonSession();
   let resolved: ResolvedCommand | null = null;
-  let settings: RbtrIndexSettings = { command: "rbtr", autoIndex: true, annotate: true };
+  let settings: RbtrIndexSettings = DEFAULTS;
+  // Warns, once each per session, of a model the `decider` setting names that cannot be called.
+  let reportDecider: Report = () => {};
   // What startup found out about the CLI; "unknown" until it has.
   let cli: "unknown" | "available" | "missing" = "unknown";
   let footer: Footer | null = null;
@@ -414,7 +417,10 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   // Session lifecycle
 
   pi.on("session_start", (_event, ctx) => {
-    settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
+    const loaded = loadSettings(ctx.cwd, ctx.isProjectTrusted());
+    settings = loaded.settings;
+    for (const problem of loaded.problems) ctx.ui.notify(problem, "warning");
+    reportDecider = onceEach((message) => ctx.ui.notify(message, "warning"));
     repoRoot = null;
     inRepository = true;
     migrating = false;
@@ -855,6 +861,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
               `${theme.fg("muted", "Resolved:")} ${theme.fg("dim", desc)}`,
               `${theme.fg("muted", "CLI available:")} ${cli === "available" ? theme.fg("success", "yes") : theme.fg("error", cli === "missing" ? "no" : "checking…")}`,
               `${theme.fg("muted", "Transport:")} ${theme.fg(session.available ? "success" : "warning", daemonMode)}`,
+              `${theme.fg("muted", "Decider:")} ${settings.decider.kind} · ${settings.decider.model ?? "the session's model"}`,
               "",
             ];
           },
