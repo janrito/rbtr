@@ -11,6 +11,8 @@ the symbol whose module and scope end with the qualifier.
 
 from __future__ import annotations
 
+import dataclasses
+
 import pygit2
 import pytest
 
@@ -19,6 +21,8 @@ from rbtr.domain.models import SnapshotRef
 from rbtr.git import normalise_repo_path
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
+from rbtr.languages.manager import get_manager
+from rbtr_lang_python.plugin import python
 
 from ..conftest import make_commit
 
@@ -291,3 +295,32 @@ def test_a_class_qualified_name_reaches_the_override_it_calls(
     assert set(found.select("file_path", "scope", "name").iter_rows()) == {
         ("models.py", "Order", "save")
     }
+
+
+@pytest.fixture(scope="module")
+def rooted_ref(module_index: Index, module_repo: pygit2.Repository) -> SnapshotRef:
+    """`helper` in `src/pkg/tools.py`, a module named `tools` only under the source root `src/pkg`."""
+    tools = b"""\
+def helper():
+    pass
+"""
+    sha = str(make_commit(module_repo, {"src/pkg/tools.py": tools}, ref="refs/heads/rooted"))
+    path = normalise_repo_path(module_repo.workdir)
+    build_index(path, sha, module_index)
+    return module_index.register(path).at(sha)
+
+
+def test_a_module_qualifier_resolves_by_the_languages_the_manager_holds_now(
+    module_index: Index, rooted_ref: SnapshotRef
+) -> None:
+    """`tools.helper` names `src/pkg/tools.py` only while Python's source roots include `src/pkg`."""
+    rooted = dataclasses.replace(python, source_roots=("src/pkg",))
+    before = module_index.name_matches("tools.helper", within=[rooted_ref])
+    with get_manager().limited_to(rooted):
+        during = module_index.name_matches("tools.helper", within=[rooted_ref])
+    after = module_index.name_matches("tools.helper", within=[rooted_ref])
+    assert [set(f.select("file_path", "name").iter_rows()) for f in (before, during, after)] == [
+        set(),
+        {("src/pkg/tools.py", "helper")},
+        set(),
+    ]

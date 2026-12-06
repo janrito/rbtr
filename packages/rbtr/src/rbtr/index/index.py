@@ -61,7 +61,6 @@ from rbtr.index.results import (
 from rbtr.index.store import Store
 from rbtr.index.writer import WriteSession
 from rbtr.languages.manager import get_manager
-from rbtr.languages.resolution import language_resolutions
 
 log = structlog.get_logger(__name__)
 
@@ -654,7 +653,7 @@ class Index:
             return QualifierRow.create_empty()
         # Registrations only: a read has no manifest text, so Go's `go.mod`
         # substitutions are not applied.
-        resolutions = language_resolutions(get_manager().registrations())
+        resolutions = get_manager().resolutions()
         files = validated_concat(
             self.read_each_file(within, SNAPSHOT_FILE_PATHS_SQL, {}), SnapshotFileRow
         )

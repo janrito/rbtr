@@ -35,13 +35,16 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import PurePosixPath
 
+import dataframely as dy
 import structlog
 from tree_sitter import Language
 
 from rbtr.config import config
+from rbtr.domain.edge_frames import LanguageResolutionRow
 from rbtr.errors import MissingLanguagePluginsError, RbtrError
 from rbtr.languages.plaintext import plaintext
 from rbtr.languages.registration import LanguageRegistration
+from rbtr.languages.resolution import language_resolutions
 
 log = structlog.get_logger(__name__)
 
@@ -71,6 +74,7 @@ class LanguageManager:
         self._filename_map: dict[str, str] = {}
         self._grammar_cache: dict[str, Language | None] = {}
         self._distributions: dict[str, tuple[str, str]] = {}
+        self._resolutions: dy.DataFrame[LanguageResolutionRow] | None = None
         self.collect_registrations()
 
     def collect_registrations(self) -> None:
@@ -101,6 +105,7 @@ class LanguageManager:
             msg = f"duplicate language id {registration.id!r}"
             raise RbtrError(msg)
         self._registrations[registration.id] = registration
+        self._resolutions = None
         for ext in registration.extensions:
             self._ext_map[ext] = registration.id
         for name in registration.filenames:
@@ -133,6 +138,7 @@ class LanguageManager:
             yield
         finally:
             self._registrations, self._ext_map, self._filename_map, self._grammar_cache = held
+            self._resolutions = None
 
     def detect_language(self, file_path: str) -> str | None:
         """Detect the language of a file from its extension or filename.
@@ -212,6 +218,12 @@ class LanguageManager:
     def registrations(self) -> list[LanguageRegistration]:
         """Every installed language's registration."""
         return list(self._registrations.values())
+
+    def resolutions(self) -> dy.DataFrame[LanguageResolutionRow]:
+        """Every held language's resolution, without manifests; built once until the languages change."""
+        if self._resolutions is None:
+            self._resolutions = language_resolutions(self.registrations())
+        return self._resolutions
 
     def all_language_ids(self) -> list[str]:
         """Return all registered language IDs."""
