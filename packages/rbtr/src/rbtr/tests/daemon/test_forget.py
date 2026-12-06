@@ -38,7 +38,9 @@ def test_forget_refuses_repo_watching_extra_refs(index: Index) -> None:
     with index.session(repo) as ws:
         ws.add_watched_refs(["HEAD", "main"])
 
-    with pytest.raises(RbtrError, match="HEAD"):
+    with pytest.raises(RbtrError, match="HEAD") as refused:
         ForgetHandler(index)(ForgetRequest(repo_path="/repo"))
+
+    assert refused.value.error_code == "invalid_request"
 
     assert index.find_repo("/repo") == repo  # untouched

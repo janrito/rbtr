@@ -96,6 +96,16 @@ class IndexMigratingError(RbtrError):
         super().__init__("This project's index file is waiting to be migrated; try again shortly.")
 
 
+class ForgetRefusedError(RbtrError):
+    """Raised when a forget names a repo that watches refs beyond HEAD.
+
+    The request is refused, not failed: dropping those refs first lets the
+    same forget succeed.
+    """
+
+    error_code: str = "invalid_request"
+
+
 class IndexLockedError(RbtrError):
     """Raised when another process holds DuckDB's write lock.
 

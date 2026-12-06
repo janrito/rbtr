@@ -78,7 +78,7 @@ from rbtr.domain.models import (
     SnapshotRange,
     SnapshotRef,
 )
-from rbtr.errors import RbtrError
+from rbtr.errors import ForgetRefusedError, RbtrError
 from rbtr.git import (
     HEAD_REF,
     names_for_commits,
@@ -675,7 +675,7 @@ class ForgetHandler:
         # e.g. an inline `--no-daemon` index — also qualifies).
         if set(self.index.watched_refs(target)) - {HEAD_REF}:
             msg = "refusing to forget a repo watching refs beyond HEAD; remove them first"
-            raise RbtrError(msg)
+            raise ForgetRefusedError(msg)
         if not request.dry_run:
             self.index.forget(target)
         return ForgetResponse(forgotten=[request.repo_path], dry_run=request.dry_run)
