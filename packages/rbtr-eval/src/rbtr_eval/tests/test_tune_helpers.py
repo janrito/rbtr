@@ -75,12 +75,7 @@ def deep_pool() -> tuple[dy.DataFrame[ScoredCandidate], dy.DataFrame[QueryMeta]]
     """
     target = {
         "query_idx": 0,
-        "file_paths": ["target.py"],
-        "scope": "",
-        "name": "fn",
-        "line_start": 1,
-        "line_end": 1,
-        "symbol_kind": "function",
+        "id": "target",
         "semantic": 0.1,
         "lexical": 0.1,
         "name_match": 0.1,
@@ -89,10 +84,7 @@ def deep_pool() -> tuple[dy.DataFrame[ScoredCandidate], dy.DataFrame[QueryMeta]]
         "importance": 1.0,
         "proximity": 1.0,
     }
-    decoys = [
-        {**target, "file_paths": [f"decoy{i}.py"], "name": f"decoy{i}", "semantic": 0.9}
-        for i in range(11)
-    ]
+    decoys = [{**target, "id": f"decoy{i}", "semantic": 0.9} for i in range(11)]
     candidates = pl.DataFrame([*decoys, target]).pipe(ScoredCandidate.validate, cast=True)
     meta = pl.DataFrame(
         [
@@ -102,12 +94,7 @@ def deep_pool() -> tuple[dy.DataFrame[ScoredCandidate], dy.DataFrame[QueryMeta]]
                 "language": "python",
                 "provenance": "name",
                 "query_kind": "identifier",
-                "file_path": "target.py",
-                "scope": "",
-                "name": "fn",
-                "line_start": 1,
-                "line_end": 1,
-                "symbol_kind": "function",
+                "id": "target",
             }
         ]
     ).pipe(QueryMeta.validate, cast=True)
@@ -149,7 +136,7 @@ def test_a_target_absent_from_the_pool_lowers_the_ceiling(
     blaming the ranking.
     """
     candidates, meta = deep_pool
-    without_target = candidates.filter(pl.col("name") != "fn").pipe(
+    without_target = candidates.filter(pl.col("id") != "target").pipe(
         ScoredCandidate.validate, cast=True
     )
 
@@ -186,41 +173,33 @@ def query_kind_rows() -> dy.DataFrame[QueryRow]:
     an identifier- and a code-shaped query carry provenances a
     provenance-based mapping would have labelled differently.
     """
-    base = {"slug": "r", "scope": "", "symbol_kind": "function", "language": "python"}
+    base = {"slug": "r", "symbol_kind": "function", "language": "python"}
     rows = [
         {
             **base,
-            "file_path": "a.py",
+            "id": "a",
             "name": "a",
-            "line_start": 1,
-            "line_end": 1,
             "provenance": "body",
             "text": "how does the config loader resolve paths",
         },
         {
             **base,
-            "file_path": "a.py",
+            "id": "a",
             "name": "a",
-            "line_start": 1,
-            "line_end": 1,
             "provenance": "docstring",
             "text": "how does the config loader resolve paths",
         },
         {
             **base,
-            "file_path": "b.py",
+            "id": "b",
             "name": "b",
-            "line_start": 1,
-            "line_end": 1,
             "provenance": "docstring",
             "text": "fuse_scores",
         },
         {
             **base,
-            "file_path": "c.py",
+            "id": "c",
             "name": "c",
-            "line_start": 1,
-            "line_end": 1,
             "provenance": "name",
             "text": "def fuse_scores(candidates, query, *, alpha):",
         },

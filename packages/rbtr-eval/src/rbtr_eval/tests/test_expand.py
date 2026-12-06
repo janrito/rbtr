@@ -77,11 +77,8 @@ def concept_query() -> dy.DataFrame[QueryRow]:
         [
             {
                 "slug": "test",
-                "file_path": "src/config.py",
-                "scope": "",
+                "id": "config",
                 "name": "load_config",
-                "line_start": 1,
-                "line_end": 1,
                 "symbol_kind": "function",
                 "language": "python",
                 "provenance": "docstring",
@@ -98,11 +95,8 @@ def mixed_queries() -> dy.DataFrame[QueryRow]:
         [
             {
                 "slug": "test",
-                "file_path": "src/config.py",
-                "scope": "",
+                "id": "config",
                 "name": "load_config",
-                "line_start": 1,
-                "line_end": 1,
                 "symbol_kind": "function",
                 "language": "python",
                 "provenance": "docstring",
@@ -110,11 +104,8 @@ def mixed_queries() -> dy.DataFrame[QueryRow]:
             },
             {
                 "slug": "test",
-                "file_path": "src/store.py",
-                "scope": "",
+                "id": "store",
                 "name": "get_chunks",
-                "line_start": 20,
-                "line_end": 20,
                 "symbol_kind": "function",
                 "language": "python",
                 "provenance": "body",
@@ -135,11 +126,8 @@ def many_queries() -> dy.DataFrame[QueryRow]:
         [
             {
                 "slug": "test",
-                "file_path": f"src/m{i}.py",
-                "scope": "",
+                "id": f"m{i}",
                 "name": f"symbol_{i % 40}",
-                "line_start": i + 1,
-                "line_end": i + 1,
                 "symbol_kind": "function",
                 "language": "python",
                 "provenance": "docstring",
@@ -156,8 +144,8 @@ def many_expansions(many_queries: dy.DataFrame[QueryRow]) -> dy.DataFrame[Expans
     return many_queries.select(
         *ExpansionRow.primary_key(),
         pl.lit("concept").alias("query_kind"),
-        pl.concat_list(pl.format("kw{}", "line_start")).alias("keywords"),
-        pl.concat_list(pl.format("var{}", "line_start")).alias("variants"),
+        pl.concat_list(pl.format("kw{}", "id")).alias("keywords"),
+        pl.concat_list(pl.format("var{}", "id")).alias("variants"),
     ).pipe(ExpansionRow.validate, cast=True)
 
 
@@ -203,11 +191,11 @@ def test_expand_mixed_queries(
     ExpansionRow.validate(result)
     assert result.height == 2
 
-    concept_row = result.filter(pl.col("name") == "load_config").row(0, named=True)
+    concept_row = result.filter(pl.col("id") == "config").row(0, named=True)
     assert len(concept_row["keywords"]) > 0
     assert len(concept_row["variants"]) > 0
 
-    code_row = result.filter(pl.col("name") == "get_chunks").row(0, named=True)
+    code_row = result.filter(pl.col("id") == "store").row(0, named=True)
     assert len(code_row["keywords"]) > 0
     assert len(code_row["variants"]) > 0
 
@@ -215,16 +203,17 @@ def test_expand_mixed_queries(
 def test_expansion_examples_join_queries_onto_expansions(
     concept_query: dy.DataFrame[QueryRow], expansion_model: FunctionModel
 ) -> None:
-    """The examples carry the query text joined from `QueryRow`.
+    """The examples carry the query name and text joined from `QueryRow`.
 
-    `ExpansionRow` does not hold `text`, so the examples join it back on
-    the target identity.  Asserting the text arrives proves the join
-    matched, rather than merely that it did not raise.
+    `ExpansionRow` holds neither, so the examples join them back on the
+    query's key.  Asserting they arrive proves the join matched, rather
+    than merely that it did not raise.
     """
     result = expand_queries(concept_query, model=expansion_model, concurrency=1)
 
     examples = expansion_examples(result, concept_query, per_kind=5, seed=42)
 
+    assert examples["name"].to_list() == ["load_config"]
     assert examples["text"].to_list() == ["how does configuration loading work"]
 
 

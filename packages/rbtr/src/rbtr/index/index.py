@@ -41,7 +41,6 @@ from rbtr.index.migrations import Migrate
 from rbtr.index.progress import ProgressCallback, _noop_progress
 from rbtr.index.results import (
     ChangedSymbolRow,
-    ChunkContentRow,
     ChunkPathResultRow,
     ChunkResultRow,
     EdgeResultRow,
@@ -493,38 +492,6 @@ class Index:
                 .pl()
                 .pipe(InboundRefResultRow.validate, cast=True)
             )
-
-    def chunk_contents(self, *, at: SnapshotRef) -> dy.DataFrame[ChunkContentRow]:
-        """Return all chunks at *at* as a content-only frame.
-
-        The frame is validated through `ChunkContentRow` and
-        contains identity columns (`file_path`, `scope`, `name`,
-        `line_start`, `line_end`, `kind`) plus `language` and
-        `content`.
-        """
-        params = {
-            "repo_id": at.repo.repo_id,
-            "snapshot_sha": at.snapshot_sha,
-            "file_path": None,
-            "kind": None,
-            "name": None,
-        }
-        return (
-            self._store.data(at.repo)
-            .sql(GET_CHUNKS_SQL, params=params)
-            .pl()
-            .select(
-                "file_path",
-                "scope",
-                "name",
-                "line_start",
-                "line_end",
-                "kind",
-                "language",
-                "content",
-            )
-            .pipe(ChunkContentRow.validate, cast=True)
-        )
 
     def edges(
         self,

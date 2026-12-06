@@ -32,15 +32,13 @@ from rbtr.cli.output import ProgressCallback, progress_reporter
 from rbtr.config import WeightTriple, config as rbtr_config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import SearchRequest, SearchResponse
-from rbtr.domain.models import ChunkKind, QueryKind
-from rbtr_eval.agg import Dimension, at_target_path, rank_by_score, search_metric_aggs
+from rbtr.domain.models import QueryKind
+from rbtr_eval.agg import Dimension, rank_by_score, search_metric_aggs
 from rbtr_eval.charts import render_vl_to_png
 from rbtr_eval.formatting import md_table
 from rbtr_eval.queries import load_all_queries, query_kind, sample_distribution, subsample
 from rbtr_eval.rbtr_cli import daemon_session
 from rbtr_eval.shared_schemas import (
-    IDENTITY_COLUMNS,
-    MATCH_COLUMNS,
     QueryMeta,
     QueryRow,
 )
@@ -63,20 +61,12 @@ class ScoredCandidate(dy.Schema):
     """One candidate per query, carrying all component scores.
 
     Produced by `tune._collect_scored_candidates`; consumed
-    by `tune._rescore_and_rank`.
-
-    `file_paths` holds every location the candidate's content sits at,
-    as the daemon returns it, so a target is reached when its path is
-    one of them.
+    by `tune._rescore_and_rank`.  `id` is the candidate's chunk, which
+    reaches the target when it is the query's.
     """
 
     query_idx = dy.UInt32()
-    file_paths = dy.List(dy.String())
-    scope = dy.String()
-    name = dy.String()
-    line_start = dy.UInt32()
-    line_end = dy.UInt32()
-    symbol_kind = dy.Enum(k.value for k in ChunkKind)
+    id = dy.String()
     semantic = dy.Float64()
     lexical = dy.Float64()
     name_match = dy.Float64()
@@ -219,12 +209,7 @@ def _collect_scored_candidates(
             rows.append(
                 {
                     "query_idx": idx,
-                    "file_paths": r.file_paths,
-                    "scope": r.scope,
-                    "name": r.name,
-                    "line_start": r.line_start,
-                    "line_end": r.line_end,
-                    "symbol_kind": r.kind.value,
+                    "id": r.id,
                     "semantic": signals.semantic,
                     "lexical": signals.lexical,
                     "name_match": signals.name_match,
@@ -249,7 +234,7 @@ def _collect_scored_candidates(
             "language",
             "provenance",
             query_kind(),
-            *IDENTITY_COLUMNS,
+            "id",
         )
         .pipe(QueryMeta.validate, cast=True)
     )
@@ -270,14 +255,8 @@ def pool_recall(
     for what it is: either the ranking is poor, or the answer was never
     in the pool to rank.
     """
-    in_pool = (
-        candidates.join(queries.select("query_idx", "file_path"), on="query_idx")
-        .filter(at_target_path())
-        .select("query_idx", *MATCH_COLUMNS)
-    )
-    return (
-        queries.join(in_pool, on=["query_idx", *MATCH_COLUMNS], how="semi").height / queries.height
-    )
+    in_pool = queries.join(candidates, on=["query_idx", "id"], how="semi")
+    return in_pool.height / queries.height
 
 
 def rescore_and_rank(
@@ -310,12 +289,10 @@ def rescore_and_rank(
         )
         .with_columns(rank_by_score("query_idx"))
         .filter(pl.col("rank") <= 10)
-        .join(queries.select("query_idx", "file_path"), on="query_idx")
-        .filter(at_target_path())
-        .select("query_idx", *MATCH_COLUMNS, "rank")
+        .select("query_idx", "id", "rank")
     )
     return (
-        queries.join(top, on=["query_idx", *MATCH_COLUMNS], how="left")
+        queries.join(top, on=["query_idx", "id"], how="left")
         .select("query_idx", "slug", "language", "provenance", "rank")
         .pipe(DetailedOutcome.validate, cast=True)
     )

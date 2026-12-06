@@ -1,7 +1,7 @@
 """Shared data builders and corpus fixtures for the rbtr-eval suite.
 
-`hit` / `outcome_row` assemble `SearchBatch` rows for the measure
-pipeline tests. They are called only from fixtures and case
+`outcome_row` assembles `SearchBatch` rows for the measure pipeline
+tests. They are called only from fixtures and case
 functions, never from test bodies.
 
 `chunk` builds one tokenised chunk for the tests that write index
@@ -33,55 +33,24 @@ from rbtr.tests.conftest import make_commit
 from rbtr_eval.shared_schemas import RepoHeader
 
 
-def hit(
-    file_path: str,
-    scope: str,
-    name: str,
-    line_start: int = 1,
-    line_end: int | None = None,
-    symbol_kind: str = "function",
-) -> dict[str, str | int | list[str]]:
-    """Build one hit-struct dict; keeps `SearchBatch` row literals readable.
-
-    A hit spans one line unless *line_end* says otherwise, which is what
-    a case needs when two chunks share a `line_start` and only the span
-    or the kind tells them apart.
-    """
-    return {
-        "file_paths": [file_path],
-        "scope": scope,
-        "name": name,
-        "line_start": line_start,
-        "line_end": line_start if line_end is None else line_end,
-        "symbol_kind": symbol_kind,
-    }
-
-
 def outcome_row(
     *,
     slug: str,
     target: str,
     latency_ms: float,
-    hits: list[dict[str, str | int | list[str]]],
-    file_path: str = "q.py",
-    line_start: int = 1,
-    line_end: int | None = None,
+    hits: list[str],
     language: str = "python",
     provenance: str = "docstring",
     symbol_kind: str = "function",
     arm: str = "none",
     query_kind: str = "concept",
-) -> dict[str, str | int | float | list[dict[str, str | int | list[str]]] | None]:
-    """Build one `SearchBatch` row; `target` is the target chunk's name."""
+) -> dict[str, str | float | list[str] | None]:
+    """Build one `SearchBatch` row; `target` and *hits* are chunk ids, best hit first."""
     return {
         "arm": arm,
         "slug": slug,
+        "id": target,
         "language": language,
-        "file_path": file_path,
-        "scope": "",
-        "name": target,
-        "line_start": line_start,
-        "line_end": line_start if line_end is None else line_end,
         "provenance": provenance,
         "symbol_kind": symbol_kind,
         "query_kind": query_kind,
@@ -108,9 +77,10 @@ def mixed_kind_repo(tmp_path: Path) -> pygit2.Repository:
 
     `guide.md` holds a fenced bash block whose one line is both a
     command and a trailing comment, so the index contains two anonymous
-    chunks sharing a location — the shape that collides when a target is
-    addressed by location alone.  `lib.py` carries a standalone comment,
-    the anonymous kind no named-symbol fixture reaches.
+    chunks sharing a location.  `widgets.js` is minified: two methods
+    named `write` sit on its one line, alike in everything a search hit
+    shows but their `id`.  `lib.py` carries a standalone comment, the
+    anonymous kind no named-symbol fixture reaches.
     """
     repo = pygit2.init_repository(str(tmp_path / "repo"), bare=False, initial_head="main")
     make_commit(
@@ -134,6 +104,7 @@ def connect(host):
     \"\"\"Open a connection to the given host.\"\"\"
     return os.environ.get(host)
 """,
+            "widgets.js": b"const a={write(){return 1}},b={write(){return 2}};\n",
             "pyproject.toml": b"""\
 [tool.ruff]
 line-length = 88

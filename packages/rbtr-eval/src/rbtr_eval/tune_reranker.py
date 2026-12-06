@@ -25,11 +25,9 @@ from pydantic import BaseModel, Field
 from rbtr.cli.output import ProgressCallback, progress_reporter
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import SearchRequest, SearchResponse
-from rbtr.domain.models import ChunkKind
 from rbtr_eval.agg import (
     Dimension,
     SearchMetrics,
-    at_target_path,
     rank_by_score,
     search_metric_aggs,
 )
@@ -37,8 +35,6 @@ from rbtr_eval.formatting import md_table
 from rbtr_eval.queries import load_all_queries, query_kind, sample_distribution, subsample
 from rbtr_eval.rbtr_cli import daemon_session
 from rbtr_eval.shared_schemas import (
-    IDENTITY_COLUMNS,
-    MATCH_COLUMNS,
     QueryMeta,
     QueryRow,
 )
@@ -53,12 +49,7 @@ class RerankerCandidate(dy.Schema):
 
     pool = dy.Int64(min=1)
     query_idx = dy.UInt32()
-    file_paths = dy.List(dy.String())
-    scope = dy.String()
-    name = dy.String()
-    line_start = dy.UInt32()
-    line_end = dy.UInt32()
-    symbol_kind = dy.Enum(k.value for k in ChunkKind)
+    id = dy.String()
     fusion = dy.Float64()
     reranker = dy.Float64()
     latency_ms = dy.Float64(min=0.0)
@@ -150,12 +141,7 @@ def _collect_candidates(
                     {
                         "pool": pool,
                         "query_idx": idx,
-                        "file_paths": r.file_paths,
-                        "scope": r.scope,
-                        "name": r.name,
-                        "line_start": r.line_start,
-                        "line_end": r.line_end,
-                        "symbol_kind": r.kind.value,
+                        "id": r.id,
                         "fusion": signals.fusion,
                         "reranker": signals.reranker,
                         "latency_ms": latency_ms,
@@ -178,7 +164,7 @@ def _collect_candidates(
             "language",
             "provenance",
             query_kind(),
-            *IDENTITY_COLUMNS,
+            "id",
         )
         .pipe(QueryMeta.validate, cast=True)
     )
@@ -210,12 +196,7 @@ def _rank_all_blends(
         )
         .with_columns(rank_by_score("pool", "blend_weight", "query_idx"))
         .filter(pl.col("rank") <= 10)
-        .join(
-            meta.select("query_idx", *IDENTITY_COLUMNS),
-            on=["query_idx", *MATCH_COLUMNS],
-            how="inner",
-        )
-        .filter(at_target_path())
+        .join(meta, on=["query_idx", "id"], how="semi")
         .group_by("pool", "blend_weight", "query_idx")
         .agg(pl.col("rank").min())
     )

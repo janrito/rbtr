@@ -20,7 +20,7 @@ import polars as pl
 
 from rbtr.errors import RbtrError
 from rbtr.index.classify import classify_query
-from rbtr_eval.shared_schemas import IDENTITY_COLUMNS, QueryRow
+from rbtr_eval.shared_schemas import QueryRow
 
 
 class ClassifiedQuery(QueryRow):
@@ -87,11 +87,10 @@ def subsample(
     cell defined by `strat_keys`. Cells with fewer
     rows keep everything.
 
-    Sorting spans the whole target identity so the order is total: two
-    chunks can share a location, and a tie there would leave the sample
-    order to chance.
+    Sorting spans the whole key so the order is total: a tie would
+    leave the sample order to chance.
     """
-    sort_keys = list(dict.fromkeys([*strat_keys, *IDENTITY_COLUMNS]))
+    sort_keys = list(dict.fromkeys([*strat_keys, *QueryRow.primary_key()]))
     return (
         queries.group_by(*strat_keys)
         .map_groups(

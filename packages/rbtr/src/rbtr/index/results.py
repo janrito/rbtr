@@ -199,30 +199,6 @@ class ChunkResultRow(_ChunkIdentity):
     embedding_state = dy.Enum(s.value for s in EmbeddingState)
 
 
-class ChunkContentRow(dy.Schema):
-    """A subset of chunk columns for content-only lookups.
-
-    `chunk_contents` returns this shape so callers that
-    only need identity + source text read fewer columns than
-    `ChunkResultRow`.
-
-    Addressing a chunk needs the whole span and the kind, not just
-    where it starts: a fenced shell line is a `doc_section` for the
-    command and a `comment` for the trailing comment, both anonymous
-    and both beginning on that line, and a SQL statement takes the name
-    of the CTE it selects from, which starts where it does.
-    """
-
-    file_path = dy.String(primary_key=True)
-    scope = dy.String(primary_key=True)
-    name = dy.String(primary_key=True)
-    line_start = dy.UInt32(primary_key=True)
-    line_end = dy.UInt32(primary_key=True)
-    kind = dy.Enum((k.value for k in ChunkKind), primary_key=True)
-    language = dy.String()
-    content = dy.String()
-
-
 class NameMatchRow(ChunkResultRow):
     """Columns projected by `search_by_name.sql`: a chunk and its match tier.
 

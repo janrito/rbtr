@@ -28,6 +28,7 @@ from rbtr.domain.models import ChunkKind, SnapshotRef
 from rbtr.git import normalise_repo_path
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
+from rbtr.index.refs import latest_refs
 from rbtr.tests.conftest import make_commit
 from rbtr_eval.paraphrase import (
     SymbolContext,
@@ -235,8 +236,8 @@ def test_paraphrase_symbols_produces_concept_rows(
     assert result.height == 1
     row = result.row(0, named=True)
     assert row["provenance"] == "concept"
+    assert row["id"] == queries["id"][0]
     assert row["name"] == queries["name"][0]
-    assert row["file_path"] == "lib.py"
 
 
 @parametrize_with_cases("queries", cases=".cases_paraphrase", has_tag="named")
@@ -322,22 +323,19 @@ def greet(name):
 
 def test_example_content_comes_from_the_sampled_repo(two_repos: Index) -> None:
     """Repos sharing a path each contribute their own source text."""
-    sampled = pl.DataFrame(
-        [
-            {
-                "slug": slug,
-                "file_path": "lib.py",
-                "scope": "",
-                "name": "greet",
-                "line_start": 1,
-                "line_end": 2,
-                "symbol_kind": "function",
-                "language": "python",
-                "provenance": "name",
-                "text": "greet someone",
-            }
-            for slug in ("alpha", "beta")
-        ]
+    sampled = pl.concat(
+        two_repos.chunks(at=ref)
+        .filter(pl.col("name") == "greet")
+        .select(
+            "id",
+            "name",
+            "language",
+            symbol_kind="kind",
+            slug=pl.lit(ref.repo.repo_path.rsplit("/", 1)[-1]),
+            provenance=pl.lit("name"),
+            text=pl.lit("greet someone"),
+        )
+        for ref in latest_refs(two_repos)
     ).pipe(QueryRow.validate, cast=True)
 
     joined = paraphrase_examples(two_repos, sampled).sort("slug")

@@ -47,7 +47,7 @@ from rbtr_eval.corpus import Corpus, corpus_refs
 from rbtr_eval.formatting import md_table
 from rbtr_eval.queries import load_all_queries
 from rbtr_eval.rbtr_cli import daemon_session
-from rbtr_eval.shared_schemas import IDENTITY_COLUMNS, ExpansionRow, QueryRow, RepoHeader
+from rbtr_eval.shared_schemas import ExpansionRow, QueryRow, RepoHeader
 
 
 class ArmKind(StrEnum):
@@ -68,48 +68,21 @@ class ArmKind(StrEnum):
     BOTH = "both"
 
 
-class Hit(dy.Schema):
-    """One search result the daemon returned for a query.
-
-    Nested as the struct inside `SearchBatch.hits`, one entry per
-    `ScoredResult`; the ranking pipeline in `measure` explodes the list
-    into per-hit rows and computes `rank` / `top_*` declaratively.
-    """
-
-    file_paths = dy.List(dy.String())
-    """Every location the hit's content sits at.
-
-    Identical content is one chunk, so a hit reaches the target file
-    when that file is one of these.
-    """
-    scope = dy.String()
-    name = dy.String()
-    line_start = dy.UInt32()
-    line_end = dy.UInt32()
-    symbol_kind = dy.Enum(k.value for k in ChunkKind)
-
-
 class SearchQuery(dy.Schema):
-    """Identity and classification of one measured query.
+    """The key and classification of one measured query.
 
-    The search is identified by `arm`, `slug`, the target
-    (`IDENTITY_COLUMNS`, under those same names) and `provenance`; `arm`
-    is the expansion configuration and `query_kind` the
-    `classify_query` shape.  `SearchBatch` and `SearchOutcome` extend
-    this with the raw hits and the scored rank, and a hit's own columns
-    carry a `hit_` prefix so the two never collide.
+    The search is identified by `arm`, `slug`, the target chunk `id`
+    and `provenance`; `arm` is the expansion configuration and
+    `query_kind` the `classify_query` shape.  `SearchBatch` and
+    `SearchOutcome` extend this with the raw hits and the scored rank.
     """
 
     arm = dy.String(primary_key=True)
     slug = dy.String(primary_key=True)
-    language = dy.String(primary_key=True)
-    file_path = dy.String(primary_key=True)
-    scope = dy.String(primary_key=True)
-    name = dy.String(primary_key=True)
-    line_start = dy.UInt32(primary_key=True)
-    line_end = dy.UInt32(primary_key=True)
-    symbol_kind = dy.Enum((k.value for k in ChunkKind), primary_key=True)
+    id = dy.String(primary_key=True)
     provenance = dy.String(primary_key=True)
+    language = dy.String()
+    symbol_kind = dy.Enum(k.value for k in ChunkKind)
     query_kind = dy.String()
     query_text = dy.String()
     latency_ms = dy.Float64(min=0.0)
@@ -118,27 +91,23 @@ class SearchQuery(dy.Schema):
 class SearchBatch(SearchQuery):
     """Raw output of `_run_searches` before `score_outcomes` runs.
 
-    `hits` carries the top-10 results from the daemon as a
-    list-of-struct; ranking turns this into `SearchOutcome` with
-    scalar `rank` / `top_*` columns.
+    `hits` carries the chunk ids of the top-10 results from the daemon,
+    best first; ranking turns this into `SearchOutcome` with a scalar
+    `rank`.
     """
 
-    hits = dy.List(dy.Struct(Hit.columns()))
+    hits = dy.List(dy.String())
     expansion_kind = dy.String(nullable=True)
     expansion_n_keywords = dy.UInt8(nullable=True)
     expansion_n_variants = dy.UInt8(nullable=True)
 
 
 class SearchOutcome(SearchQuery):
-    """One scored search: the rank the target landed at and the top-1
-    hit for diagnostics.  `rank` / `top_*` are null when the target
-    does not appear in the top 10.
+    """One scored search: the rank the target landed at, null when the
+    target does not appear in the top 10.
     """
 
     rank = dy.UInt8(nullable=True, min=1, max=10)
-    top_file = dy.String(nullable=True)
-    top_line = dy.UInt32(nullable=True)
-    top_name = dy.String(nullable=True)
     target_truncated = dy.Bool()
 
 
@@ -146,12 +115,7 @@ class TruncatedTarget(dy.Schema):
     """A chunk whose embedding input was truncated, keyed like a query's target."""
 
     slug = dy.String(primary_key=True)
-    file_path = dy.String(primary_key=True)
-    scope = dy.String(primary_key=True)
-    name = dy.String(primary_key=True)
-    line_start = dy.UInt32(primary_key=True)
-    line_end = dy.UInt32(primary_key=True)
-    symbol_kind = dy.Enum((k.value for k in ChunkKind), primary_key=True)
+    id = dy.String(primary_key=True)
 
 
 class LatencyMetrics(SearchMetrics):
@@ -217,8 +181,7 @@ def truncated_targets(index: Index, corpus: Corpus) -> dy.DataFrame[TruncatedTar
     )
     return (
         located.filter(pl.col("embedding_state") == EmbeddingState.TRUNCATED)
-        .rename({"kind": "symbol_kind"})
-        .select("slug", *IDENTITY_COLUMNS)
+        .select("slug", "id")
         .unique()
         .pipe(TruncatedTarget.validate, cast=True)
     )
@@ -278,7 +241,7 @@ def _run_searches(
     Each query is searched once per arm, the arm controlling
     which expansion channels (keywords / variants) are passed
     to the daemon.  Returns an un-scored outcome frame with a
-    `hits: list[struct]` column.  `score_outcomes` expands
+    `hits: list[str]` column.  `score_outcomes` expands
     that into typed `SearchOutcome` rows with declarative
     ranking.  Progress is reported via rbtr's shared
     `progress_reporter`; a live rich bar on interactive
@@ -308,27 +271,13 @@ def _run_searches(
                         "arm": arm.value,
                         "slug": query["slug"],
                         "language": query["language"],
-                        "file_path": query["file_path"],
-                        "scope": query["scope"],
-                        "name": query["name"],
-                        "line_start": query["line_start"],
-                        "line_end": query["line_end"],
+                        "id": query["id"],
                         "provenance": query["provenance"],
                         "symbol_kind": query["symbol_kind"],
                         "query_kind": query_kind,
                         "query_text": query["text"],
                         "latency_ms": latency_ms,
-                        "hits": [
-                            {
-                                "file_paths": h.file_paths,
-                                "scope": h.scope,
-                                "name": h.name,
-                                "line_start": h.line_start,
-                                "line_end": h.line_end,
-                                "symbol_kind": h.kind.value,
-                            }
-                            for h in resp.results
-                        ],
+                        "hits": [h.id for h in resp.results],
                         "expansion_kind": query_kind if expanded else None,
                         "expansion_n_keywords": len(kw or []) if expanded else None,
                         "expansion_n_variants": len(vr or []) if expanded else None,
@@ -346,60 +295,28 @@ def score_outcomes(
     batch: dy.DataFrame[SearchBatch],
     truncated: dy.DataFrame[TruncatedTarget],
 ) -> dy.DataFrame[SearchOutcome]:
-    """Expand raw hits into ranked + top-hit columns.
+    """Rank each search's target among its hits.
 
-    Explodes `hits`, numbers rows within each outcome via
-    `int_range().over(...)`, picks the rank of the matching
-    target (if any), and the top-1 hit for the misses
-    appendix.  Left-joins back so queries whose target never
-    appeared keep a null rank.  `target_truncated` holds whether the
-    target is one of *truncated*.
+    Explodes `hits`, numbers rows within each search via
+    `int_range().over(...)`, and keeps the position of the target's
+    `id`.  Left-joins back so queries whose target never appeared keep
+    a null rank.  `target_truncated` holds whether the target is one of
+    *truncated*.
     """
-    outcome_keys = ["arm", "slug", "language", *IDENTITY_COLUMNS, "provenance"]
-    exploded = (
-        batch.select(
-            *outcome_keys,
-            pl.col("hits"),
-        )
-        .explode("hits", empty_as_null=True)
-        .with_columns(
-            pl.col("hits").struct.unnest().name.prefix("hit_"),
-            pl.int_range(1, pl.len() + 1, dtype=pl.UInt8).over(outcome_keys).alias("hit_rank"),
-        )
-    )
-
+    keys = SearchQuery.primary_key()
     ranks = (
-        exploded.filter(
-            # A hit covers every path its content sits at, so the target
-            # file counts as found when it is one of them.
-            pl.col("hit_file_paths").list.contains(pl.col("file_path"))
-            & (pl.col("hit_scope") == pl.col("scope"))
-            & (pl.col("hit_name") == pl.col("name"))
-            & (pl.col("hit_line_start") == pl.col("line_start"))
-            # The span's end and the kind separate two chunks that begin
-            # on one line — without them a hit on the sibling scores as
-            # a hit on the target.
-            & (pl.col("hit_line_end") == pl.col("line_end"))
-            & (pl.col("hit_symbol_kind") == pl.col("symbol_kind"))
-        )
-        .group_by(outcome_keys)
-        .agg(pl.col("hit_rank").min().alias("rank"))
+        batch.select(*keys, "hits")
+        .explode("hits")
+        .with_columns(pl.int_range(1, pl.len() + 1, dtype=pl.UInt8).over(keys).alias("rank"))
+        .filter(pl.col("hits") == pl.col("id"))
+        .select(*keys, "rank")
     )
-
-    tops = exploded.filter(pl.col("hit_rank") == 1).select(
-        *outcome_keys,
-        pl.col("hit_file_paths").list.first().alias("top_file"),
-        pl.col("hit_line_start").alias("top_line"),
-        pl.col("hit_name").alias("top_name"),
-    )
-
     return (
         batch.drop("hits")
-        .join(ranks, on=outcome_keys, how="left")
-        .join(tops, on=outcome_keys, how="left")
+        .join(ranks, on=keys, how="left")
         .join(
             truncated.with_columns(pl.lit(True).alias("target_truncated")),
-            on=["slug", *IDENTITY_COLUMNS],
+            on=["slug", "id"],
             how="left",
         )
         .with_columns(pl.col("target_truncated").fill_null(False))

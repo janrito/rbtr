@@ -36,37 +36,25 @@ from rbtr_eval.measure import (
     truncated_targets,
 )
 from rbtr_eval.shared_schemas import RepoHeader
-from rbtr_eval.tests.conftest import hit, outcome_row
+from rbtr_eval.tests.conftest import outcome_row
 
 
 @parametrize_with_cases("batch", cases=".cases_pipeline", has_tag="scoring")
 def test_scoring_assigns_ranks(batch: dy.DataFrame[SearchBatch]) -> None:
-    """`score_outcomes` ranks each target and preserves every input row.
+    """`score_outcomes` ranks each target by its id and preserves every input row.
 
-    Covers hit position, line-based disambiguation, the null rank for a
-    missing target (with top-1 still populated), and the left-join shape
-    (every input row appears exactly once).
+    Covers hit position, a hit on another chunk ahead of the target, the
+    null rank for a missing target, and the left-join shape (every input
+    row appears exactly once).
     """
-    scored = score_outcomes(batch, TruncatedTarget.create_empty()).sort("name")
+    scored = score_outcomes(batch, TruncatedTarget.create_empty())
 
-    # Row preservation: every input row survives exactly once.
     assert scored.height == batch.height
-
-    # Rank per target: found → 1, foo → 2 (line-disambiguated), absent → null.
-    by_name = dict(zip(scored["name"], scored["rank"], strict=True))
-    assert by_name == {"found": 1, "foo": 2, "absent": None}
-
-    # Missing target keeps its top-1 fields populated.
-    absent = scored.filter(pl.col("name") == "absent").row(0, named=True)
-    assert absent["top_file"] == "a.py"
-    assert absent["top_name"] == "bar"
-
-    # Line disambiguation: the line-99 hit is top-1 even though the
-    # rank-2 match is at line 10.
-    foo = scored.filter(pl.col("name") == "foo").row(0, named=True)
-    assert foo["top_file"] == "q.py"
-    assert foo["top_line"] == 99
-    assert foo["top_name"] == "foo"
+    assert dict(zip(scored["id"], scored["rank"], strict=True)) == {
+        "foo": 2,
+        "absent": None,
+        "found": 1,
+    }
 
 
 @parametrize_with_cases("batch", cases=".cases_pipeline", has_tag="metrics")
@@ -139,45 +127,23 @@ def load():
     index.close()
 
 
-def test_truncation_marks_every_location_of_the_chunk(indexed_copy: Index) -> None:
-    """A truncated chunk is truncated wherever it is found.
-
-    The measure joins on the path the query names, so a query against
-    the vendored copy has to be marked from the same chunk row as one
-    against the original.
-    """
+def test_truncation_marks_the_truncated_chunk(indexed_copy: Index) -> None:
+    """A truncated chunk is marked once, however many paths hold it."""
+    corpus = corpus_refs(indexed_copy)
+    load = indexed_copy.chunks(at=corpus.refs[0]).filter(pl.col("name") == "load")["id"][0]
     batch = pl.DataFrame(
         [
-            outcome_row(
-                slug="alpha",
-                target="load",
-                latency_ms=1.0,
-                line_end=2,
-                hits=[hit("q.py", "", "load")],
-            ),
-            outcome_row(
-                slug="alpha",
-                target="load",
-                latency_ms=1.0,
-                file_path="vendor/q.py",
-                line_end=2,
-                hits=[hit("vendor/q.py", "", "load")],
-            ),
-            outcome_row(
-                slug="alpha", target="other", latency_ms=1.0, hits=[hit("z.py", "", "other")]
-            ),
+            outcome_row(slug="alpha", target=load, latency_ms=1.0, hits=[load]),
+            outcome_row(slug="alpha", target="other", latency_ms=1.0, hits=["other"]),
         ]
     ).pipe(SearchBatch.validate, cast=True)
 
-    truncated = truncated_targets(indexed_copy, corpus_refs(indexed_copy))
-    annotated = score_outcomes(batch, truncated).sort("file_path")
+    annotated = score_outcomes(batch, truncated_targets(indexed_copy, corpus))
 
-    marked = annotated.filter(pl.col("name") == "load")
-    assert marked["file_path"].to_list() == ["q.py", "vendor/q.py"]
-    assert marked["target_truncated"].to_list() == [True, True]
-
-    unmarked = annotated.filter(pl.col("name") == "other")
-    assert unmarked["target_truncated"].to_list() == [False]
+    assert dict(zip(annotated["id"], annotated["target_truncated"], strict=True)) == {
+        load: True,
+        "other": False,
+    }
 
 
 @parametrize_with_cases("batch", cases=".cases_pipeline", has_tag="kinds")

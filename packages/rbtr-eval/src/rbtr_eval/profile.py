@@ -28,7 +28,7 @@ from rbtr.domain.models import ChunkKind, QueryKind
 from rbtr_eval.formatting import heading_label, md_table
 from rbtr_eval.kinds import EXCLUDED_KINDS
 from rbtr_eval.queries import ClassifiedQuery, load_all_queries, query_kind
-from rbtr_eval.shared_schemas import IDENTITY_COLUMNS, QueryRow, RepoHeader
+from rbtr_eval.shared_schemas import QueryRow, RepoHeader
 
 
 class QueryCount(dy.Schema):
@@ -86,7 +86,7 @@ def examples(
         queries.group_by("provenance")
         .map_groups(lambda g: g.sample(min(len(g), per_provenance), seed=seed, shuffle=False))
         .with_columns(query_kind())
-        .sort("provenance", "query_kind", *IDENTITY_COLUMNS)
+        .sort("provenance", "query_kind", "slug", "id")
         .pipe(ClassifiedQuery.validate, cast=True)
     )
 

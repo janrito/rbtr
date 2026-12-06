@@ -87,8 +87,8 @@ def first_sentence(text: str) -> str | None:
 def symbol_queries(symbols: pl.DataFrame, slug: str) -> dy.DataFrame[QueryRow]:
     """The queries each of *symbols* yields: by its name, its body and its docstring.
 
-    *symbols* holds chunk rows (`file_path`, `scope`, `name`, `kind`,
-    `line_start`, `line_end`, `language`, `content`). A symbol with a
+    *symbols* holds one row per chunk (`id`, `scope`, `name`, `kind`,
+    `language`, `content`). A symbol with a
     name yields a `name` query, its scope-qualified name; one whose
     content opens with a usable sentence a `body` query; one with a doc
     comment a `docstring` query. Unnamed chunks (comments, raw slices,
@@ -138,8 +138,15 @@ def extract_queries(
     Returns `(queries_frame, n_measurable_chunks, dropped_languages)`,
     where `dropped_languages` lists the skipped languages and their
     chunk counts.
+
+    A chunk is counted once however many paths hold its content, as a
+    search returns it once.
     """
-    symbols = index.chunks(at=at).filter(~pl.col("kind").is_in(list(EXCLUDED_KINDS)))
+    symbols = (
+        index.chunks(at=at)
+        .filter(~pl.col("kind").is_in(list(EXCLUDED_KINDS)))
+        .unique("id", keep="first", maintain_order=True)
+    )
 
     lang_counts = symbols.group_by("language").len()
     dropped = (
