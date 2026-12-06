@@ -627,10 +627,53 @@ def fn():
         index.close()
 
 
-def test_a_project_file_from_2026_11_2_keeps_its_edges_keyed_by_one_fingerprint(
-    tmp_path: Path, git_repo: pygit2.Repository, repo_path: str
+@pytest.mark.parametrize(
+    ("stored", "older_edges"),
+    [
+        (
+            "2026.11.2",
+            """\
+CREATE TABLE older_edges (
+  repo_id INTEGER NOT NULL,
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  snapshot_sha TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT NOT NULL,
+  PRIMARY KEY (
+    repo_id, snapshot_sha, source_id, target_id, kind, source_path, target_path
+  )
+);
+INSERT INTO older_edges BY NAME
+SELECT repo_id, source_id, target_id, kind, snapshot_sha, source_path, target_path
+FROM edges;
+""",
+        ),
+        (
+            "2026.11.3",
+            """\
+CREATE TABLE older_edges (
+  edge_id UHUGEINT NOT NULL,
+  repo_id INTEGER NOT NULL,
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  snapshot_sha TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT NOT NULL,
+  PRIMARY KEY (edge_id)
+);
+INSERT INTO older_edges BY NAME SELECT id AS edge_id, * EXCLUDE (id) FROM edges;
+""",
+        ),
+    ],
+    ids=["keyed-by-seven-columns", "keyed-by-edge-id"],
+)
+def test_an_older_project_file_keeps_its_edges_keyed_by_one_fingerprint(
+    stored: str, older_edges: str, tmp_path: Path, git_repo: pygit2.Repository, repo_path: str
 ) -> None:
-    """From 2026.11.3 an edge's only key is `edge_id`: an older file, keyed by all seven columns, keeps every edge."""
+    """An edge's only key is `id`, a fingerprint of its columns: a file from before it keeps every edge."""
     path = tmp_path / "data" / "index.duckdb"
     files = {
         "m.py": b"""\
@@ -654,28 +697,12 @@ def run():
     assert not before.is_empty()
     (project_file,) = (tmp_path / "data" / "index").glob("*.duckdb")
     with duckdb.connect(str(project_file)) as con:
-        con.execute("""\
-CREATE TABLE seven_column_edges (
-  repo_id INTEGER NOT NULL,
-  source_id TEXT NOT NULL,
-  target_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  snapshot_sha TEXT NOT NULL,
-  source_path TEXT NOT NULL,
-  target_path TEXT NOT NULL,
-  PRIMARY KEY (
-    repo_id, snapshot_sha, source_id, target_id, kind, source_path, target_path
-  )
-);
-INSERT INTO seven_column_edges BY NAME
-SELECT repo_id, source_id, target_id, kind, snapshot_sha, source_path, target_path
-FROM edges;
-DROP TABLE edges;
-ALTER TABLE seven_column_edges RENAME TO edges;
-""")
+        con.execute(older_edges)
+        con.execute("DROP TABLE edges")
+        con.execute("ALTER TABLE older_edges RENAME TO edges")
     for file in (project_file, path):
         with duckdb.connect(str(file)) as con:
-            con.execute("UPDATE meta SET value = '2026.11.2' WHERE key = 'schema_version'")
+            con.execute("UPDATE meta SET value = $v WHERE key = 'schema_version'", {"v": stored})
 
     index = Index(path, writable=True)
     try:
@@ -686,7 +713,7 @@ ALTER TABLE seven_column_edges RENAME TO edges;
 SELECT constraint_column_names FROM duckdb_constraints()
 WHERE table_name = 'edges' AND constraint_type = 'PRIMARY KEY'
 """).fetchall()
-        assert keys == [(["edge_id"],)]
+        assert keys == [(["id"],)]
     finally:
         index.close()
 

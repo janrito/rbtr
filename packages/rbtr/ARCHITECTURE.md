@@ -1122,16 +1122,16 @@ the others are in each project's file:
 ![The index data model: the registry's meta, projects and repos, and a
 project file's tables, with the joins between them](docs/diagrams/data-model.png)
 
-| Table               | Natural key                                                                                                                                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `projects`          | `common_dir`, the git common directory, unique; `file` is unique too, so no two projects share a file                                                                                                                    |
-| `repos`             | `path`, unique and always canonical; `id` is a surrogate the other tables carry                                                                                                                                          |
-| `file_snapshots`    | `(repo_id, snapshot_sha, file_path)`                                                                                                                                                                                     |
-| `chunks`            | `(id)` = first 16 hex of `sha256(blob_sha:file_language:start_byte:end_byte)` — one span of a blob, shared across a project's checkouts and paths                                                                        |
-| `edges`             | `(edge_id)` = first 128 bits of `sha256` of `(repo_id, snapshot_sha, source_id, target_id, kind, source_path, target_path)`, the paths included: one import chunk imports a different sibling from each of its locations |
-| `indexed_snapshots` | `(repo_id, snapshot_sha)`                                                                                                                                                                                                |
-| `watched_refs`      | `(repo_id, ref)`                                                                                                                                                                                                         |
-| `meta`              | `(key)`                                                                                                                                                                                                                  |
+| Table               | Natural key                                                                                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projects`          | `common_dir`, the git common directory, unique; `file` is unique too, so no two projects share a file                                                                                                               |
+| `repos`             | `path`, unique and always canonical; `id` is a surrogate the other tables carry                                                                                                                                     |
+| `file_snapshots`    | `(repo_id, snapshot_sha, file_path)`                                                                                                                                                                                |
+| `chunks`            | `(id)` = first 16 hex of `sha256(blob_sha:file_language:start_byte:end_byte)` — one span of a blob, shared across a project's checkouts and paths                                                                   |
+| `edges`             | `(id)` = first 128 bits of `sha256` of `(repo_id, snapshot_sha, source_id, target_id, kind, source_path, target_path)`, the paths included: one import chunk imports a different sibling from each of its locations |
+| `indexed_snapshots` | `(repo_id, snapshot_sha)`                                                                                                                                                                                           |
+| `watched_refs`      | `(repo_id, ref)`                                                                                                                                                                                                    |
+| `meta`              | `(key)`                                                                                                                                                                                                             |
 
 Chunk ids are sha256, so Python and DuckDB compute the same value: Python as rows
 are staged, polars having no sha256, and migrations in SQL. [Tables](#tables)
@@ -1237,7 +1237,7 @@ names a join a read or write makes, which no table declares.
 
 | Column                                        | Type                | Key | Why                                                                                    |
 | --------------------------------------------- | ------------------- | --- | -------------------------------------------------------------------------------------- |
-| `edge_id`                                     | `UHUGEINT NOT NULL` | PK  | the first 128 bits of the sha256 of the seven columns below, computed by insert_edges  |
+| `id`                                          | `UHUGEINT NOT NULL` | PK  | the first 128 bits of the sha256 of the seven columns below, computed by insert_edges  |
 | `repo_id`                                     | `INTEGER NOT NULL`  |     | edges are per checkout                                                                 |
 | `snapshot_sha`                                | `TEXT NOT NULL`     |     | and per snapshot: a build replaces the edges of each snapshot whose chunks it changed  |
 | `source_id`                                   | `TEXT NOT NULL`     |     | the chunk that imports, calls, inherits or documents                                   |
@@ -1246,7 +1246,7 @@ names a join a read or write makes, which no table declares.
 | `source_path`                                 | `TEXT NOT NULL`     |     | a chunk shared by two paths resolves relative to each, so the path is part of the edge |
 | `target_path`                                 | `TEXT NOT NULL`     |     | the same for the target; read by get_edges and qualified-name lookup                   |
 | **Keys**                                      |                     |     |                                                                                        |
-| `PRIMARY KEY (edge_id)`                       |                     |     | one row per edge; insert_edges de-duplicates with ON CONFLICT DO NOTHING               |
+| `PRIMARY KEY (id)`                            |                     |     | one row per edge; insert_edges de-duplicates with ON CONFLICT DO NOTHING               |
 | **Joins**                                     |                     |     |                                                                                        |
 | `chunks ON source_id = id, ON target_id = id` |                     |     | inbound_refs names the referring chunk; inbound_degree counts a target's edges         |
 | `file_snapshots ON repo_id, snapshot_sha`     |                     |     | clean-up deletes the edges of a snapshot with no file list                             |
@@ -2929,7 +2929,7 @@ store inserts a project in the registry transaction that registers
 its first checkout, and deletes it in the one that forgets its last.
 
 **Edges are keyed by a fingerprint.** The database keeps one row per
-edge, through `edge_id`, the first 128 bits of the sha256 of its seven
+edge, through its `id`, the first 128 bits of the sha256 of its seven
 columns, as a chunk's id is a sha256 prefix of its location. A primary
 key is an ART index, and DuckDB removes a deleted row from it when the
 transaction commits, reading the key's columns back to do so. Keyed by

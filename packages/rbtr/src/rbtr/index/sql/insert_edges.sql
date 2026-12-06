@@ -1,7 +1,7 @@
 INSERT INTO edges
 SELECT
   -- The first 128 bits of the sha256 of the edge's seven columns, joined
-  -- by the unit separator; `2026.11.2__2026.11.3.sql` computes the same.
+  -- by the unit separator, as `2026.11.2__2026.11.3.sql` computed it.
   (
     '0x'
     || left(
@@ -19,7 +19,7 @@ SELECT
       ),
       32
     )
-  )::UHUGEINT AS edge_id,
+  )::UHUGEINT AS id,
   repo_id,
   source_id,
   target_id,
