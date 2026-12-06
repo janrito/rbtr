@@ -1,16 +1,16 @@
 """JSON language plugin.
 
-Splits JSON by top-level keys in the root object via a
-tree-sitter query, one config-key chunk per key. Non-object JSON
-(arrays, scalars) produces no structural chunks and falls through
-to plaintext.
+One config-key chunk per key, at every depth, each with an empty scope;
+a `$ref` or `extends` key is also an import. Syntax no key covers, such
+as the outer braces, is in fragments.
 
 Extracted chunks::
 
-    {                               → config_key "name", scope ""
-      "name": "my-project",         → config_key "version", scope ""
-      "version": "1.0.0",           → config_key "dependencies", scope ""
-      "dependencies": { ... }
+    {
+      "name": "my-project",         → config_key "name", scope ""
+      "dependencies": {             → config_key "dependencies", scope ""
+        "polars": "2.1"             → config_key "polars", scope ""
+      }
     }
 """
 
