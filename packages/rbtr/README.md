@@ -79,12 +79,11 @@ rbtr changed-symbols HEAD~3 HEAD
 List symbols in a file:
 
 ```text
-rbtr list-symbols src/rbtr/index/search.py
-    43-43    variable    log
-    44-86    function    _name_score_expr
-    95-127   function    _kind_boost_expr
-   298-380   function    fuse_scores
-   381-494   function    search
+rbtr list-symbols src/shop/orders.py
+     4-4     variable    TAX_RATE
+     7-19    class       Order
+    22-28    function    load_order
+    31-35    function    cancel_order
 ```
 
 ## Commands
@@ -207,6 +206,20 @@ Full source of a symbol by name.
 ```bash
 rbtr read-symbol fuse_scores
 ```
+
+The exact name wins. Only when nothing has it does rbtr try the name
+ignoring case, then names starting with it, then names containing it:
+
+```bash
+rbtr read-symbol fuse_scores     # exactly fuse_scores
+rbtr read-symbol FUSE_SCORES     # fuse_scores, ignoring case
+rbtr read-symbol fuse_sc         # names starting with fuse_sc
+rbtr read-symbol 'load%config'   # % stands for any run of characters
+```
+
+`_` stands for any one character, so `tally_votes` also finds a
+`tally-votes` when nothing is named exactly `tally_votes`. `find-refs`
+finds a symbol the same way.
 
 Qualify a name to pick one of several: by class, by module, or
 both, separating the parts with `::`, `.`, `#` or `/`:

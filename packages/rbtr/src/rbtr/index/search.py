@@ -21,7 +21,7 @@ import polars as pl
 import structlog
 
 from rbtr.config import WeightTriple, config
-from rbtr.domain.models import ChunkKind, QueryKind, ScoredChunk, ScoredChunks
+from rbtr.domain.models import ChunkKind, NameTier, QueryKind, ScoredChunk, ScoredChunks
 from rbtr.domain.tokenise import search_tokens
 from rbtr.index.classify import classify_query
 from rbtr.index.results import (
@@ -29,6 +29,7 @@ from rbtr.index.results import (
     EdgeResultRow,
     FusedRow,
     FusionInputRow,
+    best_name_match,
     reply_imports,
 )
 
@@ -41,46 +42,21 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 
-def _name_score_expr(query: str) -> pl.Expr:
-    """Score how well *query* matches each chunk name.
+def _name_score_expr() -> pl.Expr:
+    """A chunk's name signal, by how well the request names it (`name_tier`).
 
-    Operates on the `name` column, case-insensitive.  Checks
-    whole-query matching first (exact > prefix > substring),
-    then falls back to token-level matching: if every token in
-    the query appears in the name, scores 0.4.  This handles
-    multi-word concept queries like `"import edge"` matching
-    `"infer_import_edges"`.
-
-    Returns:
-        1.0  exact match,
-        0.8  prefix match,
-        0.5  substring match,
-        0.4  all query tokens found in name,
-        0.0  no match.
+    1.0 for an exact name, case aside; 0.8 a prefix; 0.5 a substring;
+    0.4 every word of the request in the name.
     """
-    query_lower = query.lower()
-    if not query_lower:
-        return pl.lit(0.0)
-
-    name_lower = pl.col("name").str.to_lowercase()
-
-    # Token-level: every query token must appear in name.
-    tokens = query_lower.split()
-    if len(tokens) > 1:
-        all_tokens_found = name_lower.str.contains(tokens[0], literal=True)
-        for token in tokens[1:]:
-            all_tokens_found = all_tokens_found & name_lower.str.contains(token, literal=True)
-    else:
-        all_tokens_found = pl.lit(False)
-
+    tier = pl.col("name_tier")
     return (
-        pl.when(name_lower == pl.lit(query_lower))
+        pl.when(tier <= NameTier.CASELESS)
         .then(1.0)
-        .when(name_lower.str.starts_with(query_lower))
+        .when(tier == NameTier.PREFIX)
         .then(0.8)
-        .when(name_lower.str.contains(query_lower, literal=True))
+        .when(tier == NameTier.SUBSTRING)
         .then(0.5)
-        .when(all_tokens_found)
+        .when(tier == NameTier.EVERY_WORD)
         .then(0.4)
         .otherwise(0.0)
     )
@@ -309,7 +285,6 @@ def _normalise_col(col: str) -> pl.Expr:
 
 def fuse_scores(
     scored: dy.DataFrame[FusionInputRow],
-    query: str,
     *,
     alpha: float,
     beta: float,
@@ -318,9 +293,9 @@ def fuse_scores(
 ) -> dy.DataFrame[FusedRow]:
     """Fuse three signal channels into a ranked result frame.
 
-    Receives a `FusionInputRow` frame.  Computes name match
-    scores, normalises all channels, applies kind boost and
-    file penalty, and returns the top-k `FusedRow` frame.
+    Receives a `FusionInputRow` frame.  Normalises all three
+    channels, applies kind boost and file penalty, and returns
+    the top-k `FusedRow` frame.
     """
     if scored.is_empty():
         return FusedRow.create_empty()
@@ -328,11 +303,6 @@ def fuse_scores(
     # From here on, `scored` gains computed columns beyond
     # FusionInputRow.  Work with pl.DataFrame internally.
     frame: pl.DataFrame = scored
-
-    # Name score
-    frame = frame.with_columns(
-        _name_score_expr(query).alias("name_match"),
-    )
 
     # Normalise all three channels at once
     frame = frame.with_columns(
@@ -554,20 +524,19 @@ def _retrieve(
     *,
     changed_files: set[str] | None = None,
 ) -> dy.DataFrame[FusionInputRow]:
-    """The candidates for *query* in the snapshots *refs* name, each scored on the keyword and meaning channels.
+    """The candidates for *query* in the snapshots *refs* name, each scored on every channel.
 
     A candidate is a chunk the name, keyword or meaning channel
-    gathered. Each carries its BM25 for *lex_query* (the query with any
-    expansion keywords) and its best cosine against *query_vecs*,
-    whichever channel gathered it; a score is 0 only where the chunk
-    lacks the signal. Each also carries its importance, and its
-    proximity to *changed_files* (1 without them). An empty
-    *query_vecs* searches without meaning.
+    gathered. Each carries its name score for *query*, its BM25 for
+    *lex_query* (the query with any expansion keywords) and its best
+    cosine against *query_vecs*, whichever channel gathered it; a score
+    is 0 only where the chunk lacks the signal. Each also carries its
+    importance, and its proximity to *changed_files* (1 without them).
+    An empty *query_vecs* searches without meaning.
     """
-    # The name channel, shared with read-symbol and find-refs, then one read
-    # that gathers the other channels' candidates and scores every
-    # candidate on every channel.
-    named = index.name_matches(query, within=refs)["id"].unique().to_list()
+    # The name channel's candidates are the chunks read-symbol would return.
+    tiers = index.name_tiers(query, within=refs)
+    named = tiers.filter(best_name_match())["id"].unique().to_list()
     candidates = index.search_candidates(
         lex_query,
         query_vecs,
@@ -577,9 +546,16 @@ def _retrieve(
         semantic_n=config.retrieval_candidates_semantic,
         edge_weights=config.edge_weights,
     )
-    scored = candidates.with_columns(
+    # Every candidate's name score, from its best tier at any path.
+    name_match = (
+        tiers.group_by("id")
+        .agg(pl.col("name_tier").min())
+        .select("id", name_match=_name_score_expr())
+    )
+    scored = candidates.join(name_match, on="id", how="left").with_columns(
         pl.col("lexical").fill_null(0.0),
         pl.col("semantic").fill_null(0.0),
+        pl.col("name_match").fill_null(0.0),
         _importance_expr().alias("importance"),
     )
 
@@ -681,7 +657,6 @@ def search(
     fuse_top_k = max(pool, top_k) if reranker is not None else top_k
     frame = fuse_scores(
         candidates,
-        query,
         alpha=alpha,
         beta=beta,
         gamma=gamma,

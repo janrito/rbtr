@@ -83,6 +83,9 @@ def fuse():
         ("fuse_", {"fuse_scores"}),
         # Tier 4: substring (no higher tier matches "unk")
         ("unk", {"Chunk", "make_chunk", "_CHUNK_SQL"}),
+        # `_` stands for one character, `%` for any run
+        ("fuse_score_", {"fuse_scores"}),
+        ("fuse%res", {"fuse_scores"}),
     ],
     ids=[
         "exact-Chunk",
@@ -92,6 +95,8 @@ def fuse():
         "iexact-FUSE_SCORES",
         "prefix-fuse_",
         "substring-unk",
+        "underscore-wildcard",
+        "percent-wildcard",
     ],
 )
 def test_name_matches_tiering(
@@ -202,6 +207,24 @@ def test_qualifier_separators_decide_what_qualifies(
     monkeypatch.setattr(config, "qualifier_separators", separators)
     found = module_index.name_matches(pattern, within=[qualified_ref])
     assert set(found.select("scope", "name").iter_rows()) == expected
+
+
+@pytest.mark.parametrize(
+    ("request_text", "expected"),
+    [
+        ("chunk", {"Chunk": 2, "make_chunk": 4, "_CHUNK_SQL": 4}),
+        ("fuse", {"fuse": 1, "fuse_scores": 3}),
+        ("make chunk", {"make_chunk": 5}),
+    ],
+    ids=["every-match-with-its-tier", "not-only-the-best", "every-word-in-the-name"],
+)
+def test_name_tiers_rank_every_chunk_the_request_names(
+    module_index: Index, name_ref: SnapshotRef, request_text: str, expected: dict[str, int]
+) -> None:
+    tiers = module_index.name_tiers(request_text, within=[name_ref])
+
+    named = tiers.join(module_index.chunks(at=name_ref).select("id", "name").unique(), on="id")
+    assert dict(named.select("name", "name_tier").iter_rows()) == expected
 
 
 @pytest.fixture(scope="module")

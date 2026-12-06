@@ -57,6 +57,7 @@ def fused(scenario: FuseScenario) -> tuple[FuseScenario, list[ScoredChunk]]:
             "embedding_state": ["none"] * n,
             "lexical": [scenario.lexical.get(cid, 0.0) for cid in ids],
             "semantic": [scenario.semantic.get(cid, 0.0) for cid in ids],
+            "name_match": [scenario.name_match.get(cid, 0.0) for cid in ids],
             "importance": [1.0] * n,
             "proximity": [1.0] * n,
         },
@@ -66,7 +67,6 @@ def fused(scenario: FuseScenario) -> tuple[FuseScenario, list[ScoredChunk]]:
     validated = FusionInputRow.validate(candidates, cast=True)
     frame = fuse_scores(
         validated,
-        query=scenario.query,
         alpha=scenario.alpha
         if scenario.alpha is not None
         else config.search_weights[QueryKind.IDENTIFIER].alpha,

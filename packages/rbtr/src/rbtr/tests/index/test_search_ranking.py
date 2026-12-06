@@ -12,13 +12,16 @@ file-category penalty, and importance.
 
 from __future__ import annotations
 
+import pygit2
 import pytest
 
-from rbtr.domain.models import ScoredChunk
+from rbtr.domain.models import ScoredChunk, SnapshotRef
+from rbtr.index.build import build_index
 from rbtr.index.index import Index
 from rbtr.index.reranker import Reranker
 from rbtr.index.search import search
 
+from ..conftest import make_commit
 from .asserts import assert_outranks, assert_ranked_within
 
 
@@ -81,6 +84,55 @@ def test_exact_name_match_ranks_first(ranking_index: Index, ranking_commit: str)
 
     assert len(results) >= 1
     assert results[0].name == "start_server"
+
+
+@pytest.fixture
+def shop_ref(index: Index, git_repo: pygit2.Repository, repo_path: str) -> SnapshotRef:
+    """`Order` and `Cart`, each with a `save` method."""
+    order = b"""\
+class Order:
+    def save(self):
+        return self.store.put(self)
+
+    def cancel(self):
+        self.save()
+"""
+    cart = b"""\
+class Cart:
+    def save(self):
+        return self.store.put(self)
+"""
+    sha = str(
+        make_commit(git_repo, {"shop/order.py": order, "shop/cart.py": cart}, ref="refs/heads/shop")
+    )
+    build_index(repo_path, sha, index)
+    return index.register(repo_path).at(sha)
+
+
+def test_a_qualified_name_ranks_its_member_above_its_class(
+    index: Index, shop_ref: SnapshotRef
+) -> None:
+    """`Order.save` names the method `save` in `Order`, so it outranks the class and `Cart.save`."""
+    results = search(index, "Order.save", within=[shop_ref], top_k=10)
+
+    assert [(r.scope, r.name) for r in results][:1] == [("Order", "save")]
+
+
+def test_a_name_holding_every_word_of_a_request_scores_as_a_name(
+    ranking_index: Index, ranking_commit: str
+) -> None:
+    """`load config` names `load_config`, which holds both words, and not `AppConfig`, which holds one."""
+    [repo] = ranking_index.repos()
+    results = search(
+        ranking_index,
+        "load config",
+        within=[repo.at(ranking_commit)],
+        top_k=10,
+    )
+
+    name_match = {r.name: r.name_match for r in results}
+    assert name_match["load_config"] == 1.0
+    assert name_match["AppConfig"] == 0.0
 
 
 def test_class_name_query_finds_definition(ranking_index: Index, ranking_commit: str) -> None:

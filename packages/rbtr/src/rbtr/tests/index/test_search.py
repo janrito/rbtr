@@ -14,46 +14,7 @@ from rbtr.index.search import (
     _file_category_penalty_expr,
     _importance_expr,
     _kind_boost_expr,
-    _name_score_expr,
 )
-
-
-@pytest.mark.parametrize(
-    ("query", "name", "expected"),
-    [
-        # Exact match (case-insensitive).
-        ("IndexStore", "IndexStore", 1.0),
-        ("indexstore", "IndexStore", 1.0),
-        ("INDEXSTORE", "IndexStore", 1.0),
-        # Prefix match.
-        ("Index", "IndexStore", 0.8),
-        ("index", "IndexStore", 0.8),
-        # Substring match.
-        ("Store", "IndexStore", 0.5),
-        ("store", "IndexStore", 0.5),
-        # No match.
-        ("xyz", "IndexStore", 0.0),
-        ("store", "insert_chunks", 0.0),
-        # Single character.
-        ("I", "IndexStore", 0.8),
-        ("e", "IndexStore", 0.5),  # 'e' is a substring of 'indexstore'
-        # Token-level match: every query token is a substring of name.
-        ("import edge", "infer_import_edges", 0.4),
-        ("import edges", "infer_import_edges", 0.4),
-        ("deep merge", "_deep_merge", 0.4),
-        ("build model", "build_model", 0.4),  # token-level (space ≠ underscore)
-        # Token-level: partial token match → 0.0.
-        ("store chunk", "insert_chunks", 0.0),  # 'store' not in 'insert_chunks'
-        ("import xyz", "infer_import_edges", 0.0),
-        ("foo edge", "infer_import_edges", 0.0),
-        # Single-word queries: substring check, not token-level.
-        ("import", "infer_import_edges", 0.5),  # 'import' is a substring
-    ],
-    ids=lambda v: str(v)[:30],
-)
-def test_name_score_expr(query: str, name: str, expected: float) -> None:
-    result = pl.DataFrame({"name": [name]}).select(_name_score_expr(query).alias("score")).item()
-    assert result == pytest.approx(expected)
 
 
 @pytest.mark.parametrize(

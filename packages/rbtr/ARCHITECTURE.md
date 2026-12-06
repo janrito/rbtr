@@ -1660,7 +1660,8 @@ every project file at once, then merge, fuse and rerank](docs/diagrams/search-fl
 
 Three channels fused into one ranked list:
 
-- **Name matching** — case-insensitive substring matching.
+- **Name matching** — how well the query names each chunk, by the
+  tiers of [Symbol name resolution](#symbol-name-resolution).
 - **BM25 keyword search** — DuckDB FTS over code-aware
   tokenised content.
 - **Semantic similarity** — exact cosine between query and
@@ -1840,28 +1841,35 @@ stored (repo-relative) chunk paths.
 
 ### Symbol name resolution
 
-`read-symbol` and `find-refs` turn a name into chunks through
-`Index.name_matches`, as does search's name-match channel. A
-name matches by tier (exact, case-insensitive, prefix,
-substring), and only the best tier any file found is kept. A
-declaration of several names is one chunk named `low, high`, so
-`high` finds it within the name, and only where nothing matches
-`high` better in the snapshot.
+`read-symbol`, `find-refs` and search share one rule for how well a
+request names a chunk. From best to worst: the exact name, the name
+ignoring case, a name starting with the request, a name containing it,
+and, for a request of two or more words, a name containing every word.
+In a request, `_` stands for any one character and `%` for any run of
+characters.
+
+The callers keep different parts of the answer. `read-symbol` and
+`find-refs` return only the best tier any file reached, and never the
+every-word tier: a lookup by name does not guess. Search takes those
+same chunks as its name channel's candidates, and scores every
+candidate by its own tier, so a name that only starts with the request
+still counts for something.
+
+A declaration of several names is one chunk named `low, high`, so
+`high` finds it by containing it, and only where nothing matches `high`
+better.
 
 A qualified name is written in the canonical form a scope is
 stored in, `Outer::Inner::name` (`compose_scope`), or with any
 separator in `config.qualifier_separators` (`.`, `#`, `/` by
-default), which `name_matches` reads as `::`. Its last part
-matches by the same tiers; the parts before it say where the
-symbol is, as rows of the `_qualifiers` view that
-`search_by_name.sql` joins:
+default), each read as `::`. Its last part matches by the same tiers;
+the parts before it say where the symbol may be:
 
 - read whole as a scope, the symbol's scope must end with it
   (`EngineArgs.add_cli_args`, `Inner.m` for `Outer::Inner`);
 - its leading parts may name a module, resolved as an import
-  would be (`module_files` in `rbtr.domain.resolution`, for each
-  language in the snapshot: source roots, `index_files`,
-  `path_substitutions`, a path suffix of two or more parts);
+  would be (for each language in the snapshot: source roots, index
+  files, path substitutions, a path suffix of two or more parts);
   the symbol must then be in a file they name, with the
   remaining parts as its exact scope
   (`vllm.engine.arg_utils.EngineArgs.add_cli_args`,
@@ -1877,8 +1885,8 @@ Module resolution reuses import resolution, so a qualified
 name reaches a module exactly when an import of it would.
 
 A class the qualifier places also places the scope of each of its
-bases, found by a recursive query over `inherits` edges
-(`qualifier_bases.sql`), so `Order.check`, where only `Base` defines
+bases, followed through `inherits` edges in the same query, so
+`Order.check`, where only `Base` defines
 `check`, reaches `Base.check`. Every matching member up the chain is
 returned: `Special.save`, where `Order` overrides `Base.save`, gives
 both. The member order is applied to calls only.

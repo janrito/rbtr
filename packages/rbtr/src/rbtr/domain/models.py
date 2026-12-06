@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -193,6 +193,16 @@ class ImportMeta(BaseModel):
     resolver uses `import_targets`."""
     bindings: list[Binding] = Field(default_factory=list)
     """Every name it binds in the importing file; empty when its language records none."""
+
+
+class NameTier(IntEnum):
+    """How well a request names a chunk; the lower, the better."""
+
+    EXACT = 1
+    CASELESS = 2
+    PREFIX = 3
+    SUBSTRING = 4
+    EVERY_WORD = 5
 
 
 class Lookup(StrEnum):

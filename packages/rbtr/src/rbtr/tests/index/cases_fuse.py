@@ -23,7 +23,7 @@ class FuseScenario:
     chunks: list[ChunkSpec] = field(default_factory=list)
     lexical: dict[str, float] = field(default_factory=dict)
     semantic: dict[str, float] = field(default_factory=dict)
-    query: str = ""
+    name_match: dict[str, float] = field(default_factory=dict)
     alpha: float | None = None
     beta: float | None = None
     gamma: float | None = None
@@ -76,8 +76,7 @@ def case_lexical_only_ranks_higher_score_first() -> FuseScenario:
 def case_exact_name_match_beats_higher_lexical() -> FuseScenario:
     """Name score resolves a tie the lexical channel is losing.
 
-    query="IndexStore" gives an exact name match (1.0) for "def"
-    and no match (0.0) for "test_search".
+    "def" scores an exact name match (1.0), "test_search" none.
     """
     return FuseScenario(
         chunks=[
@@ -85,7 +84,7 @@ def case_exact_name_match_beats_higher_lexical() -> FuseScenario:
             ChunkSpec(id="test", name="test_search", file_path="tests/test_store.py"),
         ],
         lexical={"def": 1.0, "test": 10.0},
-        query="IndexStore",
+        name_match={"def": 1.0},
         expected_top="def",
     )
 
@@ -119,9 +118,8 @@ def case_tied_scores_rank_by_id() -> FuseScenario:
 def case_source_outranks_test_via_file_penalty() -> FuseScenario:
     """Source beats test despite 44x more mentions.
 
-    query="build_index" gives exact match (1.0) for src and
-    substring match (0.5) for "test_build_index", reinforcing
-    the file penalty.
+    "src" scores an exact name match (1.0) and "tst" a substring
+    match (0.5), reinforcing the file penalty.
     """
     return FuseScenario(
         chunks=[
@@ -133,7 +131,7 @@ def case_source_outranks_test_via_file_penalty() -> FuseScenario:
             ),
         ],
         lexical={"src": 1.0, "tst": 44.0},
-        query="build_index",
+        name_match={"src": 1.0, "tst": 0.5},
         expected_top="src",
     )
 

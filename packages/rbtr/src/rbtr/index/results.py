@@ -22,6 +22,7 @@ from rbtr.domain.models import (
     ChunkKind,
     EdgeKind,
     EmbeddingState,
+    NameTier,
     Repo,
     SnapshotCounts,
     SnapshotRef,
@@ -81,18 +82,19 @@ class FilePathRow(dy.Schema):
     file_path = dy.String(nullable=False)
 
 
-class QualifierRow(dy.Schema):
-    """Backs the cursor-registered `_qualifiers` view: where a qualified name may point.
+class NameReadingRow(dy.Schema):
+    """Backs the cursor-registered `_readings` view: one reading of a requested name.
 
-    Not an insert target: `search_by_name.sql` admits a chunk when one
-    row does.  A row with no file asks that the chunk's scope end with
-    `scope`; a row with a file (in `repo_id`) asks that the chunk be in
-    that file with exactly `scope`.
+    Not an insert target: `name_tiers.sql` matches `needle` against chunk
+    names.  A row with no scope admits a chunk anywhere; one with a scope
+    and no file, a chunk whose scope ends with `scope`; one with a file (in
+    `repo_id`), a chunk in that file with exactly `scope`.
     """
 
+    needle = dy.String(nullable=False)
     repo_id = dy.Int32(nullable=True)
     file_path = dy.String(nullable=True)
-    scope = dy.String(nullable=False)
+    scope = dy.String(nullable=True)
 
 
 class SnapshotFileRow(dy.Schema):
@@ -140,6 +142,7 @@ class _SignalColumns(dy.Schema):
 
     lexical = dy.Float64(nullable=False)
     semantic = dy.Float64(nullable=False)
+    name_match = dy.Float64(nullable=False)
     importance = dy.Float64(nullable=False)
     proximity = dy.Float64(nullable=False)
 
@@ -199,14 +202,16 @@ class ChunkResultRow(_ChunkIdentity):
     embedding_state = dy.Enum(s.value for s in EmbeddingState)
 
 
-class NameMatchRow(ChunkResultRow):
-    """Columns projected by `search_by_name.sql`: a chunk and its match tier.
+class NameTierRow(dy.Schema):
+    """Projected by `name_tiers.sql`: how well a request names a chunk at a path.
 
-    `match_tier` ranks how the name matched, 1 (exact) to 4 (substring);
-    each file returns its best tier only.
+    Also backs the `_chunk_paths` view `get_chunks_at_paths.sql` reads.
     """
 
-    match_tier = dy.Int32(nullable=False)
+    id = dy.String(primary_key=True)
+    repo_id = dy.Int32(primary_key=True)
+    file_path = dy.String(primary_key=True)
+    name_tier = dy.Int32(nullable=False, min=NameTier.EXACT, max=NameTier.EVERY_WORD)
 
 
 class ScoredChunkResultRow(ChunkResultRow):
@@ -302,7 +307,6 @@ class FusedRow(_ChunkIdentity, _SignalColumns):
     repo_id = dy.Int32(nullable=False)
     embedding_state = dy.Enum(s.value for s in EmbeddingState)
     score = dy.Float64(nullable=False)
-    name_match = dy.Float64(nullable=False)
     kind_boost = dy.Float64(nullable=False)
     file_penalty = dy.Float64(nullable=False)
     fusion = dy.Float64(nullable=False)
@@ -332,6 +336,26 @@ def chunk_ids_view(chunk_ids: list[str]) -> dy.DataFrame[ChunkIdRow]:
     """Build the `_chunk_ids` join view from a page of chunk ids."""
     frame = pl.DataFrame({"id": chunk_ids}, schema={"id": pl.String})
     return ChunkIdRow.validate(frame, cast=True)
+
+
+def best_name_match() -> pl.Expr:
+    """Whether a `NameTierRow` is among the chunks a lookup by name returns.
+
+    Those of the best tier any row has, the every-word tier aside: a
+    lookup by name does not guess.
+    """
+    tier = pl.col("name_tier")
+    return tier == tier.filter(tier < NameTier.EVERY_WORD).min()
+
+
+def edge_weights_view(edge_weights: Mapping[EdgeKind, float]) -> dy.DataFrame[EdgeWeightRow]:
+    """Build the `_edge_weights` join view: each edge kind's weight, 1 for a kind not given."""
+    return pl.DataFrame(
+        {
+            "kind": [kind.value for kind in EdgeKind],
+            "weight": [edge_weights.get(kind, 1.0) for kind in EdgeKind],
+        }
+    ).pipe(EdgeWeightRow.validate, cast=True)
 
 
 def reply_imports() -> pl.Expr:

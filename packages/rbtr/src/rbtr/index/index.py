@@ -18,7 +18,14 @@ import structlog
 
 from rbtr.config import config
 from rbtr.domain.edge_frames import ModuleFileRow, ModulePathRow
-from rbtr.domain.identity import SCOPE_SEPARATOR
+from rbtr.domain.identity import (
+    final_name,
+    qualifier_scope,
+    qualifier_splits,
+    request_parts,
+    split_module,
+    split_scope,
+)
 from rbtr.domain.models import (
     ChunkKind,
     ChunkSplit,
@@ -45,16 +52,17 @@ from rbtr.index.results import (
     ChunkPathResultRow,
     ChunkResultRow,
     EdgeResultRow,
-    EdgeWeightRow,
     FileCandidateRow,
     InboundRefResultRow,
     IndexedSnapshotRow,
-    NameMatchRow,
-    QualifierRow,
+    NameReadingRow,
+    NameTierRow,
     ScoredChunkResultRow,
     SnapshotCountsRow,
     SnapshotFileRow,
+    best_name_match,
     chunk_ids_view,
+    edge_weights_view,
     file_paths_view,
     frame_to_snapshot_counts,
     snapshot_refs_view,
@@ -71,12 +79,12 @@ GET_CHUNKS_SQL = load_sql("get_chunks.sql")
 GET_EDGES_SQL = load_sql("get_edges.sql")
 INBOUND_REFS_SQL = load_sql("inbound_refs.sql")
 CHANGED_SYMBOLS_SQL = load_sql("changed_symbols.sql")
-SEARCH_BY_NAME_SQL = load_sql("search_by_name.sql")
+NAME_TIERS_SQL = load_sql("name_tiers.sql")
+GET_CHUNKS_AT_PATHS_SQL = load_sql("get_chunks_at_paths.sql")
 SEARCH_FULLTEXT_SQL = load_sql("search_fulltext.sql")
 SEARCH_CANDIDATES_SQL = load_sql("search_candidates.sql")
 COUNT_ORPHAN_CHUNKS_SQL = load_sql("count_orphan_chunks.sql")
 COUNT_GC_CHUNK_SPLIT_SQL = load_sql("count_gc_chunk_split.sql")
-QUALIFIER_BASES_SQL = load_sql("qualifier_bases.sql")
 GET_CHUNK_PATHS_SQL = load_sql("get_chunk_paths.sql")
 CHUNK_COUNTS_BY_SNAPSHOT_SQL = load_sql("chunk_counts_by_snapshot.sql")
 DISTINCT_CHUNK_LANGUAGES_SQL = load_sql("distinct_chunk_languages.sql")
@@ -551,116 +559,106 @@ class Index:
     def name_matches(
         self, pattern: str, *, within: list[SnapshotRef]
     ) -> dy.DataFrame[ChunkResultRow]:
-        """Return name-matched chunks as a validated frame.
+        """The chunks *pattern* names best, as `name_tiers` ranks them, at each path.
 
-        Resolution is tiered: exact → case-insensitive exact →
-        prefix → substring.  Only the best tier that has matches
-        is returned, across every file *within* spans.
-
-        A qualified *pattern* (`Foo::bar`, or any separator in
-        `config.qualifier_separators`: `Foo.bar`, `mod.Foo.bar`) also
-        matches its last part, by the same tiers, where the rest
-        places it (`_qualifiers`).  The whole *pattern* still matches
-        as a literal name, so a name holding a separator resolves.
+        Only the best tier any file *within* spans has is returned, and
+        never the every-word tier: a lookup by name does not guess.
         """
-        canonical = pattern
-        for separator in config.qualifier_separators:
-            canonical = canonical.replace(separator, SCOPE_SEPARATOR)
-        *qualifier, name = [part for part in canonical.split(SCOPE_SEPARATOR) if part] or [pattern]
-        qualifiers = self.qualifier_places(qualifier, within)
-        params = {"literal": pattern, "name": name, "qualified": bool(qualifier)}
-        frames = self.read_each_file(within, SEARCH_BY_NAME_SQL, params, _qualifiers=qualifiers)
-        if not frames:
+        best = self.name_tiers(pattern, within=within).filter(best_name_match())
+        if best.is_empty():
             return ChunkResultRow.create_empty()
-        matches = pl.concat(frames).pipe(NameMatchRow.validate, cast=True)
+        frames = self.read_each_file(within, GET_CHUNKS_AT_PATHS_SQL, {}, _chunk_paths=best)
         return (
-            matches.filter(pl.col("match_tier") == pl.col("match_tier").min())
-            .drop("match_tier")
+            pl.concat(frames)
             .sort("file_path", "line_start")
             .pipe(ChunkResultRow.validate, cast=True)
         )
 
-    def qualifier_places(
-        self, qualifier: list[str], within: list[SnapshotRef]
-    ) -> dy.DataFrame[QualifierRow]:
-        """Where *qualifier* (outermost-first) may place a symbol.
+    def name_tiers(self, request: str, *, within: list[SnapshotRef]) -> dy.DataFrame[NameTierRow]:
+        """Every chunk *request* names, at each path *within* spans, with how well (`NameTier`).
 
-        Read whole as a scope, it matches a symbol whose scope ends with
-        it.  Its leading parts may instead name a module: each split
-        resolves them as an import would (`module_files`, for each
-        language in the snapshot) and asks the symbol to be in a file
-        they name, with the remaining parts as its exact scope.
-        A class it places also places the scope of each of its bases,
-        followed through `inherits` edges (`qualifier_bases.sql`), so
-        `Order.check` reaches a `check` only a base defines. Every matching
-        member up the chain is admitted: names alone cannot say which one
-        an override hides.
-        An empty *qualifier* (a bare name) places nothing.
+        The request is read whole, as a literal name, and, when `::` or a
+        separator in `config.qualifier_separators` splits it, as its last
+        part placed by the rest: in a scope ending with it, in a file the
+        leading parts name as a module (resolved as an import would be,
+        for each language in the snapshot) with the remaining parts as
+        the exact scope, or in a base of a class so placed.  A request of
+        two or more words also names a chunk whose name holds every word.
         """
-        if not qualifier:
-            return QualifierRow.create_empty()
+        qualified = (
+            pl.DataFrame({"request": [request]})
+            .with_columns(parts=request_parts(config.qualifier_separators))
+            .filter(pl.col("parts").list.len() > 1)
+        )
+        splits = (
+            qualified.with_columns(split=qualifier_splits())
+            .explode("split")
+            .select(needle=final_name(), module=split_module(), scope=split_scope())
+        )
+        # The snapshot's files, to resolve modules among, only when a split asks.
+        files = (
+            SnapshotFileRow.create_empty()
+            if splits.is_empty()
+            else validated_concat(
+                self.read_each_file(within, SNAPSHOT_FILE_PATHS_SQL, {}), SnapshotFileRow
+            )
+        )
+        lookups = (
+            files.select("repo_id", language="detected_language")
+            .unique()
+            .join(splits, how="cross")
+            .with_row_index("lookup")
+        )
         # Registrations only: a read has no manifest text, so Go's `go.mod`
-        # substitutions are not applied.
+        # substitutions are not applied.  One lookup batch per repository:
+        # each resolves among its own paths.
         resolutions = get_manager().resolutions()
-        files = validated_concat(
-            self.read_each_file(within, SNAPSHOT_FILE_PATHS_SQL, {}), SnapshotFileRow
-        )
-        splits = pl.DataFrame(
+        in_modules = pl.concat(
             [
-                {
-                    "module": "/".join(qualifier[:split]),
-                    "scope": SCOPE_SEPARATOR.join(qualifier[split:]),
-                }
-                for split in range(1, len(qualifier) + 1)
-            ]
+                ModuleFileRow.create_empty(),
+                *(
+                    module_files(
+                        lookups.filter(pl.col("repo_id") == repo_id)
+                        .select(
+                            "lookup",
+                            "language",
+                            attempt=pl.lit(0),
+                            path="module",
+                            importer_extension=pl.lit(""),
+                        )
+                        .pipe(ModulePathRow.validate, cast=True),
+                        set(repo_files),
+                        resolutions,
+                    )
+                    for repo_id, repo_files in files.group_by("repo_id")
+                    .agg("file_path")
+                    .iter_rows()
+                ),
+            ],
+            how="vertical",
         )
-        places = (
-            files.select("repo_id", language="detected_language").unique().join(splits, how="cross")
-        )
-        lookups = places.with_row_index("lookup")
-        # One lookup batch per repository: each resolves among its own paths.
-        in_modules = (
+        readings = (
             pl.concat(
                 [
-                    ModuleFileRow.create_empty(),
-                    *(
-                        module_files(
-                            lookups.filter(pl.col("repo_id") == repo_id)
-                            .select(
-                                "lookup",
-                                "language",
-                                attempt=pl.lit(0),
-                                path="module",
-                                importer_extension=pl.lit(""),
-                            )
-                            .pipe(ModulePathRow.validate, cast=True),
-                            set(repo_files),
-                            resolutions,
-                        )
-                        for repo_id, repo_files in files.group_by("repo_id")
-                        .agg("file_path")
-                        .iter_rows()
+                    NameReadingRow.create_empty(),
+                    pl.DataFrame({"needle": [request]}),
+                    qualified.select(needle=final_name(), scope=qualifier_scope()),
+                    in_modules.join(lookups, on="lookup").select(
+                        "needle", "repo_id", "scope", file_path="target_path"
                     ),
                 ],
-                how="vertical",
+                how="diagonal_relaxed",
             )
-            .join(lookups, on="lookup")
-            .select("repo_id", file_path="target_path", scope="scope")
-        )
-        anywhere = pl.DataFrame({"scope": [SCOPE_SEPARATOR.join(qualifier)]})
-        places = (
-            pl.concat([anywhere, in_modules], how="diagonal_relaxed")
             .unique()
-            .pipe(QualifierRow.validate, cast=True)
+            .pipe(NameReadingRow.validate, cast=True)
         )
-        bases = self.read_each_file(
-            within, QUALIFIER_BASES_SQL, {"steps": config.follow_steps}, _qualifiers=places
+        frames = self.read_each_file(
+            within,
+            NAME_TIERS_SQL,
+            {"steps": config.follow_steps, "request": request},
+            _readings=readings,
         )
-        return (
-            pl.concat([places, *bases], how="diagonal_relaxed")
-            .unique()
-            .pipe(QualifierRow.validate, cast=True)
-        )
+        return validated_concat(frames, NameTierRow)
 
     def search_candidates(
         self,
@@ -688,19 +686,13 @@ class Index:
             "lexical_n": lexical_n,
             "semantic_n": semantic_n,
         }
-        weights = pl.DataFrame(
-            {
-                "kind": [kind.value for kind in EdgeKind],
-                "weight": [edge_weights.get(kind, 1.0) for kind in EdgeKind],
-            }
-        ).pipe(EdgeWeightRow.validate, cast=True)
         frames = self.read_each_file(
             within,
             SEARCH_CANDIDATES_SQL,
             params,
             _qvecs=pl.DataFrame({"vec": query_embeddings}, schema={"vec": pl.List(pl.Float32)}),
             _named=chunk_ids_view(named_ids),
-            _edge_weights=weights,
+            _edge_weights=edge_weights_view(edge_weights),
         )
         if not frames:
             return CandidateRow.create_empty()
