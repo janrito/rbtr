@@ -9,6 +9,8 @@
 - `call-forms`: a method reached through `this`, the class, a parameter by
   value, reference or pointer, a declared local and `auto` made by the class;
   a typed member and a factory's return are not followed.
+- `header-class`: a C++ class declared in a `.h` header is read as C++, so its
+  methods are reached.
 """
 
 from __future__ import annotations
@@ -24,6 +26,16 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        pytest.param(
+            "header-class",
+            {
+                ("store.h", "Store::load"): {
+                    ("app.cpp", '#include "store.h"', "imports"),
+                    ("app.cpp", "use", "calls"),
+                },
+            },
+            id="a-class-in-a-dot-h-header-is-cpp",
+        ),
         # Each caller calls `Store::load` its own way.
         pytest.param(
             "call-forms",

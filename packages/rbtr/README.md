@@ -1006,6 +1006,11 @@ example = LanguageRegistration(
 )
 ```
 
+Content also decides an extension two languages claim. C and C++ both
+claim `.h`, so a `.h` file is read as whichever of the two its content's
+signals favour, and as the first of them by name when none match: a
+header declaring a class with a body is C++, a plain C header stays C.
+
 ### Testing the plugin
 
 A plugin's tests build source files as rbtr builds a repository, read back

@@ -24,6 +24,8 @@ from rbtr.index.index import Index
 from rbtr.index.search import search
 from rbtr.languages.manager import get_manager
 from rbtr.languages.treesitter import compiled_query
+from rbtr_lang_c.plugin import c
+from rbtr_lang_cpp.plugin import cpp
 from rbtr_lang_markdown.plugin import markdown, markdown_inline
 from rbtr_lang_python.plugin import python
 
@@ -837,6 +839,34 @@ def f():
     assert rebuild.stats.outcomes == Counter({FileOutcome.PARSED: 1})
     chunks = index.chunks(at=index.repo(fake_repo).at(sha))
     assert chunks.select("kind", "file_language").rows() == [("raw_chunk", "plaintext")]
+
+
+def test_a_header_stored_as_c_is_read_as_cpp_once_cpp_claims_it(
+    fake_repo: str, index: Index
+) -> None:
+    """A `.h` built while only C claimed it is read again by its content once C++ claims it too."""
+    repo = pygit2.Repository(fake_repo)
+    sha = str(
+        make_commit(
+            repo,
+            {
+                "store.h": b"""\
+class Store {
+ public:
+  int load() { return 1; }
+};
+"""
+            },
+            parents=[repo.head.peel(pygit2.Commit).id],
+        )
+    )
+    with get_manager().limited_to(c):
+        build_index(fake_repo, sha, index)
+    with get_manager().limited_to(c, cpp):
+        build_index(fake_repo, sha, index)
+
+    chunks = index.chunks(at=index.repo(fake_repo).at(sha))
+    assert set(chunks["file_language"]) == {"cpp"}
 
 
 def test_a_plaintext_file_is_reused_on_rebuild(fake_repo: str, index: Index) -> None:

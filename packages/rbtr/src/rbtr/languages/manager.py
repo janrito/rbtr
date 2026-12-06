@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import PurePosixPath
@@ -70,7 +70,8 @@ class LanguageManager:
 
     def __init__(self) -> None:
         self._registrations: dict[str, LanguageRegistration] = {}
-        self._ext_map: dict[str, str] = {}
+        # Each extension's claimants, in sort order.
+        self._ext_map: dict[str, tuple[str, ...]] = {}
         self._filename_map: dict[str, str] = {}
         self._grammar_cache: dict[str, Language | None] = {}
         self._distributions: dict[str, tuple[str, str]] = {}
@@ -107,7 +108,7 @@ class LanguageManager:
         self._registrations[registration.id] = registration
         self._resolutions = None
         for ext in registration.extensions:
-            self._ext_map[ext] = registration.id
+            self._ext_map[ext] = tuple(sorted({*self._ext_map.get(ext, ()), registration.id}))
         for name in registration.filenames:
             self._filename_map[name] = registration.id
 
@@ -144,7 +145,8 @@ class LanguageManager:
         """Detect the language of a file from its extension or filename.
 
         Tries filename first (for files like `.bashrc`), then
-        falls back to extension.
+        falls back to extension.  An extension several languages claim
+        (`claimants`) names none: content decides.
 
         Examples:
 
@@ -156,19 +158,31 @@ class LanguageManager:
         p = PurePosixPath(file_path)
         if p.name in self._filename_map:
             return self._filename_map[p.name]
-        return self._ext_map.get(p.suffix)
+        match self._ext_map.get(p.suffix, ()):
+            case (language_id,):
+                return language_id
+            case _:
+                return None
 
-    def detect_language_by_content(self, text: str) -> str | None:
+    def claimants(self, file_path: str) -> tuple[str, ...]:
+        """The languages that claim *file_path*'s extension, in sort order; empty for none."""
+        return self._ext_map.get(PurePosixPath(file_path).suffix, ())
+
+    def detect_language_by_content(
+        self, text: str, among: Collection[str] | None = None
+    ) -> str | None:
         """The language whose `content_signals` match the start of *text* most often.
 
         For a file whose path names no language; the first
-        `config.content_sniff_chars` characters are read.  A tie is won by the
+        `config.content_sniff_chars` characters are read.  *among*, when
+        given, are the only languages considered.  A tie is won by the
         language id first in sort order; `None` when no signal matches.
         """
         sample = text[: config.content_sniff_chars]
         counts = {
             language_id: sum(len(signal.findall(sample)) for signal in reg.content_signals)
             for language_id, reg in sorted(self._registrations.items())
+            if among is None or language_id in among
         }
         best = max(counts, key=counts.__getitem__, default=None)
         return best if best is not None and counts[best] > 0 else None

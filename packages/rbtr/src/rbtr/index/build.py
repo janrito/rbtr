@@ -100,12 +100,14 @@ class FileToExtract:
 def file_languages(
     files: Sequence[FileEntry], stored: dict[str, str], changed: set[str] | None
 ) -> list[tuple[FileEntry, str]]:
-    """Each file with its language: extension, stored detection, then content.
+    """Each file with its language: extension, claimants' content, stored detection, then content.
 
-    Files outside *changed* keep their extension or stored language, a
-    stored one only while it is installed; content detection applies to
-    new or changed files. Plaintext is the fallback when no language
-    claims a file.
+    An extension one language claims decides. One several languages claim
+    is decided by content among them, the first in sort order when no
+    signal matches, whether or not the file changed. Otherwise files
+    outside *changed* keep their stored language, while it is installed,
+    and content decides for new or changed files. Plaintext is the
+    fallback when no language claims a file.
     """
     mgr = get_manager()
     resolved: list[tuple[FileEntry, str]] = []
@@ -113,10 +115,15 @@ def file_languages(
         installed = stored.get(entry.path, "")
         if mgr.get_registration(installed) is None:
             installed = ""
-        language = mgr.detect_language(entry.path) or installed
-        if not language and (changed is None or entry.path in changed):
+        claimants = mgr.claimants(entry.path)
+        if len(claimants) > 1:
             text = entry.content.decode(errors="replace")
-            language = mgr.detect_language_by_content(text) or ""
+            language = mgr.detect_language_by_content(text, among=claimants) or claimants[0]
+        else:
+            language = mgr.detect_language(entry.path) or installed
+            if not language and (changed is None or entry.path in changed):
+                text = entry.content.decode(errors="replace")
+                language = mgr.detect_language_by_content(text) or ""
         resolved.append((entry, language or PLAINTEXT))
     return resolved
 

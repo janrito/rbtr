@@ -22,11 +22,22 @@ Extracted chunks::
 
 from __future__ import annotations
 
+import re
+
 from rbtr.languages.registration import LanguageRegistration, QueryExtraction, load_query
 
 cpp = LanguageRegistration(
     id="cpp",
-    extensions=frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".cu", ".cuh"}),
+    # `.h` is C's too: a header holding C++'s constructs, by its content, is C++.
+    extensions=frozenset({".cpp", ".cc", ".cxx", ".h", ".hpp", ".hxx", ".cu", ".cuh"}),
+    content_signals=(
+        re.compile(
+            r"^\s*class\s+\w+\s*(?:final\s*)?(?:\{|:\s*(?:public|protected|private)\b)", re.M
+        ),
+        re.compile(r"^\s*namespace\s+\w+\s*\{", re.M),
+        re.compile(r"^\s*template\s*<", re.M),
+        re.compile(r"^\s*(?:public|protected|private)\s*:", re.M),
+    ),
     grammar_module="tree_sitter_cpp",
     extraction=QueryExtraction(
         query=load_query(__package__, "cpp") + load_query(__package__, "references"),
@@ -37,5 +48,5 @@ cpp = LanguageRegistration(
     source_roots=("", "include", "src"),
     members_in_scope=True,
     linked_functions=True,
-    extraction_serial=15,
+    extraction_serial=16,
 )
