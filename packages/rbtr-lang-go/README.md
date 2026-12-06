@@ -38,10 +38,13 @@ rbtr resolves calls by the names they are written with, without types
 or control flow. These are what that gets wrong in this language; each
 is a strict expected failure, so fixing one fails its test.
 
-| What happens                                                                                                 | Why                                                                                        | Pinned by                                                    |
-| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| A Go import of a directory whose package is named otherwise binds the directory's name                       | Go binds the declared package name, which is in the imported files, not the import.        | `test_an_import_binds_the_packages_declared_name`            |
-| A call through a struct field (`h.store.Load()`) or on a call's result (`NewStore().Load()`) reaches nothing | A field's and a function's written types are not recorded; a parameter's and a local's are | `test_a_struct_field_and_a_factorys_return_reach_the_method` |
+- A Go import of a directory whose package is named otherwise binds the directory's
+  name: Go binds the declared package name, which is in the imported files, not the
+  import. Pinned by `test_an_import_binds_the_packages_declared_name`.
+- A call through a struct field (`h.store.Load()`) or on a call's result
+  (`NewStore().Load()`) reaches nothing: a field's and a function's written types are
+  not recorded; a parameter's and a local's are. Pinned by
+  `test_a_struct_field_and_a_factorys_return_reach_the_method`.
 
 ## Grammar & dependencies
 

@@ -52,10 +52,13 @@ rbtr resolves calls by the names they are written with, without types
 or control flow. These are what that gets wrong in this language; each
 is a strict expected failure, so fixing one fails its test.
 
-| What happens                                                                                                                               | Why                                                                                             | Pinned by                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| A Python name declared `global` and assigned in a function is read as a local, so a call through it makes no edge                          | The query reads every assigned name as a local                                                  | `case_py_a_name_declared_global_is_no_local`                    |
-| A call through a typed attribute (`self.store.load()` with `store: Store`) or on a call's result (`Store.create().load()`) reaches nothing | An attribute's and a function's written types are not recorded; a parameter's and a local's are | `test_a_typed_attribute_and_a_factorys_return_reach_the_method` |
+- A Python name declared `global` and assigned in a function is read as a local, so a
+  call through it makes no edge: the query reads every assigned name as a local. Pinned
+  by `case_py_a_name_declared_global_is_no_local`.
+- A call through a typed attribute (`self.store.load()` with `store: Store`) or on a
+  call's result (`Store.create().load()`) reaches nothing: an attribute's and a
+  function's written types are not recorded; a parameter's and a local's are. Pinned by
+  `test_a_typed_attribute_and_a_factorys_return_reach_the_method`.
 
 ## Grammar & dependencies
 

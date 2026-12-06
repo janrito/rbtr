@@ -37,11 +37,16 @@ rbtr resolves calls by the names they are written with, without types
 or control flow. These are what that gets wrong in this language; each
 is a strict expected failure, so fixing one fails its test.
 
-| What happens                                                                                                    | Why                                                                                    | Pinned by                                                          |
-| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| A Ruby name used before the assignment that makes it a local is read as a local                                 | A function's locals hold for its whole body, whatever the order                        | `case_rb_a_name_before_its_assignment_is_a_call`                   |
-| Of modules one Ruby `include` lists (`include A, B`), the last is searched first                                | Ruby searches bases last written first, but one `include` puts its first module first  | `test_one_include_listing_two_modules_puts_the_first_first`        |
-| A call through an instance variable (`@store.load`) or on a call's result (`Store.create.load`) reaches nothing | An instance variable's and a method's types are not recorded; a local made by `new` is | `test_an_instance_variable_and_a_factorys_return_reach_the_method` |
+- A Ruby name used before the assignment that makes it a local is read as a local: a
+  function's locals hold for its whole body, whatever the order. Pinned by
+  `case_rb_a_name_before_its_assignment_is_a_call`.
+- Of modules one Ruby `include` lists (`include A, B`), the last is searched first: Ruby
+  searches bases last written first, but one `include` puts its first module first.
+  Pinned by `test_one_include_listing_two_modules_puts_the_first_first`.
+- A call through an instance variable (`@store.load`) or on a call's result
+  (`Store.create.load`) reaches nothing: an instance variable's and a method's types are
+  not recorded; a local made by `new` is. Pinned by
+  `test_an_instance_variable_and_a_factorys_return_reach_the_method`.
 
 ## Grammar & dependencies
 

@@ -55,9 +55,10 @@ service: greeter       <!-- doc_section "service" (yaml)               -->
 
 Each is a strict expected failure, so fixing one fails its test.
 
-| What happens                                                                             | Why                                                                                                              | Pinned by                                                       |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| A heading inside a list item or block quote has an empty scope, not the heading above it | Its scope is read from the grammar's sections around it, and a top-level heading is read flat, naming no section | `test_md_a_nested_heading_is_scoped_under_the_heading_above_it` |
+- A heading inside a list item or block quote has an empty scope, not the heading above
+  it: its scope is read from the grammar's sections around it, and a top-level heading
+  is read flat, naming no section. Pinned by
+  `test_md_a_nested_heading_is_scoped_under_the_heading_above_it`.
 
 ## Grammar & dependencies
 

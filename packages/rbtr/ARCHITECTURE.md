@@ -618,12 +618,21 @@ fails its test and asks for the test to change. What a single language's
 names leave unresolved is listed in that plugin's README, under
 "Limitations":
 
-| What happens                                                                                                                                                                   | Why                                                                                                                                                                              | Pinned by                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| A call on a local reaches its class's member only through a written type: `x = make()` reads `make` as the type, and a local with no annotation or constructor reaches nothing | Types are read from what is written beside the local, not inferred                                                                                                               | `case_a_local_assigned_from_a_factory_reaches_the_class_it_returns` |
-| A name bound twice in one file reaches both                                                                                                                                    | Bindings keep no order, so a later import shadowing an earlier one cannot be told from alternatives (`try: import ujson as json / except: import json`), which should reach both | `case_a_later_import_of_a_name_shadows_an_earlier`                  |
-| `Special.save` returns every `save` up the chain                                                                                                                               | The qualified-name reader admits each ancestor's scope; the member order is applied to calls only                                                                                | `test_a_class_qualified_name_reaches_the_override_it_calls`         |
-| An import of one name of a declaration of several (`from config import high` for `low, high = 1, 9`) reaches nothing                                                           | The declaration is one chunk, named `low, high`, and an import matches a name exactly                                                                                            | `test_an_import_of_one_name_reaches_the_declaration_of_several`     |
+- A call on a local reaches its class's member only through a written type: `x = make()`
+  reads `make` as the type, and a local with no annotation or constructor reaches
+  nothing: types are read from what is written beside the local, not inferred. Pinned by
+  `case_a_local_assigned_from_a_factory_reaches_the_class_it_returns`.
+- A name imported twice in one file reaches both: bindings keep no order, so a later
+  import shadowing an earlier one cannot be told from alternatives
+  (`try: import ujson as json / except: import json`), which should reach both. Pinned
+  by `case_a_later_import_of_a_name_shadows_an_earlier`.
+- `Special.save` returns every `save` up the chain: the qualified-name reader admits
+  each ancestor's scope; the member order is applied to calls only. Pinned by
+  `test_a_class_qualified_name_reaches_the_override_it_calls`.
+- An import of one name of a declaration of several (`from config import high` for
+  `low, high = 1, 9`) reaches nothing: the declaration is one chunk, named `low, high`,
+  and an import matches a name exactly. Pinned by
+  `test_an_import_of_one_name_reaches_the_declaration_of_several`.
 
 Powers `find-refs` and the importance signal in search
 ranking. `find-refs` first resolves the user's symbol *name*
