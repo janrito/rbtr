@@ -9,8 +9,8 @@ For usage, see [README.md](README.md).
 
 pi-rbtr connects [pi][pi-pkg] to rbtr's code index. It
 registers tools the model calls, adds what the index knows
-to the results of the model's own `bash` and `read` calls,
-and shows the index's state in pi's footer.
+to the results of the model's own `bash`, `read`, `write` and
+`edit` calls, and shows the index's state in pi's footer.
 
 [pi-pkg]: https://pi.dev/docs/latest/packages
 
@@ -49,7 +49,9 @@ the daemon last said it was migrating.
 
 After the model's `bash` searches and its reads of long
 files, pi-rbtr asks the daemon what the index knows and
-appends it to the result.
+appends it to the result. After a write or an edit, it first
+asks a model whether the code is worth searching for, and if
+so appends code in the repository like it.
 
 ---
 
@@ -61,8 +63,8 @@ pi holds the user's first prompt until every
 `session_start` handler has finished, and finding and
 starting rbtr can take seconds. So startup runs as a
 background task, as pi's own MCP extension connects its
-servers. Tools, and the notes on `bash` and `read` results,
-wait for the task, and an abort ends the wait.
+servers. Tools, and the facts added to the model's own tools'
+results, wait for the task, and an abort ends the wait.
 
 Each `rbtr` process costs most of a second in Python
 imports. Startup therefore finds rbtr by asking each
@@ -201,13 +203,13 @@ pi validates the call (`prepareArguments`), as pi's own
 
 Leading with what each tool replaces still left most of an
 open model's calls in `bash`. So pi-rbtr meets the model
-there: after a `grep`, `rg`, `ag` or `git grep`, and after a
-read of a long file, it appends what the index knows, at
-most ten lines and nothing the output already shows. Every
-line costs tokens on every call.
+there: after a `grep`, `rg`, `ag` or `git grep`, after a read
+of a long file, and after a write, it appends what the index
+knows, at most ten lines and nothing the output already shows.
+Every line costs tokens on every call.
 
 The facts come from the daemon only, because a CLI fallback
-would start a process for every `bash` and `read`. A failure
+would start a process for every call they follow. A failure
 adds nothing, so the tool's own output is never lost. A
 search that looks only outside the repository gets nothing:
 the index knows nothing true about another tree.
@@ -223,6 +225,44 @@ outlined. pi-rbtr keeps
 the files this turn's reads outline, and empties the set
 when the next turn starts, by which time the results are
 entries.
+
+### Code like what was written
+
+Code an agent writes may already exist in another form, or
+follow a convention it should match. After a successful `write`
+or `edit` in the repository, pi-rbtr looks for such code in
+three steps:
+
+1. The decider judges whether the code is worth searching for
+   (`WORTH_SEARCHING`). A change to a README, for instance, is
+   not.
+2. A chat model picks the lines that show what the code does
+   (`pickQuery`).
+3. rbtr's ordinary search runs with those lines. It embeds them
+   on demand and matches by meaning as well as words, so a hit
+   can do the same job under other names.
+
+The index holds the written file as it was before the write. A
+hit there that the written code names is the old version of
+what the code rewrites, and would only match itself, so it is
+left out (`similarFacts`). Other definitions in the file stay:
+code copied beside its original should find the original.
+pi-rbtr parses no syntax, so "names" means the hit's name
+appears as a whole word of the code.
+
+The write's result waits for the facts, at most
+`WRITE_NOTE_MS`. A decision of no, an empty pick, or the time
+running out leaves the result as it was. The usage of both
+model calls is returned as the write's usage, so pi counts it
+in the session's cost.
+
+Two simpler queries do not work here. The whole written code
+says more or less than what it does: a write's content is a
+whole file, and an edit can be one line. A rule cannot pick
+the lines that matter; a model can. Matching the code's names,
+as a keyword search does, finds code with the same names, which
+the agent already knows; the code worth showing does the same
+job under other names.
 
 ### One decider for yes-or-no questions
 
@@ -267,7 +307,7 @@ differs from pi's working directory when pi runs in a
 subdirectory or through a symlink. pi-rbtr takes the root
 from rbtr's replies: a status reply states it even when
 nothing is indexed. Notifications are matched to the
-session by that root, and the notes name files from it.
+session by that root, and the index facts name files from it.
 
 ### No build state in the extension
 
@@ -307,8 +347,11 @@ edited by hand.
 Tests run the extension in a real pi session, with pi-ai's
 faux model making the tool calls, against a real rbtr
 daemon and a real git repository. The daemon runs with
-embedding off (`RBTR_EMBED=false`, `tests/rbtr-env.ts`):
-the extension needs no embeddings, and no model runs.
+embedding off (`RBTR_EMBED=false`, `tests/rbtr-env.ts`), so
+no embedding model runs and search matches by keywords alone,
+which is enough to test what the extension does with its hits.
+The faux model also answers the decider and picks the lines to
+search for after a write.
 `tests/session.fixtures.ts` and `tests/global-setup.ts`
 describe the setup.
 
@@ -327,10 +370,10 @@ run over real code: global setup indexes it once and picks
 what the tests use, a function used in another file and a
 long file, by rules applied to rbtr's own replies. A test
 names none of it, and takes each expected value from the
-daemon's reply to the same request; a note's, from the facts
-`annotate.ts` gives for the daemon's replies. What a note
-says is tested in tables over a stand-in index
-(`annotate.test.ts`), with the notes written out. An
+daemon's reply to the same request; index facts' expected
+lines, from what `annotate.ts` gives for the daemon's replies.
+Which facts a result gets is tested in tables over a stand-in
+index (`annotate.test.ts`), with the facts written out. An
 invented sample application does not do this: its code and
 its tests' names are written for each other, and say
 nothing about real code.
@@ -374,7 +417,7 @@ only sends `index_error`, which a real daemon cannot be
 made to send.
 
 Pure functions with many edge cases keep table tests:
-`args`, `classify`, `render`, `daemon-reconcile` and
-`annotate`. The decider is tested against pi's own model
+`args`, `classify`, `render`, `daemon-reconcile`, `annotate`
+and `post-write`. The decider is tested against pi's own model
 registry, over faux chat models and a fake decision-model
 provider (`decider.test.ts`).

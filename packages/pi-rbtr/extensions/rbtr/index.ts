@@ -10,6 +10,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve } from "node:path";
+import type { Usage } from "@earendil-works/pi-ai";
 import type {
   AgentToolResult,
   AgentToolUpdateCallback,
@@ -18,7 +19,13 @@ import type {
   ToolAnnotations,
   ToolNamespace,
 } from "@earendil-works/pi-coding-agent";
-import { getSettingsListTheme, isBashToolResult, isReadToolResult } from "@earendil-works/pi-coding-agent";
+import {
+  getSettingsListTheme,
+  isBashToolResult,
+  isEditToolResult,
+  isReadToolResult,
+  isWriteToolResult,
+} from "@earendil-works/pi-coding-agent";
 import { Container, type SettingItem, SettingsList } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
@@ -85,9 +92,10 @@ export const HEALTH_CHECK_MS = 30_000;
 
 import { block, type IndexLookups, outlinedIn, readFacts, searchesOutside, searchFacts } from "./annotate.js";
 import { commandRefs, prepareStringLists } from "./args.js";
-import { onceEach, type Report } from "./decider.js";
+import { chatModel, decide, onceEach, type Report } from "./decider.js";
 import { modelText, OUTLINE_EXCLUDES, SEARCH_PREVIEW_LINES } from "./model-text.js";
 import { replySchema } from "./output-schema.js";
+import { pickQuery, similarFacts, totalUsage, WORTH_SEARCHING, WRITE_NOTE_MS, writtenCode } from "./post-write.js";
 import {
   footerLabel,
   formatElapsed,
@@ -372,6 +380,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     // not to the model.
     if (!settings.annotate || event.isError || event.parentToolCallId) return;
     let lines: string[] = [];
+    let usage: Usage | undefined;
     try {
       await untilStarted(ctx.signal);
       if (!session.available) return;
@@ -396,17 +405,47 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         const lineCount =
           event.details?.truncation?.totalLines ?? (await readFile(absolute, "utf8")).split("\n").length;
         lines = await readFacts(lookups(ctx.cwd, ctx.signal), filePath, lineCount);
+      } else if ((isWriteToolResult(event) || isEditToolResult(event)) && typeof path === "string") {
+        const absolute = await realpath(resolve(cwd, path));
+        const filePath = relative(root, absolute);
+        if (filePath.startsWith("..") || isAbsolute(filePath)) return;
+        // The write's result waits for its note; past `WRITE_NOTE_MS` it goes back without one.
+        const limit = AbortSignal.timeout(WRITE_NOTE_MS);
+        const signal = ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit;
+        const code = writtenCode(event.input);
+        if (code === null) return;
+        const decision = await decide(
+          ctx.modelRegistry,
+          settings.decider,
+          ctx.model,
+          WORTH_SEARCHING,
+          { path: filePath, code },
+          reportDecider,
+          signal,
+        );
+        if (!decision?.yes) return decision ? { usage: decision.usage } : undefined;
+        const model = await chatModel(ctx.modelRegistry, settings.decider, ctx.model, reportDecider);
+        const picked = model ? await pickQuery(ctx.modelRegistry, model, code, signal) : null;
+        usage = totalUsage([decision.usage, picked?.usage]);
+        if (picked !== null) {
+          const hits = await session.send(
+            { kind: "search", repo_path: ctx.cwd, query: picked.query, limit: 6 },
+            signal,
+          );
+          lines = similarFacts(hits, filePath, code);
+        }
       }
     } catch {
       return;
     }
     const text = block(lines);
-    if (text === null) return;
+    if (text === null) return usage ? { usage } : undefined;
     // pi drops a tool's details and structured result unless the handler returns them.
     return {
       content: [...event.content, { type: "text", text: `\n\n${text}` }],
       details: event.details,
       structuredContent: event.structuredContent,
+      ...(usage ? { usage } : {}),
     };
   });
 

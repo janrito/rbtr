@@ -87,7 +87,8 @@ current, and answers queries. Everything else in this repo
 integrates with it.
 
 **[`pi-rbtr`](packages/pi-rbtr/)** is a thin TypeScript
-extension that surfaces the same queries to an LLM as tools. It
+extension that surfaces the same queries to an LLM as tools,
+and adds what the index knows to the agent's own tool results. It
 uses the daemon for queries and live indexing updates, and
 falls back to the CLI when no daemon is up. Contributor transport
 details are in [Daemon protocol](packages/rbtr/ARCHITECTURE.md#daemon-protocol).
@@ -113,7 +114,7 @@ shipped with the CLI.
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | [`rbtr` README](packages/rbtr/README.md)                       | CLI reference, configuration, output modes, and how to write a language plugin                                                        |
 | [`rbtr` ARCHITECTURE](packages/rbtr/ARCHITECTURE.md)           | Indexing pipeline, data model, daemon, search fusion, garbage collection, design rationale                                            |
-| [`pi-rbtr` README](packages/pi-rbtr/README.md)                 | The agent tools, slash commands, index notes, and extension settings                                                                  |
+| [`pi-rbtr` README](packages/pi-rbtr/README.md)                 | The agent tools, slash commands, index facts, and extension settings                                                                  |
 | [`pi-rbtr` ARCHITECTURE](packages/pi-rbtr/ARCHITECTURE.md)     | How a session works: startup, the daemon transport and CLI fallback, the footer, the tools and index notes, and the choices behind it |
 | [`rbtr-eval` README](packages/rbtr-eval/README.md)             | Benchmark and tuning pipeline, and what the measurements found                                                                        |
 | [`rbtr-eval` ARCHITECTURE](packages/rbtr-eval/ARCHITECTURE.md) | How a stage splits its I/O, statistics and rendering, and the choices behind it                                                       |

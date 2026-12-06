@@ -104,10 +104,15 @@ export function textOf(result: AgentToolResult<unknown>): string {
   return result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 }
 
-/** A tool call the faux model makes. */
+/**
+ * A tool call the faux model makes. `replies` are what the faux model
+ * answers, in order, to the model calls the extension makes while the call
+ * runs, such as the decider's.
+ */
 export interface Call {
   name: string;
   args: JsonObject;
+  replies?: string[];
 }
 
 /**
@@ -212,7 +217,10 @@ function piSession(
         }
       });
       faux.setResponses([
-        ...calls.map((turn) => fauxAssistantMessage([turn].flat().map((call) => fauxToolCall(call.name, call.args)))),
+        ...calls.flatMap((turn) => [
+          fauxAssistantMessage([turn].flat().map((call) => fauxToolCall(call.name, call.args))),
+          ...[turn].flat().flatMap((call) => (call.replies ?? []).map((reply) => fauxAssistantMessage(reply))),
+        ]),
         fauxAssistantMessage(fauxText("done")),
       ]);
       try {

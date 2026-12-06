@@ -1,11 +1,17 @@
 # pi-rbtr
 
-A [pi] extension package that gives the LLM access to
-rbtr's structural code index. The agent can search by name,
-keyword, or concept, read symbol source, list file
-structure, trace dependency edges, and compare structural
-changes between git refs — without constructing shell
-commands or parsing raw output.
+A [pi] extension package that connects the agent to rbtr's
+structural code index in three ways:
+
+- **Tools** to search by name, keyword or concept, read a
+  symbol's source, list a file's structure, trace dependency
+  edges, and compare the symbols that changed between git refs,
+  without building shell commands or parsing raw output.
+- **Index facts** added to the agent's own `bash`, `read`,
+  `write` and `edit` results: where a name it searched for is
+  defined, a long file's outline, and code like what it just
+  wrote.
+- **A footer** showing the state of the index.
 
 [pi]: https://pi.dev
 
@@ -45,7 +51,7 @@ pi install -l ./packages/pi-rbtr
 { "command": "uvx --from ./packages/rbtr" }
 ```
 
-## What the agent gets
+## What pi-rbtr adds
 
 Nine tools, registered when pi loads the extension. `rbtr_status` and `rbtr_gc` start
 inactive; `rbtr_index_tools` loads them when the agent needs them:
@@ -188,6 +194,56 @@ in `~/.pi/agent/settings.json`, or a project's `.pi/settings.json`.
 While it is on, each rbtr tool's description carries its script
 declaration, about 1,000 tokens across the tools.
 
+### Index facts in the agent's own tools
+
+Agents often keep to `bash` and `read` even with the rbtr
+tools available. So, with `annotate` on, pi-rbtr appends what
+the index knows to the results of the agent's `bash`, `read`,
+`write` and `edit` calls, in a block headed `[rbtr index]` of
+at most ten lines:
+
+```text
+$ grep -rn "def union" django
+django/db/models/query.py:939:    def union(self, *other_qs, all=False):
+
+[rbtr index]
+used by: django/db/models/sql/compiler.py, django/db/models/__init__.py
+```
+
+- After a `grep`, `rg`, `ag` or `git grep` for a name (`union`,
+  `QuerySet.union`, `def union`): where it is defined, unless
+  the output already shows it, and which files import it.
+- After a search for a phrase: the index's three best
+  matches.
+- After a read of a file of 200 lines or more: its outline,
+  the functions, classes and other named definitions with
+  their line ranges, without imports or comments. A file is
+  outlined once while the outline is in the model's context.
+- After a `write` or `edit`: code elsewhere in the repository
+  that does a similar job, to reuse or to match. The
+  [decider](#the-decider) first judges whether the code is
+  worth searching for. A chat model then picks the lines that
+  show what it does, and rbtr searches for them by meaning, so
+  a hit can have other names. Here the agent wrote
+  `format_size`, a copy of an existing `human_bytes`:
+
+```text
+Successfully wrote to packages/rbtr-eval/src/rbtr_eval/formatting.py
+
+[rbtr index]
+similar: packages/rbtr/src/rbtr/cli/output.py:623 function human_bytes
+similar: packages/rbtr/src/rbtr/cli/output.py:616 function _human
+similar: packages/rbtr/src/rbtr/cli/output.py:637 function _format_elapsed
+```
+
+A write waits up to 15 seconds for its facts, and both model
+calls count towards the session's usage.
+
+Nothing is appended when the index has nothing to add, when
+the tool failed, when the daemon is not running, or when the
+search looks only outside the repository (after a `cd`
+elsewhere, or with paths outside it).
+
 ### Footer
 
 The extension shows index state in the pi footer:
@@ -253,7 +309,7 @@ trusts the project (`/trust`), like pi's own `.pi/` files:
 | ----------- | ------------------- | ------------------------------------------------------------------------------------------ |
 | `command`   | `"rbtr"`            | How to invoke the CLI (see below)                                                          |
 | `autoIndex` | `true`              | Index this repository when it is not indexed, at session start and when the daemon returns |
-| `annotate`  | `true`              | Append index facts to `bash` searches and to the first read of a large file (see below)    |
+| `annotate`  | `true`              | Append index facts to the agent's `bash`, `read`, `write` and `edit` results (see above)   |
 | `decider`   | `{ "kind": "llm" }` | The model that answers pi-rbtr's yes-or-no questions (see below)                           |
 
 ### The decider
@@ -270,43 +326,15 @@ question of the model the `decider` setting names:
 
 A decision model is made for such questions and answers with a
 probability; pi's `docs/models.md` lists the ones pi supports. A
-chat model answers in one short call. `/rbtr-settings`
+chat model answers in one short call. Picking the lines to
+search for after a write needs a chat model either way: the one
+an `llm` decider names, else the session's. `/rbtr-settings`
 shows the decider in use.
 
 A malformed setting falls back to the session's model. A named
 model that cannot be called, because it is not in pi's catalog
 or has no credentials, answers nothing, and the facts that need
 it are not added. pi warns about either, once per session.
-
-### Index facts in `bash` and `read` output
-
-Agents often keep to `bash` and `read` even with the rbtr
-tools available, so with `annotate` on, the extension
-appends what the index knows to those tools' output, in a
-block headed `[rbtr index]` of at most ten lines:
-
-```text
-$ grep -rn "def union" django
-django/db/models/query.py:939:    def union(self, *other_qs, all=False):
-
-[rbtr index]
-used by: django/db/models/sql/compiler.py, django/db/models/__init__.py
-```
-
-- After a `grep`, `rg`, `ag` or `git grep` for a name (`union`,
-  `QuerySet.union`, `def union`): where it is defined, unless
-  the output already shows it, and which files import it.
-- After a search for a phrase: the index's three best
-  matches.
-- After a read of a file of 200 lines or more: its outline,
-  the functions, classes and other named definitions with
-  their line ranges, without imports or comments. A file is
-  outlined once while the outline is in the model's context.
-
-Nothing is appended when the index has nothing to add, when
-the tool failed, when the daemon is not running, or when the
-search looks only outside the repository (after a `cd`
-elsewhere, or with paths outside it).
 
 ### CLI invocation modes
 
