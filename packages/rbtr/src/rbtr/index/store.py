@@ -123,6 +123,10 @@ class Store:
         # An in-memory instance spills to `.tmp` in the working directory
         # unless told otherwise; this is where a file database would.
         self._con.execute("SET temp_directory = ?", [f"{path}.tmp"])
+        if not writable and not path.exists():
+            self._con.close()
+            msg = f"No index at {self.db_path}; run `rbtr watch` first."
+            raise IndexNotBuiltError(msg)
         self._attach_file(str(self.db_path), Registry().alias)
         # Holding the registry, and so DuckDB's lock on it, no other process
         # opens the index while its files are brought forward.
@@ -144,14 +148,16 @@ class Store:
             raise
 
     def _attach_file(self, target: str, alias: str) -> None:
-        """Attach *target* as *alias*, or close and raise `IndexLockedError`.
+        """Attach *target* as *alias*, read-only in a read-only store, or close and raise `IndexLockedError`.
 
-        DuckDB's lock error means another process holds the file, and
-        with it the index; its file-handle conflict means another store in
-        this process does.
+        A read-only attach makes DuckDB refuse every write to the file, and
+        lets other read-only stores attach it too.  DuckDB's lock error
+        means another process holds the file, and with it the index; its
+        file-handle conflict means another store in this process does.
         """
+        mode = "" if self._writable else " (READ_ONLY)"
         try:
-            self._con.execute(f"ATTACH ? AS {alias}", [target])
+            self._con.execute(f"ATTACH ? AS {alias}{mode}", [target])
         except (duckdb.IOException, duckdb.ResourceInUseException) as exc:
             message = str(exc).lower()
             if "lock" not in message and "file handle conflict" not in message:

@@ -1049,10 +1049,14 @@ checkout's rows and snapshots](docs/diagrams/project-file.png)
 
 `Store` connects once, to an in-memory DuckDB instance with the
 configured memory limit and threads, and attaches the registry and
-every live project file to it. Holding the registry is owning the
-index. DuckDB's lock on the file keeps other processes out, and its
-check against attaching one file twice keeps out a second index in the
-same process; both raise `IndexLockedError`. A writable open deletes
+every live project file to it. A writable store owns the index:
+DuckDB's lock on the registry keeps every other store out, in another
+process or this one, and both cases raise `IndexLockedError`. A
+read-only store attaches every file `READ_ONLY`, so DuckDB refuses any
+write it is asked to make, and read-only stores share the files; a
+writable store is still refused while one holds them, and the reverse.
+A read-only open of an index that does not exist raises
+`IndexNotBuiltError` and creates no file. A writable open deletes
 whatever under `index/` the registry does not name: a crash during a
 build or a retirement leaves such files.
 

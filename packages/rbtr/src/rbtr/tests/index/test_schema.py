@@ -216,6 +216,7 @@ def test_reading_a_db_rbtr_never_built_says_it_is_not_built(tmp_path: Path) -> N
     """
     with pytest.raises(IndexNotBuiltError, match="rbtr watch"):
         Index(tmp_path / "index.duckdb")
+    assert not (tmp_path / "index.duckdb").exists()
 
 
 def test_an_index_older_than_migrations_is_replaced_by_an_empty_one(
@@ -251,6 +252,24 @@ def test_an_index_older_than_migrations_is_replaced_by_an_empty_one(
     [warning] = [e for e in log_output.entries if e["event"] == "index_replaced"]
     assert warning["log_level"] == "warning"
     assert warning["stored"] == "2000.1.1"
+
+
+def test_two_read_only_opens_read_the_index_together(
+    tmp_path: Path, fake_repo: str, seeded_commit: str
+) -> None:
+    """Read-only opens share the index's files, as two read commands with no daemon do."""
+    db_path = tmp_path / "index.duckdb"
+    seed = Index(db_path, writable=True)
+    build_index(fake_repo, seeded_commit, seed)
+    seed.close()
+    first, second = Index(db_path), Index(db_path)
+    try:
+        for index in (first, second):
+            [repo] = index.repos()
+            assert not index.chunks(at=repo.at(seeded_commit)).is_empty()
+    finally:
+        first.close()
+        second.close()
 
 
 def test_second_open_in_process_is_locked_out(
