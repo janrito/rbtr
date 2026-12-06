@@ -1174,6 +1174,15 @@ Chunk ids are sha256, so Python and DuckDB compute the same value: Python as row
 are staged, polars having no sha256, and migrations in SQL. [Tables](#tables)
 gives every column of each.
 
+Making chunk ids in SQL as rows are inserted does not pay. The delete of a
+re-extracted blob's stale chunks and the insert both need them, so the formula
+becomes a macro on the store's connection, called as `memory.main.chunk_id(...)`
+from cursors that have `USE`d a project file, and each staged row is hashed twice.
+Per batch of 2,000 chunks against a 300,000-chunk file, a re-extraction took
+18.1 ms against 15.4 ms with Python ids, and new blobs 18.5 ms either way; the
+Python hashing is 1.4 ms of it. Revisit if staging stops needing the ids before
+the insert.
+
 ### Tables
 
 Every column, key, sequence, index and check of the registry
