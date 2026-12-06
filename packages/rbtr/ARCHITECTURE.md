@@ -1065,7 +1065,9 @@ and write to its project's file and answers repo lookups. Only the
 process holding the registry writes it, and only `Store` changes it:
 each change ends by reloading the copy, which also retires any file
 the registry stopped naming. The copy is reloaded rather than edited
-in step with each transaction, so the two cannot disagree.
+in step with each transaction, so the two cannot disagree. Both registry
+tables are read in one transaction and replace the copy in one step, so a
+read on another thread routes by one registry state or the next.
 
 One instance holds every file;
 [Design decisions](#design-decisions) explains why.

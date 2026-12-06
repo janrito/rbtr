@@ -10,8 +10,9 @@ import contextlib
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -78,6 +79,20 @@ _LIST_MISSING_REPOS_SQL = load_sql("list_missing_repos.sql")
 _SET_MISSING_SINCE_SQL = load_sql("set_missing_since.sql")
 
 
+@dataclass(frozen=True)
+class RegistryCopy:
+    """The store's copy of the registry, which registry each repo to its project's file.
+
+    `Store._sync` replaces it whole after each registry transaction.  It is
+    one value, assigned in one step, so a read on another thread registry by
+    one registry state or the next, never by maps from two.
+    """
+
+    file_of: Mapping[int, str]  # project id → its file
+    project_of: Mapping[int, int]  # repo id → its project id
+    repos: Mapping[str, Repo]  # path → repo
+
+
 class Store:
     """One in-memory DuckDB instance with the index's files attached.
 
@@ -86,7 +101,7 @@ class Store:
     names, under its alias.  Holding the registry is owning the index:
     DuckDB's file lock on it keeps every other process out, and every
     live data file is attached by the same process.  Every change to the
-    registry is one of its methods, which reloads the copy that routes
+    registry is one of its methods, which reloads the copy that registry
     reads and writes.  Methods may be called from any thread: each thread
     gets its own cursor per file.
     """
@@ -103,9 +118,7 @@ class Store:
         self._local = threading.local()
         self._pool = ThreadPoolExecutor(thread_name_prefix="rbtr-read")
         # A copy of the registry, reloaded by `sync`.
-        self._project_of: dict[int, int] = {}
-        self._file_of: dict[int, str] = {}
-        self._repos: dict[str, Repo] = {}
+        self._registry_copy = RegistryCopy(file_of={}, project_of={}, repos={})
         self._retired: list[tuple[str, float]] = []
         self._replaced: ReplacedIndex | None = None
         # Project files waiting for `migrate`, which routing refuses.
@@ -138,7 +151,7 @@ class Store:
             self._waiting = self._bring_project_files_forward(chains, opened)
             if writable:
                 self._delete_unnamed_files()
-                for file in self._file_of.values():
+                for file in self._registry_copy.file_of.values():
                     if file not in self._waiting:
                         self._check_embedding_version(self.session(Project(file)))
             if migrate is Migrate.ON_OPEN:
@@ -218,7 +231,7 @@ class Store:
         none is returned.
         """
         waiting: dict[str, BringForward] = {}
-        for file in self._file_of.values():
+        for file in self._registry_copy.file_of.values():
             with self.read(Project(file)) as cur:
                 rows = cur.sql(_GET_SCHEMA_VERSION_SQL).fetchall()
             stored = str(rows[0][0]) if rows else opened
@@ -252,7 +265,7 @@ class Store:
             current=SCHEMA_VERSION,
             consequence="every repository must be indexed again",
         )
-        for file in self._file_of.values():
+        for file in self._registry_copy.file_of.values():
             self._con.execute(f"DETACH {Project(file).alias}")
         # The registry's path is unlinked while it is still open, so its
         # lock is held until a new file exists at the path: a process
@@ -288,7 +301,7 @@ class Store:
         leaving that file and the rest waiting at their old versions.
         """
         waiting = list(self._waiting.items())
-        project_of = {file: project_id for project_id, file in self._file_of.items()}
+        project_of = {file: project_id for project_id, file in self._registry_copy.file_of.items()}
         for done, (file, step) in enumerate(waiting):
             on_progress("migrating", done, len(waiting))
             new = self._copy(file)
@@ -344,10 +357,13 @@ class Store:
         with self.read(Registry()) as cur:
             projects = cur.sql(_LIST_PROJECTS_SQL).fetchall()
             repos = cur.sql(_LIST_REPOS_SQL).fetchall()
-        dropped = set(self._file_of.values()) - {str(r[1]) for r in projects}
-        self._file_of = {int(r[0]): str(r[1]) for r in projects}
-        self._project_of = {int(r[0]): int(r[2]) for r in repos}
-        self._repos = {str(r[1]): Repo(repo_id=int(r[0]), repo_path=str(r[1])) for r in repos}
+        registry = RegistryCopy(
+            file_of={int(r[0]): str(r[1]) for r in projects},
+            project_of={int(r[0]): int(r[2]) for r in repos},
+            repos={str(r[1]): Repo(repo_id=int(r[0]), repo_path=str(r[1])) for r in repos},
+        )
+        dropped = set(self._registry_copy.file_of.values()) - set(registry.file_of.values())
+        self._registry_copy = registry
         for file in dropped:
             self._retire(file)
 
@@ -358,7 +374,7 @@ class Store:
         registry this process can no longer see, so this one backs out
         with `IndexLockedError`.
         """
-        for file in self._file_of.values():
+        for file in self._registry_copy.file_of.values():
             self._attach(file)
 
     def _delete_unnamed_files(self) -> None:
@@ -369,7 +385,7 @@ class Store:
         the compaction that once renamed `index.duckdb.compact-*` over the
         index go too.
         """
-        named = set(self._file_of.values())
+        named = set(self._registry_copy.file_of.values())
         named |= {f"{file}.wal" for file in named}
         for entry in self._projects_dir.iterdir():
             if entry.name not in named:
@@ -486,8 +502,9 @@ class Store:
         """
         self.require_writable()
         repo_id = repo.repo_id
-        project_id = self._project(repo)
-        last = self._checkouts(project_id) == 1
+        registry = self._registry_copy
+        project_id = self._project(repo, registry)
+        last = sum(p == project_id for p in registry.project_of.values()) == 1
         if last:
             with self.session(Registry()) as session:
                 session.cursor.execute(_FORGET_REPO_SQL, {"repo_id": repo_id})
@@ -515,17 +532,17 @@ class Store:
         index simply not shrunk.
         """
         self.require_writable()
-        self._compact_project(self._project(repo))
+        self._compact_project(self._project(repo, self._registry_copy))
 
     def compact_all(self) -> None:
         """Rewrite every project file into a fresh one, as `compact` does."""
         self.require_writable()
-        for project_id in list(self._file_of):
+        for project_id in list(self._registry_copy.file_of):
             self._compact_project(project_id)
 
     def _compact_project(self, project_id: int) -> None:
         try:
-            new = self._copy(self._file_of[project_id])
+            new = self._copy(self._registry_copy.file_of[project_id])
         except (OSError, duckdb.Error) as exc:
             log.warning("gc_compaction_failed", error=str(exc))
             return
@@ -559,9 +576,9 @@ class Store:
         A rebuild writes the index in the loaded FTS extension's format.
         """
         self.require_writable()
-        for file in self._file_of.values():
+        for file in self._registry_copy.file_of.values():
             build_fts(self.session(Project(file)))
-        return len(self._file_of)
+        return len(self._registry_copy.file_of)
 
     def missing_since(self) -> dict[Repo, datetime]:
         """When each repo whose path was found gone was first found so."""
@@ -645,7 +662,8 @@ class Store:
 
     def project_file(self, repo: Repo) -> Project:
         """The file holding *repo*'s data; `IndexMigratingError` while it waits for `migrate`."""
-        file = self._file_of[self._project(repo)]
+        registry = self._registry_copy
+        file = registry.file_of[self._project(repo, registry)]
         if file in self._waiting:
             raise IndexMigratingError
         return Project(file)
@@ -698,18 +716,28 @@ class Store:
         *read* gets that file's cursor, in a `read` transaction, and the
         refs it holds.  Several files are read at once, each on a pool
         thread with its own cursor: a statement has a fixed cost on every
-        file, which reading them in turn would pay once per file.
+        file, which reading them in turn would pay once per file.  Refs are
+        grouped by project with one registry copy, so a project's refs are
+        read together, and each group reads its project's file as its read
+        starts: a file a compaction replaced while the group waited for a
+        thread is deleted after `retire_delay_s`.
         """
-        groups: dict[Project, list[SnapshotRef]] = {}
+        registry = self._registry_copy
+        groups: dict[int, list[SnapshotRef]] = {}
         for ref in within:
-            groups.setdefault(self.project_file(ref.repo), []).append(ref)
+            groups.setdefault(self._project(ref.repo, registry), []).append(ref)
 
-        def run(project: Project, refs: list[SnapshotRef]) -> T:
-            with self.read(project) as cur:
+        def run(project_id: int, refs: list[SnapshotRef]) -> T:
+            # The project's file as the read starts; a project forgotten
+            # since is read from the file it had when the call began.
+            file = self._registry_copy.file_of.get(project_id, registry.file_of[project_id])
+            if file in self._waiting:
+                raise IndexMigratingError
+            with self.read(Project(file)) as cur:
                 return read(cur, refs)
 
         if len(groups) <= 1:
-            return [run(project, refs) for project, refs in groups.items()]
+            return [run(project_id, refs) for project_id, refs in groups.items()]
         return list(self._pool.map(run, groups.keys(), groups.values()))
 
     def each_file[T](self, read: Callable[[duckdb.DuckDBPyConnection], T]) -> list[T]:
@@ -719,13 +747,16 @@ class Store:
         """
         if self._waiting:
             raise IndexMigratingError
-        projects = [Project(file) for file in self._file_of.values()]
+        chosen = dict(self._registry_copy.file_of)
 
-        def run(project: Project) -> T:
-            with self.read(project) as cur:
+        def run(project_id: int, file: str) -> T:
+            # As in `across`: the project's file as the read starts, or the
+            # file it had when the call began if it has been forgotten since.
+            current = self._registry_copy.file_of.get(project_id, file)
+            with self.read(Project(current)) as cur:
                 return read(cur)
 
-        return list(self._pool.map(run, projects))
+        return list(self._pool.map(run, chosen.keys(), chosen.values()))
 
     def close(self) -> None:
         """Delete retired files and close the database connection."""
@@ -748,7 +779,7 @@ class Store:
             return 0
         registry = Path(self.db_path)
         files = [registry, registry.with_name(f"{registry.name}.wal")]
-        for file in self._file_of.values():
+        for file in self._registry_copy.file_of.values():
             files += [self._projects_dir / file, self._projects_dir / f"{file}.wal"]
         return sum(p.stat().st_size for p in files if p.exists())
 
@@ -758,25 +789,21 @@ class Store:
             msg = "Writing to the index requires a writable Index (pass writable=True)"
             raise RuntimeError(msg)
 
-    def _project(self, repo: Repo) -> int:
-        """The project *repo* belongs to; `RepoNotFoundError` if none."""
-        project_id = self._project_of.get(repo.repo_id)
+    def _project(self, repo: Repo, registry: RegistryCopy) -> int:
+        """The project *repo* belongs to in *registry*; `RepoNotFoundError` if none."""
+        project_id = registry.project_of.get(repo.repo_id)
         if project_id is None:
             msg = f"Repo not registered: {repo.repo_path}"
             raise RepoNotFoundError(msg)
         return project_id
 
-    def _checkouts(self, project_id: int) -> int:
-        """How many registered repos belong to *project_id*."""
-        return sum(1 for p in self._project_of.values() if p == project_id)
-
     def repo_at(self, path: str) -> Repo | None:
         """The repo registered at *path*, matched exactly; `None` if there is none."""
-        return self._repos.get(path)
+        return self._registry_copy.repos.get(path)
 
     def repos(self) -> list[Repo]:
         """Every registered repo, in the order they were registered."""
-        return sorted(self._repos.values(), key=lambda repo: repo.repo_id)
+        return sorted(self._registry_copy.repos.values(), key=lambda repo: repo.repo_id)
 
     def _copy(self, old: str) -> str:
         """Copy the project file *old*, search index included, into a fresh one; return its name.
