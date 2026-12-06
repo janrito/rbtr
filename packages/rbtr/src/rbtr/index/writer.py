@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from types import TracebackType
+from typing import NewType
 
 import dataframely as dy
 import polars as pl
@@ -47,6 +48,11 @@ SNAPSHOT_FILES_SQL = load_sql("snapshot_files.sql")
 log = structlog.get_logger(__name__)
 
 
+# A snapshot of the session's project: only a `ProjectSession` issues one,
+# so the type checker refuses another project's ref where edges are written.
+ProjectSnapshot = NewType("ProjectSnapshot", SnapshotRef)
+
+
 class ProjectSession:
     """Writes to one project's file, for one of its repos, in one `WriteSession`.
 
@@ -55,7 +61,7 @@ class ProjectSession:
     ```python
     with index.session(repo) as ws:
         ws.add_chunks(staged)                      # buffered, content-addressed
-        ws.replace_edges(edges, at=repo.at(sha))   # immediate
+        ws.replace_edges(edges, at=ws.snapshot(sha))   # immediate
     # exit: flush buffer + commit + FTS rebuild; rollback on exception
     ```
 
@@ -63,7 +69,8 @@ class ProjectSession:
     takes one, except edges: re-extracting a blob changes the chunks of
     every snapshot that lists it, in any of the project's repos, so edges
     are read and replaced at a snapshot (`at`), which may be another
-    checkout's.  Chunks are the project's: its checkouts share them.  The
+    checkout's.  Those snapshots are `ProjectSnapshot`s, which only
+    `snapshot` and `snapshots_listing` issue, so they are the project's.  Chunks are the project's: its checkouts share them.  The
     reads the transaction depends on (`current_blobs`,
     `snapshot_languages`) run on the session's cursor, so they see
     what it has written.
@@ -269,9 +276,13 @@ class ProjectSession:
                 _UPSERT_SNAPSHOTS_SQL, staged_file_snapshots(snapshots, self._repo.repo_id)
             )
 
+    def snapshot(self, snapshot_sha: str) -> ProjectSnapshot:
+        """The session's repo at *snapshot_sha*."""
+        return ProjectSnapshot(self._repo.at(snapshot_sha))
+
     def snapshots_listing(
         self, blobs: set[tuple[str, str]], *, repos: Sequence[Repo]
-    ) -> list[SnapshotRef]:
+    ) -> list[ProjectSnapshot]:
         """The indexed snapshots of *repos* that list one of *blobs*, each a `(blob_sha, file_language)` extraction.
 
         Any repo of the project, the session's included: these are the
@@ -284,9 +295,11 @@ class ProjectSession:
         with registered_views(self._session.cursor, _stg=pairs) as cur:
             rows = cur.sql(SNAPSHOTS_LISTING_BLOBS_SQL).fetchall()
         by_id = {repo.repo_id: repo for repo in repos}
-        return [by_id[repo_id].at(sha) for repo_id, sha in rows if repo_id in by_id]
+        return [
+            ProjectSnapshot(by_id[repo_id].at(sha)) for repo_id, sha in rows if repo_id in by_id
+        ]
 
-    def snapshot_files(self, *, at: SnapshotRef) -> dict[str, str]:
+    def snapshot_files(self, *, at: ProjectSnapshot) -> dict[str, str]:
         """Each file of the snapshot *at*, and the blob it holds."""
         self._session.require_active()
         rows = self._session.cursor.sql(
@@ -295,7 +308,7 @@ class ProjectSession:
         ).fetchall()
         return dict(rows)
 
-    def edge_chunks(self, *, at: SnapshotRef) -> dy.DataFrame[EdgeChunkRow]:
+    def edge_chunks(self, *, at: ProjectSnapshot) -> dy.DataFrame[EdgeChunkRow]:
         """Every located chunk of the snapshot *at*, as edge inference reads it.
 
         Ordered by path and position, so a duplicated chunk appears once per
@@ -312,7 +325,7 @@ class ProjectSession:
             .pipe(EdgeChunkRow.validate, cast=True)
         )
 
-    def replace_edges(self, edges: dy.DataFrame[InferredEdgeRow], *, at: SnapshotRef) -> None:
+    def replace_edges(self, edges: dy.DataFrame[InferredEdgeRow], *, at: ProjectSnapshot) -> None:
         """Atomically replace all edges of the snapshot *at*."""
         self._session.require_active()
         self._session.cursor.execute(

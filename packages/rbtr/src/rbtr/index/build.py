@@ -293,7 +293,7 @@ def build_index(
         # The snapshot's edges, and those of every indexed snapshot listing a
         # blob extracted here, which reads its new chunks (ARCHITECTURE, "A
         # blob's chunks and the edges read from them commit together").
-        built = repo.at(snapshot_sha)
+        built = session.snapshot(snapshot_sha)
         inferred = list(
             dict.fromkeys([built, *session.snapshots_listing(extracted, repos=index.repos())])
         )
