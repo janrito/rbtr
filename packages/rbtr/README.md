@@ -316,10 +316,10 @@ $ rbtr status
    aa2ecc4bbefb (HEAD, main)  5.8k indexed  5.8k embedded ✓
 ```
 
-The chunk count is this repo's; the size is the whole index's:
-the registry beside the path shown and every repo's file in
-`index/`. Most of it is embeddings — one vector per chunk, and
-they dominate everything else stored. `--scope all` breaks the count down per repo.
+The chunk count is this repo's. The size covers the registry at
+the path shown, every project file and the [opinion store](#rbtr-opinion).
+Embeddings account for most of the index size. `--scope all` breaks
+the counts down by repo.
 
 When the repo's index is not ready, status says which part is
 missing:
@@ -444,6 +444,45 @@ between them — not how many repos there are. Branches sharing
 most of their content cost little; a long-lived branch that
 diverges widely, or a second unrelated repo, costs
 proportionally. `rbtr status --scope all` shows the split.
+
+### `rbtr opinion`
+
+Keep a coding preference in your own words, with a diff showing what
+you would change. All your repositories share the same opinion store,
+`opinions.duckdb` beside the index. Rebuilding or cleaning the index
+leaves it alone.
+
+For example, save a change to an early return in `early-return.diff`:
+
+```bash
+rbtr opinion record --language python \
+  --statement "Return early rather than nest the success path." \
+  --example-file early-return.diff
+```
+
+List your live opinions, oldest first, then retract one by its ID:
+
+```text
+$ rbtr opinion list
+38439d5ba8c43578  python  live  2026-12-05 00:28  stated  /work/shop
+  Return early rather than nest the success path.
+-    if user:
+-        return user.name
+-    return None
++    if not user:
++        return None
++    return user.name
+$ rbtr opinion retract 38439d5ba8c43578
+retracted  38439d5ba8c43578
+```
+
+Use `--example-file -` to read the diff from stdin. The record keeps
+the current repo's path as provenance, when there is one, and its
+`--origin`: `stated` by default, `feedback` on an agent's work, or
+`review`. Use `--supersedes` with the ID of a live opinion in the
+same language to replace it. To find withdrawn or replaced opinions,
+use `rbtr opinion list --states retracted,superseded`; add `--language`
+to narrow the list.
 
 ## Output modes
 

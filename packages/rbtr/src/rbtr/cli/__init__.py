@@ -24,6 +24,7 @@ import asyncio
 import sys
 import threading
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated, Self, get_type_hints
 
 import duckdb
@@ -65,6 +66,9 @@ from rbtr.daemon.handlers import (
     GcAllHandler,
     GcHandler,
     ListSymbolsHandler,
+    OpinionListHandler,
+    OpinionRecordHandler,
+    OpinionRetractHandler,
     ReadSymbolHandler,
     SearchAllHandler,
     SearchHandler,
@@ -96,6 +100,12 @@ from rbtr.daemon.messages import (
     ListSymbolsRequest,
     ListSymbolsResponse,
     OkResponse,
+    OpinionListRequest,
+    OpinionListResponse,
+    OpinionRecordRequest,
+    OpinionRecordResponse,
+    OpinionRetractRequest,
+    OpinionRetractResponse,
     ReadSymbolRequest,
     ReadSymbolResponse,
     Response,
@@ -118,7 +128,8 @@ from rbtr.daemon.rpc import request_type
 from rbtr.daemon.server import Daemon
 from rbtr.daemon.status import DaemonStatusReport, uptime_seconds as _uptime_seconds
 from rbtr.domain.models import ChunkKind, GcMode, Scope
-from rbtr.errors import ExitCode, IndexLockedError, IndexNotBuiltError, RbtrError
+from rbtr.domain.opinion import OpinionState, Origin
+from rbtr.errors import ExitCode, IndexLockedError, IndexNotBuiltError, RbtrError, RepoNotFoundError
 from rbtr.git import HEAD_REF, normalise_repo_path, resolve_ref
 from rbtr.index.activity import Activity
 from rbtr.index.build import build_index
@@ -1008,6 +1019,132 @@ def open_writable_index() -> Index:
     return index
 
 
+class OpinionRecord(BaseModel):
+    """Record an opinion about code, and a diff showing it.
+
+    The diff's `-` lines show the code objected to, its `+` lines the
+    code preferred, and lines starting with a space are context.
+    """
+
+    statement: str = Field(description="The opinion, in your own words")
+    language: str = Field(description="The language it applies to, one a loaded plugin reads")
+    example_file: str = Field(description="File holding the diff; `-` reads it from stdin")
+    origin: Origin = Field(
+        Origin.STATED,
+        description="What it responded to: feedback on the agent's work, a review, or neither",
+    )
+    supersedes: list[str] = Field(
+        [], description="Ids of live opinions this one replaces (comma-separated)"
+    )
+    daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
+
+    def cli_cmd(self) -> None:
+        try:
+            example = (
+                sys.stdin.read()
+                if self.example_file == "-"
+                else Path(self.example_file).read_text(encoding="utf-8")
+            )
+        except OSError as exc:
+            msg = f"Cannot read the diff: {exc}"
+            raise RbtrError(msg) from exc
+        # Recorded in the repo the command runs in, if any.
+        try:
+            repo_path: str | None = normalise_repo_path(".")
+        except RepoNotFoundError:
+            repo_path = None
+        request = OpinionRecordRequest(
+            language=self.language,
+            statement=self.statement,
+            example=example,
+            origin=self.origin,
+            repo_path=repo_path,
+            supersedes=self.supersedes,
+        )
+        resp = try_daemon(request) if self.daemon else None
+        if resp is None:
+            index = open_writable_index()
+            try:
+                resp = OpinionRecordHandler(index)(request)
+            finally:
+                index.close()
+        match resp:
+            case OpinionRecordResponse():
+                emit(resp)
+            case ErrorResponse() as err:
+                fail(err)
+            case _:
+                fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
+
+
+class OpinionRetract(BaseModel):
+    """Withdraw opinions, live or superseded."""
+
+    ids: CliPositionalArg[list[str]] = Field(description="Ids of the opinions to retract")
+    daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
+
+    def cli_cmd(self) -> None:
+        request = OpinionRetractRequest(ids=self.ids)
+        resp = try_daemon(request) if self.daemon else None
+        if resp is None:
+            index = open_writable_index()
+            try:
+                resp = OpinionRetractHandler(index)(request)
+            finally:
+                index.close()
+        match resp:
+            case OpinionRetractResponse():
+                emit(resp)
+            case ErrorResponse() as err:
+                fail(err)
+            case _:
+                fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
+
+
+class OpinionList(BaseModel):
+    """List opinions, oldest first: the live ones, or those in the states named."""
+
+    states: list[OpinionState] = Field(
+        [OpinionState.LIVE],
+        description="States to list: live, superseded, retracted (comma-separated)",
+    )
+    language: str | None = Field(None, description="List only this language's opinions")
+    daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
+
+    def cli_cmd(self) -> None:
+        request = OpinionListRequest(states=self.states, language=self.language)
+        resp = try_daemon(request) if self.daemon else None
+        if resp is None:
+            try:
+                index = Index.from_config()
+            except IndexNotBuiltError:
+                # Recording creates the index, so with none there are no opinions.
+                resp = OpinionListResponse(opinions=[])
+            else:
+                try:
+                    resp = OpinionListHandler(index)(request)
+                finally:
+                    index.close()
+        match resp:
+            case OpinionListResponse():
+                emit(resp)
+            case ErrorResponse() as err:
+                fail(err)
+            case _:
+                fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
+
+
+class OpinionCmd(BaseModel):
+    """Record, retract and list opinions about code, kept across every repo."""
+
+    record: CliSubCommand[OpinionRecord]
+    retract: CliSubCommand[OpinionRetract]
+    list: CliSubCommand[OpinionList]
+
+    def cli_cmd(self) -> None:
+        CliApp.run_subcommand(self)
+
+
 def reply_kind_by_request_kind() -> dict[str, str]:
     """Each request kind's reply kind, as its handler class declares its request and reply.
 
@@ -1079,6 +1216,7 @@ class Rbtr(
     changed_symbols: CliSubCommand[ChangedSymbols]
     status: CliSubCommand[Status]
     gc: CliSubCommand[Gc]
+    opinion: CliSubCommand[OpinionCmd]
     schema_dump: CliSubCommand[SchemaDump]
     config: CliSubCommand[ConfigCmd]
 
