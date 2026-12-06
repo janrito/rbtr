@@ -7,9 +7,10 @@
  * `./generated/protocol.ts` — Python is the source of truth.
  */
 
-import { readFile, realpath } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { isAbsolute, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import type {
   AgentToolResult,
@@ -48,6 +49,11 @@ import type {
   GcMode,
   GcResponse,
   ListSymbolsResponse,
+  OpinionListResponse,
+  OpinionRecordResponse,
+  OpinionRetractResponse,
+  OpinionState,
+  Origin,
   ProgressNotification,
   ReadSymbolResponse,
   Response,
@@ -107,6 +113,8 @@ import {
   renderIndexResult,
   renderListSymbolsCall,
   renderListSymbolsResult,
+  renderOpinionCall,
+  renderOpinionResult,
   renderReadSymbolCall,
   renderReadSymbolResult,
   renderSearchCall,
@@ -146,6 +154,13 @@ const NAMESPACE: ToolNamespace = {
 const READS: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 /** Changes what the daemon indexes; deletes no data; repeating it changes nothing more. */
 const WATCHES: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+/** Writes the user's opinions; deletes none; recording one twice changes nothing more. */
+const RECORDS: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: true,
@@ -792,6 +807,80 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     );
   }
 
+  /** An opinion to record: what it says, what it responded to, and what it replaces. */
+  type OpinionRecord = {
+    language: string;
+    statement: string;
+    example: string;
+    origin: Origin;
+    supersedes: string[];
+  };
+
+  // Recorded in the repository rbtr named for the session, or in none
+  // outside one; the CLI takes it from its working directory.
+  function recordOpinion(record: OpinionRecord, signal?: AbortSignal): Promise<OpinionRecordResponse> {
+    return withFallback<OpinionRecordResponse>(
+      () => session.send({ kind: "opinion_record", ...record, repo_path: repoRoot }, signal),
+      async () => {
+        if (!resolved) throw new Error("rbtr CLI not available");
+        // pi runs a command without stdin, so the CLI reads the example from a file.
+        const dir = await mkdtemp(join(tmpdir(), "rbtr-opinion-"));
+        try {
+          const example = join(dir, "example.diff");
+          await writeFile(example, record.example);
+          const args = [
+            "opinion",
+            "record",
+            "--language",
+            record.language,
+            "--statement",
+            record.statement,
+            "--example-file",
+            example,
+            "--origin",
+            record.origin,
+          ];
+          if (record.supersedes.length > 0) args.push("--supersedes", record.supersedes.join(","));
+          return await runRbtrJson(pi, resolved, args, ["opinion_record"], { signal, timeout: 60_000 });
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      },
+      signal,
+    );
+  }
+
+  function retractOpinions(ids: [string, ...string[]], signal?: AbortSignal): Promise<OpinionRetractResponse> {
+    return withFallback<OpinionRetractResponse>(
+      () => session.send({ kind: "opinion_retract", ids }, signal),
+      () => {
+        if (!resolved) throw new Error("rbtr CLI not available");
+        return runRbtrJson(pi, resolved, ["opinion", "retract", ...ids], ["opinion_retract"], {
+          signal,
+          timeout: 60_000,
+        });
+      },
+      signal,
+    );
+  }
+
+  function listOpinions(
+    states: [OpinionState, ...OpinionState[]],
+    language: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<OpinionListResponse> {
+    return withFallback<OpinionListResponse>(
+      () => session.send({ kind: "opinion_list", states, ...(language !== undefined ? { language } : {}) }, signal),
+      () => {
+        if (!resolved) throw new Error("rbtr CLI not available");
+        const args = ["opinion", "list", "--states", states.join(",")];
+        if (language !== undefined) args.push("--language", language);
+        return runRbtrJson(pi, resolved, args, ["opinion_list"], { signal, timeout: READ_CLI_TIMEOUT_MS });
+      },
+      signal,
+    );
+  }
+
   // Drop watched refs that no longer resolve (e.g. deleted branches).
   // Which refs those are is rbtr's to decide, so this asks rather than
   // working it out here; HEAD is never removed.
@@ -1321,6 +1410,97 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         if (params.remove_stale) return toolResult(await removeStale(ctx, signal));
         if (params.remove) return toolResult(await unwatch(ctx, refs, signal));
         return toolResult(await watchRefs(ctx, refs, signal));
+      } catch (err) {
+        return mapDaemonError(err);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "rbtr_opinion",
+    label: "rbtr opinion",
+    namespace: NAMESPACE,
+    annotations: RECORDS,
+    description:
+      'Keep the user\'s opinions about code, across every repository: a statement in the user\'s words and an example diff whose `-` lines show code they objected to and whose `+` lines the code they prefer. `record` keeps one, replacing the live opinions named in `supersedes`; `retract` withdraws opinions by id; `list` shows them, the live ones by default. Record only what the user said holds beyond the task in hand ("I\'d rather", "never", "always", or a reason they gave), not a bug fix or a changed requirement. Keep the conditions they stated. Take the example from the real code, trimmed to the lines that carry the opinion, and rename nothing. Before recording, list the language\'s opinions: supersede one that says the same thing rather than adding another. Recording the same statement and example twice changes nothing.',
+    promptSnippet: "Record, supersede, retract and list the user's opinions about code",
+    promptGuidelines: [
+      "Use rbtr_opinion to record an opinion when the user states a preference about code that holds beyond the task in hand, or asks you to remember one; say in one line what you recorded.",
+      "Use rbtr_opinion with `retract`, or `record` with `supersedes`, when the user says a recorded opinion is wrong or has changed.",
+    ],
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("record"), Type.Literal("retract"), Type.Literal("list")], {
+        description: "`record` an opinion, `retract` opinions by id, or `list` them.",
+      }),
+      language: Type.Optional(
+        Type.String({
+          description: "record: the language the opinion is about (required). list: only this language's opinions.",
+        }),
+      ),
+      statement: Type.Optional(
+        Type.String({ description: "record: the opinion in the user's words, with the conditions they stated." }),
+      ),
+      example: Type.Optional(
+        Type.String({
+          description:
+            "record: a diff body; `-` lines show the code objected to, `+` lines the code preferred, lines starting with a space are context. At least one `-` line.",
+        }),
+      ),
+      origin: Type.Optional(
+        Type.Union([Type.Literal("feedback"), Type.Literal("review"), Type.Literal("stated")], {
+          description:
+            "record: what the opinion responded to: `feedback` on or a correction of your work, a `review` of code, or `stated` directly (default).",
+        }),
+      ),
+      supersedes: Type.Optional(
+        Type.Array(Type.String(), {
+          description: "record: ids of live opinions of the same language this one replaces.",
+        }),
+      ),
+      ids: Type.Optional(Type.Array(Type.String(), { description: "retract: ids of the opinions to withdraw." })),
+      states: Type.Optional(
+        Type.Array(Type.Union([Type.Literal("live"), Type.Literal("superseded"), Type.Literal("retracted")]), {
+          description: "list: the states to list (default: live).",
+        }),
+      ),
+    }),
+    prepareArguments: prepareStringLists("supersedes", "ids", "states"),
+    outputSchema: replySchema(
+      "OpinionRecordResponse",
+      "OpinionRetractResponse",
+      "OpinionListResponse",
+      "ErrorResponse",
+    ),
+    renderCall: (args, theme) => renderOpinionCall(args, theme),
+    renderResult: (result, options, theme) => renderOpinionResult(result, options, theme),
+
+    async execute(_toolCallId, params, signal) {
+      try {
+        switch (params.action) {
+          case "record": {
+            const { language, statement, example } = params;
+            if (language === undefined || statement === undefined || example === undefined) {
+              throw new Error(
+                "`record` needs `language`, `statement` and `example`. Example: {action: 'record', language: 'python', statement: 'Return early rather than nest.', example: '-    if user:\\n+    if not user:\\n'}",
+              );
+            }
+            const origin = params.origin ?? "stated";
+            const supersedes = params.supersedes ?? [];
+            return toolResult(await recordOpinion({ language, statement, example, origin, supersedes }, signal));
+          }
+          case "retract": {
+            const ids = params.ids ?? [];
+            if (ids.length === 0)
+              throw new Error("`retract` needs `ids`. Example: {action: 'retract', ids: ['a1e90b2efa2eff04']}");
+            return toolResult(await retractOpinions([ids[0], ...ids.slice(1)], signal));
+          }
+          case "list": {
+            const given = params.states ?? [];
+            const states: [OpinionState, ...OpinionState[]] =
+              given.length > 0 ? [given[0], ...given.slice(1)] : ["live"];
+            return toolResult(await listOpinions(states, params.language, signal));
+          }
+        }
       } catch (err) {
         return mapDaemonError(err);
       }

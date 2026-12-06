@@ -7,33 +7,31 @@ For usage, see [README.md](README.md).
 
 ## What pi-rbtr is
 
-pi-rbtr connects [pi][pi-pkg] to rbtr's code index. It
-registers tools the model calls, adds what the index knows
-to the results of the model's own `bash`, `read`, `write` and
-`edit` calls, and shows the index's state in pi's footer.
+pi-rbtr connects [pi][pi-pkg] to rbtr. It gives the model tools
+for the code index and the opinion store, adds index facts to
+the model's own tool results and shows progress in the footer.
 
 [pi-pkg]: https://pi.dev/docs/latest/packages
 
-It does no indexing. rbtr's daemon does the work, and
-pi-rbtr asks it over ZMQ; when no daemon answers, it runs
-the `rbtr` CLI instead. Both reply with the same JSON
-objects, defined in Python and generated into TypeScript
-(`generated/`); pi-rbtr checks every reply, from the daemon or
-the CLI, against the generated schema of the reply it asked for. pi-rbtr keeps no
-index or build state of its own, only how to reach rbtr.
+rbtr owns the index, build state and saved opinions. pi-rbtr
+asks the daemon over ZMQ, falling back to the `rbtr` CLI. Both
+return the same JSON messages, defined in Python and generated
+into TypeScript (`generated/`). The extension validates each reply
+against the expected schema.
 
 ---
 
 ## How a session works
 
-When a session starts, pi-rbtr finds rbtr, starts or restarts its daemon if its version
-needs it, and reads the index status. If the repository has no index, it starts one.
-Outside a git repository rbtr replies `repo_not_found`, and pi-rbtr starts no index and
-adds no prompt section. All of this runs in the background, and tools wait for it.
+When a session starts, pi-rbtr finds rbtr, starts or restarts its daemon
+as needed and reads the index status. With `autoIndex` on, it starts a
+build for an unindexed repository. Outside Git, rbtr replies
+`repo_not_found`; pi-rbtr skips indexing and the index prompt section.
+Startup runs in the background and tool calls wait for it.
 
-A tool call goes to the daemon first, and to the CLI when
-the daemon cannot be reached. Whatever rbtr replies goes
-back to the model as rbtr's JSON object, errors included.
+Tools use the daemon first and fall back to the CLI. The resulting
+[reply](#replies-the-response-for-scripts-text-for-the-model) supplies
+both the structured result for scripts and the text the model reads.
 
 The daemon publishes notifications about its builds.
 pi-rbtr subscribes to them and paints the footer: progress
@@ -136,15 +134,11 @@ which reads do not need. After 30 s the model gets rbtr's
 Each tool returns rbtr's response three ways. A codemode script
 gets the object as `structuredContent`, typed by the tool's
 output schema; the renderers draw from `details.response`; and
-the model reads `content`, the text `model-text.ts` renders from
-the same object. A script never reads `content`, so the text is
-shaped for the model alone.
-
-The text uses the `[rbtr index]` facts' line shapes, so the model
-reads one vocabulary for the index: `path:line kind name`, each
-file once, a method named `Class::method` as `rbtr_read_symbol`
-takes it. A read first names the commit it read and how rbtr chose
-it, which the model cannot know otherwise. Outlines leave out
+the model reads `content`, text rendered from the same response.
+For index lookups, `model-text.ts` shares the `[rbtr index]` facts'
+vocabulary: `path:line kind name`, each file once, a method named
+`Class::method` as `rbtr_read_symbol` takes it. A read first names
+the snapshot rbtr read and how it chose it. Outlines leave out
 imports, comments and fragments (`OUTLINE_EXCLUDES`, asked of rbtr with the
 `kinds` filter), and search previews carry 8 lines
 (`SEARCH_PREVIEW_LINES`, about half the median hit) with
@@ -266,39 +260,15 @@ job under other names.
 
 ### One decider for yes-or-no questions
 
-Some facts need a judgement no rule makes, such as whether
-code is worth searching for. Each feature owns its question and
-what it does with the answer; `decider.ts` owns who answers.
-The `decider` setting names one of two kinds of model:
+Post-write search supplies a question to `decider.ts`, which selects
+a model through pi's registry. A chat model answers through
+`streamSimple` in a few tokens; a classifier answers a boolean question
+through `classify`, with `YES_FROM` as the threshold for yes.
 
-- `{ "kind": "llm" }` asks a chat model, the session's unless
-  `model` names another, through
-  `ctx.modelRegistry.streamSimple`, with no reasoning and a few
-  tokens, and reads the first word of the reply.
-- `{ "kind": "classifier", "model": … }` asks a decision model
-  a `bool` question through `ctx.modelRegistry.classify`, and
-  takes a probability of `YES_FROM` or more as yes.
-
-`loadSettings` parses the setting once. A decision model
-without a model name cannot be represented, and a malformed
-setting falls back to the default with a warning.
-
-When no decision comes, the feature carries on as if it had
-not asked: a model that is missing or has no credentials, an
-error, a reply that is neither yes nor no, or a wait past
-`DECIDE_TIMEOUT_MS`. A named model that cannot be called is
-reported once per session, because every running process must
-be visible. Strings in the question's state are cut at
-`STATE_STRING_LIMIT`, so a long diff cannot break the call.
-
-pi has no setting that picks a decision model for extensions:
-`ctx.modelRegistry.classify()` takes its model from the caller,
-and pi's own Jev router example names its model in code. So
-pi-rbtr owns the choice and exposes it as one setting. A
-setting per feature would be several settings for one choice.
-A decider that could be turned off would leave a feature
-running that never decides; a feature's own setting turns the
-feature off instead.
+The shared helper bounds input strings and the time it waits. An
+unavailable model, an error or an unreadable answer leaves the caller
+without a decision. An unavailable named model is reported once per
+session. The `decider` setting chooses who answers the question.
 
 ### The repository root comes from rbtr
 
@@ -308,6 +278,15 @@ subdirectory or through a symlink. pi-rbtr takes the root
 from rbtr's replies: a status reply states it even when
 nothing is indexed. Notifications are matched to the
 session by that root, and the index facts name files from it.
+
+### The opinion tool
+
+`rbtr_opinion` is the agent's interface to the
+[core opinion store](../rbtr/ARCHITECTURE.md#the-opinion-file).
+The agent has the conversation in context, so it decides whether a
+correction contains a lasting preference and how to state it. The tool
+uses the [repository root](#the-repository-root-comes-from-rbtr) as
+provenance when recording an opinion.
 
 ### No build state in the extension
 

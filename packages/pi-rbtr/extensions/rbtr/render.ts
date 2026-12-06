@@ -432,6 +432,47 @@ export function renderIndexResult(result: ToolResult, options: { isPartial: bool
   return new Text(theme.fg("dim", getContentText(result)), 0, 0);
 }
 
+export function renderOpinionCall(args: Record<string, unknown>, theme: Theme): Text {
+  const action = typeof args.action === "string" ? args.action : "";
+  const subject =
+    action === "record" && typeof args.statement === "string"
+      ? args.statement
+      : action === "retract"
+        ? decodeStringList(args.ids).join(", ")
+        : typeof args.language === "string"
+          ? args.language
+          : "";
+  return new Text(theme.fg("toolTitle", theme.bold(`rbtr_opinion ${action} `)) + theme.fg("accent", subject), 0, 0);
+}
+
+/** One line saying what was recorded, retracted or listed: the user's announcement. */
+export function renderOpinionResult(result: ToolResult, options: { isPartial: boolean }, theme: Theme): Text {
+  if (options.isPartial) return new Text(theme.fg("muted", "Recording…"), 0, 0);
+
+  const response = responseOf(result);
+  switch (response?.kind) {
+    case "opinion_record": {
+      const superseded = response.superseded ?? [];
+      const replaced = superseded.length > 0 ? `, replacing ${superseded.join(", ")}` : "";
+      return new Text(
+        theme.fg("success", `✓ opinion recorded: ${response.opinion.statement}`) + theme.fg("dim", replaced),
+        0,
+        0,
+      );
+    }
+    case "opinion_retract":
+      return new Text(theme.fg("success", `✓ opinions retracted: ${response.retracted.join(", ")}`), 0, 0);
+    case "opinion_list": {
+      const lines = [`${response.opinions.length} opinions`];
+      for (const opinion of response.opinions) {
+        lines.push(theme.fg("muted", `  ${opinion.id}  ${opinion.language}  ${opinion.state}  ${opinion.statement}`));
+      }
+      return new Text(lines.join("\n"), 0, 0);
+    }
+  }
+  return new Text(theme.fg("dim", getContentText(result)), 0, 0);
+}
+
 export function renderStatusCall(_args: Record<string, unknown>, theme: Theme): Text {
   return new Text(theme.fg("toolTitle", theme.bold("rbtr_status")), 0, 0);
 }

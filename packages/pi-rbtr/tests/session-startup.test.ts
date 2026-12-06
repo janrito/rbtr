@@ -220,6 +220,7 @@ test("the housekeeping tools start inactive, and rbtr_index_tools makes them act
       "rbtr_changed_symbols",
       "rbtr_list_symbols",
       "rbtr_watch",
+      "rbtr_opinion",
       "rbtr_index_tools",
     ]),
   );

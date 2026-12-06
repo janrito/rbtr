@@ -3245,6 +3245,12 @@ background policy and storage, the shared resource constraints, and why
 running work determines resource lifetime. [Index files](#index-files)
 covers the separate database ownership rules.
 
+**Clients interpret feedback; rbtr stores opinions.** An extension
+interprets its own session events and sends an ordinary opinion request.
+Storing session identifiers in core would couple readers to the platform
+that recorded each opinion, even though the stored preference can be
+used by any client.
+
 **ZMQ for the daemon.** The transport needs
 request/response for queries and fan-out for build progress,
 over a local socket, with clients that come and go. HTTP gives

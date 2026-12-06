@@ -20,6 +20,7 @@ import {
   renderFindRefsResult,
   renderIndexResult,
   renderListSymbolsResult,
+  renderOpinionResult,
   renderReadSymbolResult,
   renderSearchResult,
   renderStatusResult,
@@ -114,6 +115,42 @@ describe("renderIndexResult", () => {
   ] as const)("shows %s", ([_name, response, expected], { theme }) => {
     const text = renderIndexResult(daemonResult(response), { isPartial: false }, theme).render(200).join("\n");
     expect(plain(text)).toContain(expected);
+  });
+});
+
+describe("renderOpinionResult", () => {
+  const opinion = {
+    id: "a1e90b2efa2eff04",
+    language: "python",
+    statement: "Return early rather than nest.",
+    example: "-    if user:\n+    if not user:\n",
+    state: "live",
+    created_at: "2026-12-02T10:00:00Z",
+    origin: "feedback",
+    repo_path: "/work/rbtr",
+  };
+  test.for([
+    [
+      "what was recorded, and what it replaced",
+      { kind: "opinion_record", opinion, superseded: ["0f0e0d0c0b0a0908"] },
+      "✓ opinion recorded: Return early rather than nest., replacing 0f0e0d0c0b0a0908",
+    ],
+    [
+      "what was retracted",
+      { kind: "opinion_retract", retracted: ["a1e90b2efa2eff04"] },
+      "✓ opinions retracted: a1e90b2efa2eff04",
+    ],
+    [
+      "each opinion listed",
+      { kind: "opinion_list", opinions: [opinion] },
+      "1 opinions\n  a1e90b2efa2eff04  python  live  Return early rather than nest.",
+    ],
+  ] as const)("shows %s", ([_name, response, expected], { theme }) => {
+    const text = renderOpinionResult(daemonResult(response), { isPartial: false }, theme).render(200).join("\n");
+    const lines = plain(text)
+      .split("\n")
+      .map((line) => line.trimEnd());
+    expect(lines.join("\n")).toBe(expected);
   });
 });
 

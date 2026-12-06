@@ -1,17 +1,10 @@
 # pi-rbtr
 
-A [pi] extension package that connects the agent to rbtr's
-structural code index in three ways:
-
-- **Tools** to search by name, keyword or concept, read a
-  symbol's source, list a file's structure, trace dependency
-  edges, and compare the symbols that changed between git refs,
-  without building shell commands or parsing raw output.
-- **Index facts** added to the agent's own `bash`, `read`,
-  `write` and `edit` results: where a name it searched for is
-  defined, a long file's outline, and code like what it just
-  wrote.
-- **A footer** showing the state of the index.
+A [pi] extension for finding, reading and reviewing code with rbtr.
+The agent can search by name or meaning, follow dependencies and see
+which symbols changed between Git refs. pi-rbtr also adds index facts
+to the agent's own tool results, shows indexing progress in the footer,
+and helps it [remember your coding preferences](#coding-preferences).
 
 [pi]: https://pi.dev
 
@@ -27,18 +20,8 @@ uv tool install rbtr
 pi install npm:@janrito/pi-rbtr
 ```
 
-Optionally, name a decision model. Before some index facts,
-pi-rbtr asks a model a yes-or-no question, such as whether code
-the agent just wrote is worth searching for. A decision model is
-made for such questions and answers with a probability; without
-one, the session's model answers. To use Jev through OpenRouter,
-put this in `~/.pi/agent/pi-rbtr.json`:
-
-```json
-{ "decider": { "kind": "classifier", "model": "openrouter/~typesafe/jev-latest" } }
-```
-
-[The decider](#the-decider) lists the other choices.
+The extension uses the session's model for short yes-or-no questions
+unless you [choose a different model](#the-decider).
 
 For development from a local clone (no global install):
 
@@ -53,8 +36,8 @@ pi install -l ./packages/pi-rbtr
 
 ## What pi-rbtr adds
 
-Nine tools, registered when pi loads the extension. `rbtr_status` and `rbtr_gc` start
-inactive; `rbtr_index_tools` loads them when the agent needs them:
+pi registers the tools below when it loads the extension.
+`rbtr_index_tools` activates `rbtr_status` and `rbtr_gc` on request.
 
 | Tool                   | Description                                                                                                                       |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -64,6 +47,7 @@ inactive; `rbtr_index_tools` loads them when the agent needs them:
 | `rbtr_find_refs`       | Find references via the dependency graph (calls, bases, imports, docs)                                                            |
 | `rbtr_changed_symbols` | Symbols that changed between two git refs                                                                                         |
 | `rbtr_watch`           | Watch refs and keep them indexed (background, incremental)                                                                        |
+| `rbtr_opinion`         | Record, supersede, retract and list your [coding preferences](#coding-preferences)                                                |
 | `rbtr_index_tools`     | Load `rbtr_status` and `rbtr_gc`, which start inactive                                                                            |
 | `rbtr_status`          | Check whether the index exists and how many symbols it contains                                                                   |
 | `rbtr_gc`              | Reclaim index storage. **Destructive**; previews as a dry run, and deletes only after you confirm                                 |
@@ -96,13 +80,11 @@ what it is used instead of, and the tools that find code are listed first.
 Shapes, not fixtures — the line numbers and scores below move
 with the code they describe.
 
-Every tool's reply is rbtr's own response, in the shape its output schema declares.
-codemode scripts receive that object as a structured value. The model reads it as text:
-one line per symbol as `path:line kind name`, each file once, and a method named with
-its scope (`EngineArgs::add_cli_args`, as `rbtr_read_symbol` takes it). A read first
-names the snapshot it read: its SHA, and whether that was the ref asked for, `head`, the
-dirty working tree, or the latest indexed commit because the one asked for is not
-indexed yet.
+codemode scripts receive rbtr's replies as structured values. The
+model reads concise text with file paths, line ranges and symbol names,
+qualified where relevant (`EngineArgs::add_cli_args`). A read names the
+snapshot it used: the requested ref, `head`, the dirty working tree or
+the latest indexed commit.
 
 **`rbtr_search`** — query in, ranked hits out, each with the first
 8 lines of its source:
@@ -219,8 +201,8 @@ used by: django/db/models/sql/compiler.py, django/db/models/__init__.py
   the functions, classes and other named definitions with
   their line ranges, without imports or comments. A file is
   outlined once while the outline is in the model's context.
-- After a `write` or `edit`: code elsewhere in the repository
-  that does a similar job, to reuse or to match. The
+- After a `write` or `edit`: code in the repository that does
+  a similar job, to reuse or to match. The
   [decider](#the-decider) first judges whether the code is
   worth searching for. A chat model then picks the lines that
   show what it does, and rbtr searches for them by meaning, so
@@ -243,6 +225,15 @@ Nothing is appended when the index has nothing to add, when
 the tool failed, when the daemon is not running, or when the
 search looks only outside the repository (after a `cd`
 elsewhere, or with paths outside it).
+
+### Coding preferences
+
+Tell the agent what to remember: “For Python, prefer early returns
+when the alternative is nesting the success path.” When it records
+the preference with `rbtr_opinion`, the tool shows a confirmation such
+as `✓ opinion recorded: Prefer early returns to nesting the success path.`
+The opinion includes a diff from real code and belongs to you across
+repositories. You can also ask the agent to list, replace or retract it.
 
 ### Footer
 
@@ -314,9 +305,8 @@ trusts the project (`/trust`), like pi's own `.pi/` files:
 
 ### The decider
 
-Before an index fact that needs a judgement, such as whether
-written code is worth searching for, pi-rbtr asks a yes-or-no
-question of the model the `decider` setting names:
+The `decider` setting selects the model for yes-or-no questions
+about [written code](#index-facts-in-the-agents-own-tools):
 
 ```jsonc
 "decider": { "kind": "classifier", "model": "openrouter/~typesafe/jev-latest" } // a decision model
@@ -331,10 +321,9 @@ search for after a write needs a chat model either way: the one
 an `llm` decider names, else the session's. `/rbtr-settings`
 shows the decider in use.
 
-A malformed setting falls back to the session's model. A named
-model that cannot be called, because it is not in pi's catalog
-or has no credentials, answers nothing, and the facts that need
-it are not added. pi warns about either, once per session.
+A malformed setting falls back to the session's model. If a named
+model is unavailable, pi-rbtr skips the hint or index note that needs
+its answer. pi warns about either case once per session.
 
 ### CLI invocation modes
 

@@ -4,6 +4,8 @@
  * the tools.
  */
 
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import type { ToolAnnotations } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { Check } from "typebox/schema";
@@ -45,6 +47,18 @@ const { subject } = inject("corpus");
 
 /** A name nothing defines. */
 const unknown = `${subject.name}_defined_nowhere`;
+
+/** An opinion's id: the first 16 hex digits of the sha256 of its language, statement and example, joined by the unit separator. */
+function opinionId(language: string, statement: string, example: string): string {
+  return createHash("sha256").update([language, statement, example].join("\x1f")).digest("hex").slice(0, 16);
+}
+
+/** An example diff: nested code objected to, an early return preferred. */
+const earlyReturn = `-    if user:
+-        return user.name
++    if not user:
++        return None
+`;
 
 /** A call at the ref no daemon has indexed, which every read refuses. */
 const unindexed = { ref: "unindexed" };
@@ -266,6 +280,40 @@ describe("in a repository of the test's own", () => {
     ]);
   });
 
+  // Opinions are kept in the daemon's data directory, which other test
+  // files share, so this one records a statement of its own.
+  test("rbtr_opinion: records in the session's repository, lists, and retracts", async ({ ask, writableRepo, pi }) => {
+    const statement = `Return early rather than nest (${writableRepo}).`;
+    const id = opinionId("python", statement, earlyReturn);
+    await pi.start();
+    await checkReplies(pi, ask, writableRepo, [
+      [
+        {
+          name: "rbtr_opinion",
+          args: { action: "record", language: "python", statement, example: earlyReturn, origin: "feedback" },
+        },
+        {
+          reply: {
+            kind: "opinion_record",
+            opinion: { id, statement, origin: "feedback", repo_path: realpathSync(writableRepo), state: "live" },
+          },
+        },
+      ],
+      [
+        { name: "rbtr_opinion", args: { action: "list", language: "python" } },
+        { reply: { kind: "opinion_list", opinions: expect.arrayContaining([expect.objectContaining({ id })]) } },
+      ],
+      [
+        { name: "rbtr_opinion", args: { action: "retract", ids: [id] } },
+        { reply: { kind: "opinion_retract", retracted: [id] } },
+      ],
+      [
+        { name: "rbtr_opinion", args: { action: "retract", ids: ["0000000000000000"] } },
+        { reply: { kind: "error", code: "invalid_request" } },
+      ],
+    ]);
+  });
+
   describe("while it builds", () => {
     test.override({ longBuild: true });
 
@@ -378,6 +426,35 @@ describe("with a daemon of its own", () => {
       ["rbtr_list_symbols", false, false],
       ["rbtr_read_symbol", false, false],
     ]);
+  });
+
+  test("with the daemon gone, an opinion is recorded from the CLI in the session's repository", async ({
+    cli,
+    processes,
+    repo,
+    pi,
+  }) => {
+    await pi.start();
+    // A first call waits out the daemon's start in the background, so the stop finds it.
+    await pi.run({ name: "rbtr_opinion", args: { action: "list" } });
+    cli("daemon", "stop");
+    const statement = "Return early rather than nest the path that succeeds.";
+    const [end] = await pi.run({
+      name: "rbtr_opinion",
+      args: { action: "record", language: "python", statement, example: earlyReturn, origin: "review" },
+    });
+    expect(processes()).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^python3 -m rbtr --json opinion record /)]),
+    );
+    expect(end.result.structuredContent).toMatchObject({
+      kind: "opinion_record",
+      opinion: {
+        id: opinionId("python", statement, earlyReturn),
+        example: earlyReturn,
+        origin: "review",
+        repo_path: realpathSync(repo),
+      },
+    });
   });
 
   test("with the daemon gone, a found and a refused reply come from the CLI and are the same", async ({

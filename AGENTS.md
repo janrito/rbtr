@@ -30,6 +30,12 @@ awkward".
 - Configuration lives in a central, transparent location.
   No hidden state scattered across the codebase.
 - Styling is defined centrally. No ad-hoc formatting.
+- **rbtr is independent of any agent platform.** Its
+  requests, replies and stored data name nothing of pi or
+  any other harness. A platform's plugin (pi-rbtr, and
+  later others, such as one for Claude Code) adapts that
+  platform to rbtr; what only one platform can supply, such
+  as its session ids, stays in its plugin.
 - **Language plugins never touch polars or dataframely**, in
   their code or their tests. A plugin speaks core's domain
   types and registration helpers; frames, row schemas and
