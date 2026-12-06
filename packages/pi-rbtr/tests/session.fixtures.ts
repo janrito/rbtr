@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -67,9 +68,24 @@ import rbtrIndexExtension from "../extensions/rbtr/index.js";
 import { RbtrReplyError } from "../extensions/rbtr/reply-error.js";
 import type { Corpus } from "./global-setup.js";
 import { type FakeDaemonHandle, startFakeDaemon } from "./helpers/fake-daemon.js";
+import { JUDGE, type Judge, judge, judgeProvider } from "./helpers/judge.js";
 import { TEST_RBTR_ENV } from "./rbtr-env.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+
+/** The file rbtr's settings are read from, in the agent directory and in a project's `.pi`. */
+const SETTINGS = "pi-rbtr.json";
+
+/**
+ * Add *settings* to `pi-rbtr.json` in *dir*, keeping what it already
+ * sets; returns what puts the file back as it was.
+ */
+function addSettings(dir: string, settings: Record<string, unknown>): () => void {
+  const path = join(dir, SETTINGS);
+  const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  writeFileSync(path, JSON.stringify({ ...(before === undefined ? {} : JSON.parse(before)), ...settings }));
+  return () => (before === undefined ? rmSync(path) : writeFileSync(path, before));
+}
 
 /** A `command` setting for an rbtr that runs but cannot reach its index (`fixtures/daemon-at.ts`). */
 export const DAEMON_AT = join(FIXTURES, "daemon-at.ts");
@@ -248,6 +264,7 @@ async function sessionRuntime(
   cwd: string,
   agentDir: string,
   faux: FauxProviderHandle,
+  script: Judge,
   extensions: ExtensionFactory[],
   { projectTrusted = true, settings = {} }: { projectTrusted?: boolean; settings?: PiSettings } = {},
 ): Promise<AgentSessionRuntime> {
@@ -256,6 +273,7 @@ async function sessionRuntime(
     modelsPath: join(agentDir, "models.json"),
   });
   modelRuntime.registerNativeProvider(faux.provider);
+  modelRuntime.registerNativeProvider(judgeProvider(script));
   // An SDK host decides trust here; pi's CLI asks the user or reads trust.json.
   const settingsManager = SettingsManager.inMemory(settings, { projectTrusted });
   return createAgentSessionRuntime(
@@ -297,6 +315,7 @@ export const test = base.extend<{
   ask: Ask;
   ownDaemon: boolean;
   rbtr: { agentDir: string; dataDir: string; logDir: string; cli: (...args: string[]) => string };
+  judge: Judge;
   cli: (...args: string[]) => string;
   projectSettings: Record<string, unknown>;
   longBuild: boolean;
@@ -352,6 +371,9 @@ export const test = base.extend<{
   // never write to it: a test that does works on `writableRepo`.
   repo: [async ({ corpus }, use) => use(corpus.repo), { scope: "file" }],
 
+  // The decision model the session's decider asks: no, until a test scripts its next answer.
+  judge: async ({ task: _ }, use) => use(judge()),
+
   // Ask the shared daemon a request about any repository.
   ask: async ({ shared }, use) => {
     await use(async (request) => {
@@ -374,6 +396,8 @@ export const test = base.extend<{
   // holds `repo`, and a daemon stopped at teardown.
   rbtr: async ({ temp, shared, corpus, ownDaemon }, use) => {
     const agentDir = mkdtempSync(join(temp, "pi-agent-"));
+    // The decider is the fake judge, so no decision takes a reply scripted for the agent.
+    writeFileSync(join(agentDir, SETTINGS), JSON.stringify({ decider: JUDGE }));
     const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     const own = ownDaemon
@@ -531,8 +555,7 @@ export const test = base.extend<{
           }
         : { kind: "error", code: "internal", message: `the fake daemon serves no ${request.kind}` };
     const fake = await startFakeDaemon({ reply: status });
-    const settings = join(rbtr.agentDir, "pi-rbtr.json");
-    writeFileSync(settings, JSON.stringify({ command: DAEMON_AT }));
+    const restore = addSettings(rbtr.agentDir, { command: DAEMON_AT });
     const report: DaemonStatus = {
       running: true,
       pid: process.pid,
@@ -543,7 +566,7 @@ export const test = base.extend<{
     process.env.RBTR_DAEMON_STATUS = JSON.stringify(report);
     await use(fake);
     delete process.env.RBTR_DAEMON_STATUS;
-    rmSync(settings);
+    restore();
     await fake[Symbol.asyncDispose]();
   },
 
@@ -600,14 +623,14 @@ export const test = base.extend<{
     const release = join(mkdtempSync(join(temp, "rbtr-release-")), "release");
     const dir = settingsScope === "global" ? rbtr.agentDir : join(cwd, ".pi");
     mkdirSync(dir, { recursive: true });
-    const settings = join(dir, "pi-rbtr.json");
-    writeFileSync(settings, JSON.stringify({ command: join(FIXTURES, "held-rbtr.ts") }));
+    const restore = addSettings(dir, { command: join(FIXTURES, "held-rbtr.ts") });
     process.env.RBTR_RELEASE = release;
     process.env.RBTR_HOLD_ON = holdOn;
     process.env.RBTR_HELD_PROGRAM = heldProgram;
     await use({ release: () => writeFileSync(release, "") });
     writeFileSync(release, "");
-    rmSync(settingsScope === "global" ? settings : dir, { recursive: true, force: true });
+    if (settingsScope === "global") restore();
+    else rmSync(dir, { recursive: true, force: true });
     delete process.env.RBTR_RELEASE;
     delete process.env.RBTR_HOLD_ON;
     delete process.env.RBTR_HELD_PROGRAM;
@@ -631,7 +654,7 @@ export const test = base.extend<{
           seen = ctx.ui.theme;
         });
       };
-      const runtime = await sessionRuntime(temp, agentDir, fauxProvider(), [probe]);
+      const runtime = await sessionRuntime(temp, agentDir, fauxProvider(), judge(), [probe]);
       await runtime.session.bindExtensions({});
       await runtime.dispose();
       rmSync(agentDir, { recursive: true, force: true });
@@ -641,10 +664,10 @@ export const test = base.extend<{
     { scope: "file" },
   ],
 
-  pi: async ({ rbtr, cwd, projectTrusted, piSettings, theme }, use) => {
+  pi: async ({ rbtr, judge, cwd, projectTrusted, piSettings, theme }, use) => {
     const faux = fauxProvider();
     const { extensions, inputs } = extensionsRecordingInputs(true);
-    const runtime = await sessionRuntime(cwd, rbtr.agentDir, faux, extensions, {
+    const runtime = await sessionRuntime(cwd, rbtr.agentDir, faux, judge, extensions, {
       projectTrusted,
       settings: piSettings,
     });
@@ -708,10 +731,10 @@ export const test = base.extend<{
   // A session whose host passes no UI and never initialises pi's theme, as
   // pi's SDK examples do. A file that uses it must not use `pi` or `theme`,
   // which initialise the theme for the whole file.
-  sdkHost: async ({ rbtr, repo }, use) => {
+  sdkHost: async ({ rbtr, judge, repo }, use) => {
     const faux = fauxProvider();
     const { extensions, inputs } = extensionsRecordingInputs(false);
-    const runtime = await sessionRuntime(repo, rbtr.agentDir, faux, extensions);
+    const runtime = await sessionRuntime(repo, rbtr.agentDir, faux, judge, extensions);
     await use(piSession(runtime, faux, inputs));
     await runtime.dispose();
   },

@@ -24,6 +24,8 @@ export interface RbtrIndexSettings {
   autoIndex: boolean;
   /** Append index facts to `bash` searches and large-file reads. */
   annotate: boolean;
+  /** Ask whether messages or edits between turns give feedback worth noticing. */
+  captureOpinions: boolean;
   decider: Decider;
 }
 
@@ -31,6 +33,7 @@ export const DEFAULTS: RbtrIndexSettings = {
   command: "rbtr",
   autoIndex: true,
   annotate: true,
+  captureOpinions: true,
   decider: { kind: "llm" },
 };
 

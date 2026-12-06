@@ -51,6 +51,9 @@ appends it to the result. After a write or an edit, it first
 asks a model whether the code is worth searching for, and if
 so appends code in the repository like it.
 
+When the user replies, [opinion capture](#opinion-capture) can add
+a feedback hint to the model's context for the new turn.
+
 ---
 
 ## Choices
@@ -260,15 +263,17 @@ job under other names.
 
 ### One decider for yes-or-no questions
 
-Post-write search supplies a question to `decider.ts`, which selects
-a model through pi's registry. A chat model answers through
+Post-write search and opinion capture each supply their own question
+and decide what to do with the answer. They share `decider.ts`, which
+selects a model through pi's registry. A chat model answers through
 `streamSimple` in a few tokens; a classifier answers a boolean question
 through `classify`, with `YES_FROM` as the threshold for yes.
 
 The shared helper bounds input strings and the time it waits. An
 unavailable model, an error or an unreadable answer leaves the caller
 without a decision. An unavailable named model is reported once per
-session. The `decider` setting chooses who answers the question.
+session. One setting chooses who answers both features; each feature's
+own switch determines whether to ask.
 
 ### The repository root comes from rbtr
 
@@ -279,7 +284,7 @@ from rbtr's replies: a status reply states it even when
 nothing is indexed. Notifications are matched to the
 session by that root, and the index facts name files from it.
 
-### The opinion tool
+### Opinion capture
 
 `rbtr_opinion` is the agent's interface to the
 [core opinion store](../rbtr/ARCHITECTURE.md#the-opinion-file).
@@ -287,6 +292,11 @@ The agent has the conversation in context, so it decides whether a
 correction contains a lasting preference and how to state it. The tool
 uses the [repository root](#the-repository-root-comes-from-rbtr) as
 provenance when recording an opinion.
+
+In `before_agent_start`, pi-rbtr asks whether the new message gives
+feedback on the previous reply. A yes adds a note to the turn already
+starting. The note prompts the agent to consider recording an opinion;
+the decision alone records nothing. Switching capture off skips the check.
 
 ### No build state in the extension
 
@@ -329,8 +339,8 @@ daemon and a real git repository. The daemon runs with
 embedding off (`RBTR_EMBED=false`, `tests/rbtr-env.ts`), so
 no embedding model runs and search matches by keywords alone,
 which is enough to test what the extension does with its hits.
-The faux model also answers the decider and picks the lines to
-search for after a write.
+A fake decision model answers the decider. The faux chat model
+picks the lines to search for after a write.
 `tests/session.fixtures.ts` and `tests/global-setup.ts`
 describe the setup.
 

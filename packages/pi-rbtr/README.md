@@ -235,6 +235,12 @@ as `✓ opinion recorded: Prefer early returns to nesting the success path.`
 The opinion includes a diff from real code and belongs to you across
 repositories. You can also ask the agent to list, replace or retract it.
 
+With automatic capture on, pi-rbtr sends your reply and the agent's
+preceding reply to the configured [decider](#the-decider). A reply
+judged to be feedback adds a session note the agent sees and the
+terminal does not show. The agent still decides what to record. See
+[Configuration](#configuration) to turn automatic capture off.
+
 ### Footer
 
 The extension shows index state in the pi footer:
@@ -292,21 +298,28 @@ trusts the project (`/trust`), like pi's own `.pi/` files:
   "command": "rbtr",
   "autoIndex": true,
   "annotate": true,
+  "captureOpinions": true,
   "decider": { "kind": "llm" }
 }
 ```
 
-| Key         | Default             | Description                                                                                |
-| ----------- | ------------------- | ------------------------------------------------------------------------------------------ |
-| `command`   | `"rbtr"`            | How to invoke the CLI (see below)                                                          |
-| `autoIndex` | `true`              | Index this repository when it is not indexed, at session start and when the daemon returns |
-| `annotate`  | `true`              | Append index facts to the agent's `bash`, `read`, `write` and `edit` results (see above)   |
-| `decider`   | `{ "kind": "llm" }` | The model that answers pi-rbtr's yes-or-no questions (see below)                           |
+| Key               | Default             | Description                                                                                |
+| ----------------- | ------------------- | ------------------------------------------------------------------------------------------ |
+| `command`         | `"rbtr"`            | How to invoke the CLI (see below)                                                          |
+| `autoIndex`       | `true`              | Index this repository when it is not indexed, at session start and when the daemon returns |
+| `annotate`        | `true`              | Append index facts to the agent's `bash`, `read`, `write` and `edit` results (see above)   |
+| `captureOpinions` | `true`              | Ask the decider about feedback in messages                                                 |
+| `decider`         | `{ "kind": "llm" }` | The model that answers pi-rbtr's yes-or-no questions (see below)                           |
+
+To stop automatic opinion hints, turn off **Suggest opinions from
+feedback** in `/rbtr-settings` or set `"captureOpinions": false`.
+You can still ask the agent to record an opinion with `rbtr_opinion`.
 
 ### The decider
 
 The `decider` setting selects the model for yes-or-no questions
-about [written code](#index-facts-in-the-agents-own-tools):
+about [written code](#index-facts-in-the-agents-own-tools) and
+[feedback](#coding-preferences):
 
 ```jsonc
 "decider": { "kind": "classifier", "model": "openrouter/~typesafe/jev-latest" } // a decision model

@@ -3,44 +3,33 @@
  * kind of model's answer becomes yes or no, when there is no decision, and
  * how the setting is read. The models are pi's own registry over fakes: the
  * session's model and a named one are pi-ai's faux chat models, and a
- * decision model is a provider pi-ai's `createProvider` makes, with a
+ * decision model is the fake judge (`helpers/judge.ts`), a provider with a
  * `classify` that answers as each test scripts it.
  */
 
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type ClassifierContext,
-  type ClassifierModel,
-  type ClassifierResult,
-  createProvider,
-  type FauxProviderHandle,
-  fauxAssistantMessage,
-  fauxProvider,
-  type JsonObject,
-} from "@earendil-works/pi-ai";
+import { type FauxProviderHandle, fauxAssistantMessage, fauxProvider, type JsonObject } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { test as base, beforeEach, describe, expect, vi } from "vitest";
 
 import { DECIDE_TIMEOUT_MS, decide, onceEach, STATE_STRING_LIMIT } from "../extensions/rbtr/decider.js";
 import { type Decider, loadSettings, parseDecider } from "../extensions/rbtr/settings.js";
+import { JUDGE, type Judge, judge, judgeProvider } from "./helpers/judge.js";
 
 const question = { instructions: "Is it worth it?", yes: "it is", no: "it is not" };
-
-/** How the fake decision model answers: a probability of yes, an error, or no answer before an abort. */
-type Judgement = { probability: number } | "error" | "silent";
 
 const test = base.extend<{
   session: FauxProviderHandle;
   named: FauxProviderHandle;
-  judgement: { next: Judgement; asked: ClassifierContext[]; aborted: boolean };
+  judgement: Judge;
   registry: ModelRegistry;
   reports: string[];
 }>({
   session: async ({ task: _ }, use) => use(fauxProvider({ provider: "session", models: [{ id: "chat" }] })),
   named: async ({ task: _ }, use) => use(fauxProvider({ provider: "named", models: [{ id: "chat" }] })),
-  judgement: async ({ task: _ }, use) => use({ next: { probability: 1 }, asked: [], aborted: false }),
+  judgement: async ({ task: _ }, use) => use({ ...judge(), next: { probability: 1 } }),
   registry: async ({ session, named, judgement }, use) => {
     const dir = mkdtempSync(join(tmpdir(), "rbtr-decider-"));
     const runtime = await ModelRuntime.create({
@@ -49,47 +38,14 @@ const test = base.extend<{
     });
     runtime.registerNativeProvider(session.provider);
     runtime.registerNativeProvider(named.provider);
-    const judge: ClassifierModel<"judge-api"> = {
-      id: "judge",
-      name: "judge",
-      api: "judge-api",
-      provider: "judges",
-      baseUrl: "",
-      input: ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      type: "classifier",
-      contextWindow: 100_000,
-    };
-    runtime.registerNativeProvider(
-      createProvider({
-        id: "judges",
-        auth: { apiKey: { name: "Judges", resolve: async () => ({ auth: {} }) } },
-        models: [judge],
-        classifiers: {
-          "judge-api": {
-            classify: async (model, context, options): Promise<ClassifierResult> => {
-              judgement.asked.push(context);
-              const result = { api: model.api, provider: model.provider, model: model.id, timestamp: Date.now() };
-              if (judgement.next === "error") return { ...result, answers: {}, stopReason: "error" };
-              if (judgement.next === "silent") {
-                await new Promise<void>((resolve) => options?.signal?.addEventListener("abort", () => resolve()));
-                judgement.aborted = true;
-                return { ...result, answers: {}, stopReason: "aborted" };
-              }
-              const answer = { type: "bool" as const, probability: judgement.next.probability };
-              return { ...result, answers: { answer }, stopReason: "stop" };
-            },
-          },
-        },
-      }),
-    );
+    runtime.registerNativeProvider(judgeProvider(judgement));
     await use(new ModelRegistry(runtime));
   },
   reports: async ({ task: _ }, use) => use([]),
 });
 
 const state: JsonObject = { code: "def f(): pass" };
-const classifier: Decider = { kind: "classifier", model: "judges/judge" };
+const classifier = JUDGE;
 
 describe("with a decision model", () => {
   test.for<[string, number, boolean]>([

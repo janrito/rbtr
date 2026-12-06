@@ -99,6 +99,7 @@ export const HEALTH_CHECK_MS = 30_000;
 import { block, type IndexLookups, outlinedIn, readFacts, searchesOutside, searchFacts } from "./annotate.js";
 import { commandRefs, prepareStringLists } from "./args.js";
 import { chatModel, decide, onceEach, type Report } from "./decider.js";
+import { FEEDBACK, HINT, HINT_TYPE, lastReply } from "./feedback.js";
 import { modelText, OUTLINE_EXCLUDES, SEARCH_PREVIEW_LINES } from "./model-text.js";
 import { replySchema } from "./output-schema.js";
 import { pickQuery, similarFacts, totalUsage, WORTH_SEARCHING, WRITE_NOTE_MS, writtenCode } from "./post-write.js";
@@ -742,6 +743,27 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       "This repository has an rbtr code index. Use the rbtr_* tools to find code by meaning, structure or name; use grep for exact strings.";
   });
 
+  // The decider judges each message the user writes after the agent has
+  // replied; one that reads as feedback on the agent's work gets a hint, so
+  // the agent considers recording an opinion. No answer adds nothing.
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!settings.captureOpinions || event.messageType !== "user") return;
+    const reply = lastReply(ctx.sessionManager.getBranch());
+    if (reply === undefined) return;
+    const state = { message: event.prompt, last_reply: reply };
+    const decision = await decide(
+      ctx.modelRegistry,
+      settings.decider,
+      ctx.model,
+      FEEDBACK,
+      state,
+      reportDecider,
+      ctx.signal,
+    );
+    if (!decision?.yes) return;
+    return { message: { customType: HINT_TYPE, content: HINT, display: false } };
+  });
+
   /**
    * Watch refs (daemon first, CLI fallback) and return rbtr's reply.
    *
@@ -974,6 +996,12 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             currentValue: settings.autoIndex ? "on" : "off",
             values: ["on", "off"],
           },
+          {
+            id: "captureOpinions",
+            label: "Suggest opinions from feedback",
+            currentValue: settings.captureOpinions ? "on" : "off",
+            values: ["on", "off"],
+          },
         ];
 
         const container = new Container();
@@ -1004,6 +1032,9 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             if (id === "autoIndex") {
               settings.autoIndex = newValue === "on";
               saveProjectSettings(ctx.cwd, { autoIndex: settings.autoIndex });
+            } else if (id === "captureOpinions") {
+              settings.captureOpinions = newValue === "on";
+              saveProjectSettings(ctx.cwd, { captureOpinions: settings.captureOpinions });
             }
           },
           () => done(undefined),
