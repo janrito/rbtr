@@ -1321,8 +1321,10 @@ The repo scope, the result row's `repo_id`, and the path all come from
 is repo-less and path-less. A chunk shared by several repos, or found at
 several paths within one, fans out to one row per location through this
 join, which is how a location-sensitive signal like the file-category
-penalty still sees each path. Search collapses those rows afterwards,
-keeping the best-scoring one and listing every path on the result.
+penalty still sees each path. Once every row is scored, and before the
+list is cut to the results asked for or the reranker's pool, search
+collapses a chunk's rows into one per repo, keeping the best-scoring one
+and listing every path on it, so copies of a chunk take one place.
 
 The language is part of the join because it is part of a chunk's
 identity: the same bytes extracted as two languages are two chunks, and

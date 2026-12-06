@@ -293,9 +293,11 @@ def fuse_scores(
 ) -> dy.DataFrame[FusedRow]:
     """Fuse three signal channels into a ranked result frame.
 
-    Receives a `FusionInputRow` frame.  Normalises all three
-    channels, applies kind boost and file penalty, and returns
-    the top-k `FusedRow` frame.
+    Receives a `FusionInputRow` frame, one row per chunk and path.
+    Normalises all three channels, applies kind boost and file
+    penalty, then keeps one row per chunk per repo (its best-scoring
+    path's, with every path in `file_paths`) and returns the top-k
+    `FusedRow` frame.
     """
     if scored.is_empty():
         return FusedRow.create_empty()
@@ -328,9 +330,15 @@ def fuse_scores(
         ).alias("score"),
     )
 
-    # Top-k
+    # One row per chunk per repo, before the cut, so the cut counts distinct
+    # chunks: the row of its best-scoring path, and every path it was found at.
     return (
         frame.sort("score", "id", descending=[True, False])
+        .group_by("id", "repo_id", maintain_order=True)
+        .agg(
+            pl.col("file_path").unique().sort().alias("file_paths"),
+            pl.all().exclude("id", "repo_id").first(),
+        )
         .head(top_k)
         .with_columns(
             pl.col("score").alias("fusion"),
@@ -409,11 +417,7 @@ def materialise_scored(
     tokenised the same way BM25 saw the query. When `None`, those
     fields keep their `ScoredChunk` defaults.
 
-    Candidates arrive as `(chunk, path)` pairs — the join emits a row
-    per location, so location-sensitive signals like `file_penalty`
-    apply per path. They are collapsed here, after ranking: one result
-    per chunk *per repo*, carrying every path it was found at there and
-    keeping the row of its best-scoring location.
+    *frame* holds one row per chunk per repo, in rank order.
     """
     if frame.is_empty():
         return []
@@ -426,18 +430,7 @@ def materialise_scored(
             offset_expr.alias("match_line_offset"),
             terms_expr.alias("matched_terms"),
         ]
-    collapsed = (
-        frame.with_columns(preview_cols)
-        .sort("score", "id", descending=[True, False])
-        # Keyed by repo as well as chunk: one repo's copy of shared
-        # content is a separate result, attributed to it.
-        .group_by("id", "repo_id", maintain_order=True)
-        .agg(
-            pl.col("file_path").unique().sort().alias("file_paths"),
-            pl.all().exclude("id", "repo_id", "file_path").first(),
-        )
-    )
-    rows = collapsed.with_columns(reply_imports()).to_dicts()
+    rows = frame.with_columns(*preview_cols, reply_imports()).to_dicts()
     for row in rows:
         row["query_kind"] = query_kind
         if repo_paths is not None:

@@ -11,6 +11,7 @@ the index collapses the copies it fans out into.
 from __future__ import annotations
 
 import polars as pl
+import pytest
 
 from rbtr.domain.models import SnapshotRef
 from rbtr.index.index import Index
@@ -68,8 +69,9 @@ def test_same_bytes_in_two_languages_keep_separate_chunks(
     assert bundle == {"javascript"}
 
 
+@pytest.mark.parametrize("top_k", [10, 1])
 def test_a_copy_adds_a_location_without_demoting_the_source(
-    dup_index: Index, dup_ref: SnapshotRef
+    dup_index: Index, dup_ref: SnapshotRef, top_k: int
 ) -> None:
     """A copy adds a location without dragging the ranking down.
 
@@ -78,14 +80,24 @@ def test_a_copy_adds_a_location_without_demoting_the_source(
     separately — the join emits the row once per path, and the vendored
     copy scores 0.3 against the source's 1.0 — and the collapse keeps
     the better of the two. Copying a file into `node_modules` therefore
-    cannot demote the original.
+    cannot demote the original, and the copy is listed even when its own
+    row ranks below the cut.
     """
-    results = search(dup_index, "normalise_widget", within=[dup_ref], top_k=10)
+    results = search(dup_index, "normalise_widget", within=[dup_ref], top_k=top_k)
     hits = [r for r in results if "src/dup.py" in r.file_paths]
 
     assert len(hits) == 1, f"the copies did not collapse: {[r.file_paths for r in results]}"
     assert hits[0].file_paths == ["node_modules/dup.py", "src/dup.py"]
     assert hits[0].file_penalty == 1.0, "the vendored copy set the penalty"
+
+
+def test_copies_take_one_place_in_the_results_asked_for(
+    dup_index: Index, dup_ref: SnapshotRef
+) -> None:
+    """`parse_manifest` sits at two paths that rank alike; asking for two gives two chunks."""
+    results = search(dup_index, "parse_manifest", within=[dup_ref], top_k=2)
+
+    assert len({r.id for r in results}) == len(results) == 2
 
 
 def test_counting_collapses_the_copies(dup_index: Index, dup_ref: SnapshotRef) -> None:

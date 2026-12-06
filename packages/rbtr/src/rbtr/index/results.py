@@ -297,14 +297,17 @@ class FusionInputRow(ChunkResultRow, _SignalColumns):
 
 
 class FusedRow(_ChunkIdentity, _SignalColumns):
-    """Fusion output: identity, signals, and scoring.
+    """Fusion output: identity, signals, and scoring, one row per chunk per repo.
 
+    `file_path` is the chunk's best-scoring path, whose signals the row
+    carries; `file_paths` every path it was found at in that repo.
     `embedding_state` says whether the chunk has a stored embedding.
     `repo_id` is carried through so results can be attributed to their
     repo in cross-repo search.
     """
 
     repo_id = dy.Int32(nullable=False)
+    file_paths = dy.List(dy.String(nullable=False), nullable=False, min_length=1)
     embedding_state = dy.Enum(s.value for s in EmbeddingState)
     score = dy.Float64(nullable=False)
     kind_boost = dy.Float64(nullable=False)

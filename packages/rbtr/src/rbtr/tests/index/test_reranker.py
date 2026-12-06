@@ -68,6 +68,7 @@ def _build_fused_frame(scenario: RerankScenario) -> dy.DataFrame[FusedRow]:
             "repo_id": [1] * n,
             "blob_sha": ["blob"] * n,
             "file_path": ["src/lib.py"] * n,
+            "file_paths": [["src/lib.py"]] * n,
             "kind": ["function"] * n,
             "name": ["fn"] * n,
             "scope": [""] * n,
