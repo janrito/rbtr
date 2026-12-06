@@ -56,8 +56,8 @@
     "daemon_wait_budget_s": 600.0,
     "daemon_start_timeout": 60.0,
     "warmup": true,
-    "retrieval_multiplier_lexical": 5,
-    "retrieval_multiplier_semantic": 10,
+    "retrieval_candidates_lexical": 50,
+    "retrieval_candidates_semantic": 50,
     "max_expansion_keywords": 10,
     "search_preview_lines": 20,
     "qualifier_separators": [
@@ -112,7 +112,7 @@
       "language": "cpp",
       "package": "rbtr-lang-cpp",
       "version": "2026.9.0",
-      "extraction_serial": 14
+      "extraction_serial": 17
     },
     {
       "language": "css",
@@ -124,7 +124,7 @@
       "language": "go",
       "package": "rbtr-lang-go",
       "version": "2026.9.0",
-      "extraction_serial": 9
+      "extraction_serial": 10
     },
     {
       "language": "hcl",
@@ -142,13 +142,13 @@
       "language": "java",
       "package": "rbtr-lang-java",
       "version": "2026.9.0",
-      "extraction_serial": 9
+      "extraction_serial": 11
     },
     {
       "language": "javascript",
       "package": "rbtr-lang-javascript",
       "version": "2026.9.0",
-      "extraction_serial": 13
+      "extraction_serial": 15
     },
     {
       "language": "json",
@@ -184,7 +184,7 @@
       "language": "python",
       "package": "rbtr-lang-python",
       "version": "2026.9.0",
-      "extraction_serial": 13
+      "extraction_serial": 14
     },
     {
       "language": "rst",
@@ -196,13 +196,13 @@
       "language": "ruby",
       "package": "rbtr-lang-ruby",
       "version": "2026.9.0",
-      "extraction_serial": 13
+      "extraction_serial": 14
     },
     {
       "language": "rust",
       "package": "rbtr-lang-rust",
       "version": "2026.9.0",
-      "extraction_serial": 15
+      "extraction_serial": 17
     },
     {
       "language": "scss",
@@ -238,13 +238,13 @@
       "language": "tsx",
       "package": "rbtr-lang-javascript",
       "version": "2026.9.0",
-      "extraction_serial": 10
+      "extraction_serial": 12
     },
     {
       "language": "typescript",
       "package": "rbtr-lang-javascript",
       "version": "2026.9.0",
-      "extraction_serial": 12
+      "extraction_serial": 14
     },
     {
       "language": "vue",

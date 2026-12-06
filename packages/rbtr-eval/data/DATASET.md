@@ -1,7 +1,7 @@
 # rbtr search-quality dataset
 
 Characterisation of the query set **before** measurement — the input
-to the benchmark, not its results. 4822 queries across
+to the benchmark, not its results. 4820 queries across
 5 repos and 17 languages.
 
 The three axes are independent: `symbol_kind` is the target chunk,
@@ -24,15 +24,15 @@ The indexed commit and sampled sizes per repo.
 
 | language   | n    |
 | ---------- | ---- |
-| python     | 1085 |
+| python     | 1087 |
 | typescript | 720  |
-| javascript | 567  |
-| bash       | 478  |
+| javascript | 568  |
+| bash       | 476  |
 | css        | 364  |
-| markdown   | 285  |
+| markdown   | 284  |
 | rust       | 265  |
-| json       | 230  |
-| html       | 187  |
+| json       | 229  |
+| html       | 186  |
 | rst        | 144  |
 | yaml       | 101  |
 | toml       | 92   |
@@ -49,14 +49,14 @@ generation strategies. A kind absent here is not measured.
 
 | symbol_kind   | body | concept | docstring | name | total |
 | ------------- | ---- | ------- | --------- | ---- | ----- |
-| variable      | 184  | 316     | 76        | 190  | 766   |
-| class         | 142  | 262     | 110       | 143  | 657   |
-| function      | 132  | 249     | 107       | 132  | 620   |
+| variable      | 184  | 315     | 76        | 190  | 765   |
+| class         | 142  | 264     | 110       | 143  | 659   |
+| function      | 132  | 248     | 107       | 132  | 619   |
 | fragment      | 270  | 291     | 21        | 0    | 582   |
-| doc_section   | 145  | 259     | 57        | 95   | 556   |
+| doc_section   | 145  | 257     | 57        | 95   | 554   |
 | comment       | 224  | 224     | 0         | 0    | 448   |
-| method        | 102  | 174     | 61        | 102  | 439   |
-| config_key    | 80   | 162     | 21        | 80   | 343   |
+| method        | 102  | 175     | 61        | 102  | 440   |
+| config_key    | 80   | 161     | 21        | 80   | 342   |
 | statement     | 93   | 139     | 59        | 0    | 291   |
 | raw_chunk     | 30   | 30      | 0         | 0    | 60    |
 | test_function | 20   | 20      | 0         | 20   | 60    |
@@ -68,15 +68,15 @@ axes are independent of provenance.
 
 | symbol_kind   | concept | identifier | code | total |
 | ------------- | ------- | ---------- | ---- | ----- |
-| variable      | 334     | 316        | 116  | 766   |
-| class         | 264     | 255        | 138  | 657   |
-| function      | 251     | 237        | 132  | 620   |
-| fragment      | 304     | 104        | 174  | 582   |
-| doc_section   | 297     | 185        | 74   | 556   |
-| comment       | 236     | 189        | 23   | 448   |
-| method        | 176     | 172        | 91   | 439   |
-| config_key    | 164     | 151        | 28   | 343   |
-| statement     | 148     | 63         | 80   | 291   |
+| variable      | 329     | 320        | 116  | 765   |
+| class         | 267     | 254        | 138  | 659   |
+| function      | 247     | 240        | 132  | 619   |
+| fragment      | 305     | 103        | 174  | 582   |
+| doc_section   | 304     | 176        | 74   | 554   |
+| comment       | 236     | 188        | 24   | 448   |
+| method        | 177     | 172        | 91   | 440   |
+| config_key    | 162     | 152        | 28   | 342   |
+| statement     | 149     | 63         | 79   | 291   |
 | raw_chunk     | 31      | 12         | 17   | 60    |
 | test_function | 33      | 3          | 24   | 60    |
 
@@ -113,9 +113,9 @@ scatter here is that difference made visible.
 | provenance  | concept | identifier | code  | n    |
 | ----------- | ------- | ---------- | ----- | ---- |
 | `body`      | 2.7%    | 38.1%      | 59.2% | 1422 |
-| `concept`   | 99.6%   | 0.4%       | 0.0%  | 2126 |
+| `concept`   | 99.3%   | 0.7%       | 0.0%  | 2124 |
 | `docstring` | 10.5%   | 82.0%      | 7.4%  | 512  |
-| `name`      | 3.8%    | 94.1%      | 2.1%  | 762  |
+| `name`      | 5.1%    | 92.8%      | 2.1%  | 762  |
 
 ## Examples
 
@@ -147,22 +147,22 @@ def main():
 URL = "https://github.com/astral-sh/uv/assets/1309177/{}"
 ````
 
-**`concept` → concept** · python · `method` · load_module
+**`concept` → concept** · rust · `class` · KeyringProviderBackend
 
 ````text
-apply compatibility patches to imported distutils modules
+print the display name of a keyring provider backend
 ````
 
-**`concept` → concept** · css · `variable` · --rock
+**`concept` → concept** · rust · `method` · config_settings_for
 
 ````text
-what color is the rock theme variable
+get package-specific configuration settings merged with global settings
 ````
 
-**`concept` → concept** · bash · `doc_section` ·
+**`concept` → concept** · rst · `fragment` ·
 
 ````text
-how to install keyring and artifact registry auth plugin with uv
+how to pin a specific package version with its source and hash in the lock file
 ````
 
 **`docstring` → concept** · python · `variable` · CPYTHON_MUSL_STATIC_RELEASE_END

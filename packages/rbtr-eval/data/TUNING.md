@@ -12,9 +12,9 @@ The search score fuses three channels:
 
 | kind       | alpha    | beta     | gamma    |
 | ---------- | -------- | -------- | -------- |
-| concept    | 0.07207  | 0.262867 | 0.665063 |
-| identifier | 0.015743 | 0.146812 | 0.837445 |
-| code       | 0.001159 | 0.122831 | 0.876011 |
+| concept    | 0.080605 | 0.025882 | 0.893514 |
+| identifier | 0.006381 | 0.101447 | 0.892172 |
+| code       | 0.013314 | 0.258091 | 0.728596 |
 
 ## Result
 
@@ -42,11 +42,11 @@ these weightings orders this pool best", not "how well does
 search work", and are not comparable with the MRR in
 `BENCHMARKS.md`.
 
-| kind       | metric | current             | recommended         | delta                         | std error | verdict   | n   | pool ceiling |
-| ---------- | ------ | ------------------- | ------------------- | ----------------------------- | --------- | --------- | --- | ------------ |
-| concept    | MRR    | 0.08906373794497718 | 0.11833319673250825 | 0.029269458787531066 (+32.9%) | ± 0.0083  | recommend | 581 | 0.4096       |
-| identifier | MRR    | 0.44268000327278684 | 0.453619293078056   | 0.010939289805269148 (+2.5%)  | ± 0.0035  | recommend | 970 | 0.8299       |
-| code       | MRR    | 0.5142226769179893  | 0.5286065641534392  | 0.014383887235449921 (+2.8%)  | ± 0.0087  | withhold  | 384 | 0.8698       |
+| kind       | metric | current             | recommended        | delta                          | std error | verdict   | n   | pool ceiling |
+| ---------- | ------ | ------------------- | ------------------ | ------------------------------ | --------- | --------- | --- | ------------ |
+| concept    | MRR    | 0.15636733542824913 | 0.1914363602180861 | 0.03506902478983698 (+22.4%)   | ± 0.0091  | recommend | 591 | 0.7411       |
+| identifier | MRR    | 0.529442308324296   | 0.5288454270597127 | -0.0005968812645832378 (-0.1%) | ± 0.0032  | withhold  | 966 | 0.8323       |
+| code       | MRR    | 0.5814277447089947  | 0.5914703207671957 | 0.010042576058201025 (+1.7%)   | ± 0.0045  | recommend | 384 | 0.8802       |
 
 ## Top-trial spread
 
@@ -59,9 +59,9 @@ from a plateau.
 
 | kind       | n_top | alpha_min | alpha_max | beta_min | beta_max | gamma_min | gamma_max | mrr_range |
 | ---------- | ----- | --------- | --------- | -------- | -------- | --------- | --------- | --------- |
-| concept    | 10    | 0.00806   | 0.116286  | 0.145723 | 0.301945 | 0.581769  | 0.846217  | 0.001776  |
-| identifier | 10    | 0.001185  | 0.029632  | 0.096108 | 0.345049 | 0.636583  | 0.902706  | 0.005461  |
-| code       | 10    | 0.001159  | 0.028247  | 0.122831 | 0.480672 | 0.503672  | 0.876011  | 0.007381  |
+| concept    | 10    | 0.029752  | 0.144016  | 0.001632 | 0.078753 | 0.777231  | 0.960543  | 0.007076  |
+| identifier | 10    | 0.001405  | 0.074446  | 0.101447 | 0.320868 | 0.604686  | 0.892172  | 0.005018  |
+| code       | 10    | 0.000169  | 0.038066  | 0.157706 | 0.456875 | 0.526541  | 0.835008  | 0.006982  |
 
 ## Impact by dimension
 
@@ -71,33 +71,33 @@ provenance.
 
 | dimension  | value                | baseline MRR | best MRR | delta   | baseline NDCG@10 | best NDCG@10 | delta NDCG@10 |
 | ---------- | -------------------- | ------------ | -------- | ------- | ---------------- | ------------ | ------------- |
-| **all**    |                      | 0.3507       | 0.3678   | 0.0171  | 0.3915           | 0.4074       | 0.0159        |
-| slug       | `anthropics__skills` | 0.413        | 0.4404   | 0.0274  | 0.4639           | 0.4964       | 0.0325        |
-| slug       | `astral-sh__uv`      | 0.3194       | 0.322    | 0.0025  | 0.3539           | 0.3544       | 0.0005        |
-| slug       | `badlogic__pi-mono`  | 0.3484       | 0.372    | 0.0236  | 0.3828           | 0.402        | 0.0192        |
-| slug       | `django__django`     | 0.2988       | 0.3      | 0.0013  | 0.3325           | 0.3298       | -0.0027       |
-| slug       | `rbtr__rbtr`         | 0.3677       | 0.4093   | 0.0416  | 0.4185           | 0.4554       | 0.0369        |
-| language   | `bash`               | 0.4467       | 0.498    | 0.0514  | 0.486            | 0.532        | 0.046         |
-| language   | `css`                | 0.6366       | 0.6141   | -0.0225 | 0.6719           | 0.6481       | -0.0238       |
-| language   | `go`                 | 0.3135       | 0.3151   | 0.0016  | 0.3686           | 0.3833       | 0.0147        |
-| language   | `html`               | 0.2464       | 0.2856   | 0.0392  | 0.2957           | 0.327        | 0.0313        |
-| language   | `java`               | 0.3137       | 0.3302   | 0.0166  | 0.3913           | 0.417        | 0.0257        |
-| language   | `javascript`         | 0.425        | 0.4212   | -0.0038 | 0.4676           | 0.4615       | -0.0062       |
-| language   | `json`               | 0.1445       | 0.1403   | -0.0042 | 0.1782           | 0.1778       | -0.0003       |
-| language   | `markdown`           | 0.1693       | 0.2202   | 0.0509  | 0.2082           | 0.2584       | 0.0502        |
-| language   | `plaintext`          | 0.1499       | 0.1461   | -0.0037 | 0.178            | 0.1711       | -0.0069       |
-| language   | `python`             | 0.4832       | 0.4927   | 0.0095  | 0.5271           | 0.5383       | 0.0112        |
-| language   | `rst`                | 0.1911       | 0.2069   | 0.0158  | 0.2115           | 0.2432       | 0.0317        |
-| language   | `ruby`               | 0.2946       | 0.3242   | 0.0296  | 0.3756           | 0.387        | 0.0114        |
-| language   | `rust`               | 0.4595       | 0.4206   | -0.0389 | 0.5112           | 0.4731       | -0.0381       |
-| language   | `sql`                | 0.4502       | 0.4729   | 0.0227  | 0.5176           | 0.5308       | 0.0131        |
-| language   | `toml`               | 0.0915       | 0.0656   | -0.026  | 0.1187           | 0.0923       | -0.0264       |
-| language   | `typescript`         | 0.4388       | 0.4889   | 0.0501  | 0.4814           | 0.5237       | 0.0424        |
-| language   | `yaml`               | 0.0805       | 0.0893   | 0.0088  | 0.1081           | 0.1146       | 0.0065        |
-| provenance | `body`               | 0.4114       | 0.4251   | 0.0136  | 0.4706           | 0.4801       | 0.0095        |
-| provenance | `concept`            | 0.0774       | 0.0763   | -0.0011 | 0.0974           | 0.0982       | 0.0008        |
-| provenance | `docstring`          | 0.4633       | 0.5047   | 0.0414  | 0.497            | 0.5391       | 0.0421        |
-| provenance | `name`               | 0.4683       | 0.4947   | 0.0263  | 0.5046           | 0.5298       | 0.0252        |
+| **all**    |                      | 0.4261       | 0.4385   | 0.0124  | 0.4736           | 0.4863       | 0.0126        |
+| slug       | `anthropics__skills` | 0.489        | 0.4919   | 0.0029  | 0.5476           | 0.5527       | 0.0051        |
+| slug       | `astral-sh__uv`      | 0.3849       | 0.3832   | -0.0017 | 0.4259           | 0.4262       | 0.0002        |
+| slug       | `badlogic__pi-mono`  | 0.4324       | 0.4642   | 0.0318  | 0.4681           | 0.5015       | 0.0334        |
+| slug       | `django__django`     | 0.3605       | 0.3735   | 0.013   | 0.405            | 0.4149       | 0.0099        |
+| slug       | `rbtr__rbtr`         | 0.4733       | 0.5076   | 0.0343  | 0.5283           | 0.5598       | 0.0315        |
+| language   | `bash`               | 0.5718       | 0.5696   | -0.0022 | 0.6282           | 0.6264       | -0.0018       |
+| language   | `css`                | 0.7287       | 0.7481   | 0.0194  | 0.7648           | 0.7797       | 0.0149        |
+| language   | `go`                 | 0.3792       | 0.3714   | -0.0078 | 0.439            | 0.4324       | -0.0066       |
+| language   | `html`               | 0.3074       | 0.3067   | -0.0007 | 0.3606           | 0.355        | -0.0056       |
+| language   | `java`               | 0.3654       | 0.3817   | 0.0163  | 0.4447           | 0.4571       | 0.0124        |
+| language   | `javascript`         | 0.4636       | 0.4686   | 0.005   | 0.5042           | 0.5126       | 0.0084        |
+| language   | `json`               | 0.1966       | 0.1907   | -0.0058 | 0.2369           | 0.2356       | -0.0013       |
+| language   | `markdown`           | 0.3381       | 0.3665   | 0.0284  | 0.3919           | 0.4158       | 0.0239        |
+| language   | `plaintext`          | 0.1457       | 0.1551   | 0.0094  | 0.1705           | 0.1926       | 0.0221        |
+| language   | `python`             | 0.5177       | 0.5047   | -0.013  | 0.5632           | 0.5534       | -0.0098       |
+| language   | `rst`                | 0.2857       | 0.3389   | 0.0532  | 0.3385           | 0.3973       | 0.0588        |
+| language   | `ruby`               | 0.4408       | 0.423    | -0.0178 | 0.5158           | 0.5014       | -0.0145       |
+| language   | `rust`               | 0.4924       | 0.4846   | -0.0078 | 0.54             | 0.5338       | -0.0062       |
+| language   | `sql`                | 0.4988       | 0.4808   | -0.018  | 0.5689           | 0.5456       | -0.0233       |
+| language   | `toml`               | 0.1509       | 0.1469   | -0.0039 | 0.1839           | 0.1816       | -0.0024       |
+| language   | `typescript`         | 0.5057       | 0.586    | 0.0803  | 0.5527           | 0.6302       | 0.0775        |
+| language   | `yaml`               | 0.1159       | 0.1281   | 0.0123  | 0.1479           | 0.1576       | 0.0097        |
+| provenance | `body`               | 0.4946       | 0.4949   | 0.0003  | 0.5562           | 0.5552       | -0.001        |
+| provenance | `concept`            | 0.1237       | 0.1395   | 0.0157  | 0.1642           | 0.1842       | 0.02          |
+| provenance | `docstring`          | 0.5255       | 0.5044   | -0.0211 | 0.5672           | 0.5472       | -0.02         |
+| provenance | `name`               | 0.5772       | 0.6326   | 0.0555  | 0.6113           | 0.6647       | 0.0534        |
 
 ## Convergence
 
@@ -111,25 +111,25 @@ provenance.
 
 ```toml
 [search_weights.concept]
-alpha = 0.07207038604469113
-beta = 0.26286652817845907
-gamma = 0.6650630857768498
+alpha = 0.08060466857048232
+beta = 0.02588160607046211
+gamma = 0.8935137253590556
 
-[search_weights.identifier]
-alpha = 0.015742816624234587
-beta = 0.1468122218460868
-gamma = 0.8374449615296785
-# [search_weights.code]
-# alpha = 0.0011585812320451944
-# beta = 0.12283085345950347
-# gamma = 0.8760105653084514
+[search_weights.code]
+alpha = 0.013313614515655065
+beta = 0.25809068862497575
+gamma = 0.7285956968593692
+# [search_weights.identifier]
+# alpha = 0.006380839742490381
+# beta = 0.101446790465072
+# gamma = 0.8921723697924375
 ```
 
 ## Run metadata
 
 - Optuna trials: 50
-- queries evaluated: 1935
-- elapsed: 14054 s
+- queries evaluated: 1941
+- elapsed: 8056 s
 
 ## Sample distribution
 
@@ -148,26 +148,26 @@ gamma = 0.8374449615296785
 | anthropics__skills | go         | docstring  | 1         |
 | anthropics__skills | go         | name       | 2         |
 | anthropics__skills | html       | body       | 14        |
-| anthropics__skills | html       | concept    | 10        |
+| anthropics__skills | html       | concept    | 11        |
 | anthropics__skills | html       | docstring  | 8         |
 | anthropics__skills | html       | name       | 10        |
 | anthropics__skills | java       | body       | 18        |
 | anthropics__skills | java       | concept    | 10        |
 | anthropics__skills | java       | name       | 8         |
 | anthropics__skills | javascript | body       | 20        |
-| anthropics__skills | javascript | concept    | 10        |
+| anthropics__skills | javascript | concept    | 11        |
 | anthropics__skills | javascript | docstring  | 11        |
 | anthropics__skills | javascript | name       | 10        |
 | anthropics__skills | json       | body       | 12        |
 | anthropics__skills | json       | concept    | 10        |
 | anthropics__skills | json       | name       | 10        |
 | anthropics__skills | markdown   | body       | 10        |
-| anthropics__skills | markdown   | concept    | 10        |
+| anthropics__skills | markdown   | concept    | 11        |
 | anthropics__skills | markdown   | name       | 10        |
 | anthropics__skills | plaintext  | body       | 10        |
 | anthropics__skills | plaintext  | concept    | 10        |
 | anthropics__skills | python     | body       | 20        |
-| anthropics__skills | python     | concept    | 11        |
+| anthropics__skills | python     | concept    | 12        |
 | anthropics__skills | python     | docstring  | 18        |
 | anthropics__skills | python     | name       | 10        |
 | anthropics__skills | rst        | body       | 15        |
@@ -177,11 +177,11 @@ gamma = 0.8374449615296785
 | anthropics__skills | ruby       | concept    | 10        |
 | anthropics__skills | ruby       | name       | 3         |
 | anthropics__skills | typescript | body       | 21        |
-| anthropics__skills | typescript | concept    | 11        |
+| anthropics__skills | typescript | concept    | 10        |
 | anthropics__skills | typescript | docstring  | 12        |
 | anthropics__skills | typescript | name       | 10        |
 | astral-sh__uv      | bash       | body       | 21        |
-| astral-sh__uv      | bash       | concept    | 11        |
+| astral-sh__uv      | bash       | concept    | 10        |
 | astral-sh__uv      | bash       | docstring  | 19        |
 | astral-sh__uv      | bash       | name       | 10        |
 | astral-sh__uv      | css        | body       | 11        |
@@ -203,7 +203,7 @@ gamma = 0.8374449615296785
 | astral-sh__uv      | python     | docstring  | 14        |
 | astral-sh__uv      | python     | name       | 10        |
 | astral-sh__uv      | rst        | body       | 13        |
-| astral-sh__uv      | rst        | concept    | 11        |
+| astral-sh__uv      | rst        | concept    | 10        |
 | astral-sh__uv      | rst        | name       | 5         |
 | astral-sh__uv      | rust       | body       | 20        |
 | astral-sh__uv      | rust       | concept    | 10        |
@@ -218,7 +218,7 @@ gamma = 0.8374449615296785
 | astral-sh__uv      | yaml       | docstring  | 10        |
 | astral-sh__uv      | yaml       | name       | 10        |
 | badlogic__pi-mono  | bash       | body       | 24        |
-| badlogic__pi-mono  | bash       | concept    | 10        |
+| badlogic__pi-mono  | bash       | concept    | 11        |
 | badlogic__pi-mono  | bash       | docstring  | 18        |
 | badlogic__pi-mono  | bash       | name       | 10        |
 | badlogic__pi-mono  | css        | body       | 13        |
@@ -233,7 +233,7 @@ gamma = 0.8374449615296785
 | badlogic__pi-mono  | json       | concept    | 10        |
 | badlogic__pi-mono  | json       | name       | 10        |
 | badlogic__pi-mono  | markdown   | body       | 12        |
-| badlogic__pi-mono  | markdown   | concept    | 14        |
+| badlogic__pi-mono  | markdown   | concept    | 12        |
 | badlogic__pi-mono  | markdown   | name       | 10        |
 | badlogic__pi-mono  | typescript | body       | 20        |
 | badlogic__pi-mono  | typescript | concept    | 10        |
@@ -248,15 +248,15 @@ gamma = 0.8374449615296785
 | django__django     | css        | docstring  | 10        |
 | django__django     | css        | name       | 12        |
 | django__django     | html       | body       | 19        |
-| django__django     | html       | concept    | 10        |
+| django__django     | html       | concept    | 12        |
 | django__django     | html       | docstring  | 10        |
 | django__django     | html       | name       | 10        |
 | django__django     | javascript | body       | 20        |
-| django__django     | javascript | concept    | 10        |
+| django__django     | javascript | concept    | 12        |
 | django__django     | javascript | docstring  | 14        |
 | django__django     | javascript | name       | 10        |
 | django__django     | json       | body       | 10        |
-| django__django     | json       | concept    | 10        |
+| django__django     | json       | concept    | 11        |
 | django__django     | json       | name       | 10        |
 | django__django     | markdown   | body       | 20        |
 | django__django     | markdown   | concept    | 10        |
@@ -264,11 +264,11 @@ gamma = 0.8374449615296785
 | django__django     | plaintext  | body       | 10        |
 | django__django     | plaintext  | concept    | 10        |
 | django__django     | python     | body       | 21        |
-| django__django     | python     | concept    | 11        |
+| django__django     | python     | concept    | 10        |
 | django__django     | python     | docstring  | 18        |
 | django__django     | python     | name       | 10        |
 | django__django     | rst        | body       | 20        |
-| django__django     | rst        | concept    | 10        |
+| django__django     | rst        | concept    | 11        |
 | django__django     | rst        | name       | 10        |
 | django__django     | yaml       | body       | 11        |
 | django__django     | yaml       | concept    | 10        |
@@ -284,7 +284,7 @@ gamma = 0.8374449615296785
 | rbtr__rbtr         | markdown   | concept    | 10        |
 | rbtr__rbtr         | markdown   | name       | 10        |
 | rbtr__rbtr         | python     | body       | 20        |
-| rbtr__rbtr         | python     | concept    | 10        |
+| rbtr__rbtr         | python     | concept    | 11        |
 | rbtr__rbtr         | python     | docstring  | 11        |
 | rbtr__rbtr         | python     | name       | 10        |
 | rbtr__rbtr         | sql        | body       | 16        |

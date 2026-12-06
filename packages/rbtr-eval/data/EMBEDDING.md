@@ -5,7 +5,7 @@
 | chunks     | 173,470          |
 | embedded   | 173,470 (100.0%) |
 | truncated  | 1,444            |
-| index size | 941.3 MiB        |
+| index size | 940.8 MiB        |
 
 ## Repos
 

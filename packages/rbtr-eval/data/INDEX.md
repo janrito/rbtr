@@ -4,47 +4,47 @@
 | --------------- | ------- |
 | chunks          | 173,470 |
 | chunk locations | 175,935 |
-| edges           | 141,021 |
+| edges           | 148,827 |
 
 ## Repos
 
 | repo               | chunks | locations | edges |
 | ------------------ | ------ | --------- | ----- |
-| anthropics__skills | 5418   | 6749      | 1736  |
-| astral-sh__uv      | 35794  | 36053     | 26138 |
-| badlogic__pi-mono  | 30143  | 30164     | 29634 |
-| django__django     | 94864  | 95707     | 80459 |
-| rbtr__rbtr         | 7251   | 7262      | 3054  |
+| anthropics__skills | 5418   | 6749      | 1784  |
+| astral-sh__uv      | 35794  | 36053     | 26634 |
+| badlogic__pi-mono  | 30143  | 30164     | 32154 |
+| django__django     | 94864  | 95707     | 85070 |
+| rbtr__rbtr         | 7251   | 7262      | 3185  |
 
 ## Chunk kinds
 
 | kind          | n     | outbound_edges | inbound_edges |
 | ------------- | ----- | -------------- | ------------- |
-| method        | 38238 | 48510          | 33877         |
-| import        | 36572 | 61496          | 0             |
+| method        | 38238 | 49674          | 36889         |
+| import        | 36572 | 66162          | 0             |
 | doc_section   | 24904 | 0              | 11279         |
-| class         | 18442 | 15730          | 50598         |
+| class         | 18442 | 15730          | 54834         |
 | config_key    | 16669 | 364            | 8909          |
-| function      | 12182 | 9296           | 29647         |
+| function      | 12182 | 9726           | 30193         |
 | fragment      | 9472  | 222            | 0             |
-| variable      | 8158  | 979            | 6690          |
+| variable      | 8158  | 1028           | 6691          |
 | comment       | 4229  | 0              | 0             |
-| test_function | 2679  | 4135           | 0             |
-| raw_chunk     | 1097  | 0              | 21            |
-| statement     | 828   | 289            | 0             |
+| test_function | 2679  | 5631           | 0             |
+| raw_chunk     | 1097  | 0              | 32            |
+| statement     | 828   | 290            | 0             |
 
 ## Languages
 
 | lang            | n     | outbound_edges | inbound_edges |
 | --------------- | ----- | -------------- | ------------- |
-| python          | 64828 | 77259          | 81909         |
-| rust            | 26137 | 21647          | 21670         |
+| python          | 64828 | 82097          | 86747         |
+| rust            | 26137 | 22082          | 22105         |
 | rst             | 19577 | 6004           | 1584          |
-| typescript      | 16312 | 12606          | 16001         |
+| typescript      | 16312 | 15136          | 18531         |
 | json            | 16186 | 364            | 7870          |
 | markdown        | 15431 | 0              | 9198          |
 | html            | 4545  | 194            | 13            |
-| javascript      | 3028  | 823            | 1061          |
+| javascript      | 3028  | 826            | 1064          |
 | css             | 2061  | 2              | 2             |
 | bash            | 1352  | 0              | 654           |
 | toml            | 1101  | 419            | 994           |
