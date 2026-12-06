@@ -56,8 +56,7 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             id="an-instance-variable-and-a-factorys-return-reach-the-method",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="names only: an instance variable's and a method's types are not "
-                "recorded (call-graph coverage plan, Phase 4)",
+                reason="names only: Ruby writes no type for an instance variable or a method's return",
             ),
         ),
         # `super` in `Order#save` calls `Model#save`.

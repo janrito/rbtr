@@ -55,10 +55,10 @@ is a strict expected failure, so fixing one fails its test.
 - A Python name declared `global` and assigned in a function is read as a local, so a
   call through it makes no edge: the query reads every assigned name as a local. Pinned
   by `case_py_a_name_declared_global_is_no_local`.
-- A call through a typed attribute (`self.store.load()` with `store: Store`) or on a
-  call's result (`Store.create().load()`) reaches nothing: an attribute's and a
-  function's written types are not recorded; a parameter's and a local's are. Pinned by
-  `test_a_typed_attribute_and_a_factorys_return_reach_the_method`.
+- A call on a call's result (`Store.create().load()`) reaches nothing: a function's
+  written return type is not recorded. An attribute set in a method
+  (`self.store = Store()`) types nothing; one annotated or assigned in the class body
+  does. Pinned by `test_a_factorys_return_reaches_the_method`.
 
 ## Grammar & dependencies
 

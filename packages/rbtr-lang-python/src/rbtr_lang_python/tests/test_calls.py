@@ -12,6 +12,8 @@
 - `call-forms`: a method reached through `self`, the class, a typed
   parameter, a constructed local and an annotated local; a typed attribute
   and a factory's return are not followed.
+- `bare-name-not-a-field`: a bare name the file defines is the file's, not a
+  field of the class around the call.
 """
 
 from __future__ import annotations
@@ -28,10 +30,17 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
 @pytest.mark.parametrize(
     ("sample", "reached"),
     [
+        # `store.load()` in `Holder.run` is the module's `store`, an `Other`, not the field.
+        pytest.param(
+            "bare-name-not-a-field",
+            {("store.py", "Store::load"): set()},
+            id="a-bare-name-the-file-defines-is-not-a-field",
+        ),
         pytest.param(
             "call-forms",
             {
                 ("store.py", "Store::load"): {
+                    ("app.py", "run", "calls"),
                     ("store.py", "reload", "calls"),
                     ("app.py", "via_param", "calls"),
                     ("app.py", "via_constructor", "calls"),
@@ -53,15 +62,13 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
                     ("app.py", "via_param", "calls"),
                     ("app.py", "via_constructor", "calls"),
                     ("app.py", "via_annotated", "calls"),
-                    ("app.py", "run", "calls"),
                     ("app.py", "via_factory", "calls"),
                 }
             },
-            id="a-typed-attribute-and-a-factorys-return-reach-the-method",
+            id="a-factorys-return-reaches-the-method",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="names only: an attribute's and a function's written types are not "
-                "recorded (call-graph coverage plan, Phase 4)",
+                reason="names only: a function's written return type is not recorded",
             ),
         ),
         pytest.param(

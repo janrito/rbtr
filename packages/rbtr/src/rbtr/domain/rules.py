@@ -826,9 +826,9 @@ def with_metadata(
         pl.col("end_byte") <= pl.col("holder_end")
     )
     span = pl.col("holder_end") - pl.col("holder_start")
-    # Each function's locals: an `@_local` and its match's `@_local_type`, kept
-    # only where the innermost holder around it is a function.
-    locals_ = (
+    # Each `@_local` and its match's `@_local_type`, with the innermost holder
+    # around it: a function's are its locals, a class's its fields.
+    bound = (
         metadata_captures.filter(
             pl.col("capture").is_in([MetadataCaptureName.LOCAL, MetadataCaptureName.LOCAL_TYPE])
         )
@@ -846,15 +846,21 @@ def with_metadata(
         .with_columns(type=written_names(pl.col("written")))
         .with_columns(type=pl.when(all_names(pl.col("type"))).then("type"))
         .with_row_index("binding")
-        .join(holders, on=["file", "source"])
+        # A variable holds no bindings: a Java field's own chunk is no holder of it.
+        .join(holders.filter(pl.col("kind") != ChunkKind.VARIABLE), on=["file", "source"])
         .filter(inside)
         .filter(span == span.min().over("binding"))
-        .filter(
-            pl.col("kind").is_in([ChunkKind.FUNCTION, ChunkKind.METHOD, ChunkKind.TEST_FUNCTION])
-        )
-        .select(
-            "file", "source", "local", "type", "holder_start", "holder_end", bound_at="start_byte"
-        )
+    )
+    locals_ = bound.filter(
+        pl.col("kind").is_in([ChunkKind.FUNCTION, ChunkKind.METHOD, ChunkKind.TEST_FUNCTION])
+    ).select("file", "source", "local", "type", "holder_start", "holder_end", bound_at="start_byte")
+    # A class's typed fields, by the class's name: Rust's `impl Store` reads
+    # the fields its `struct Store` declares.
+    fields = (
+        bound.filter(pl.col("kind") == ChunkKind.CLASS)
+        .drop_nulls("type")
+        .select("file", "source", class_name="holder_name", field="local", field_type="type")
+        .unique(["file", "source", "class_name", "field"], keep="first", maintain_order=True)
     )
     defined = captures.filter(pl.col("kind").is_in(DEFINITION_KINDS)).select(
         "file", "source", "name", defined_at="start_byte"
@@ -942,6 +948,75 @@ def with_metadata(
     )
     paths = paths.join(on_values, on="reference", how="left", suffix="_value").with_columns(
         lookup=pl.coalesce("lookup_value", "lookup")
+    )
+    # A path through a typed field is on the field's type. `self.store.load()`
+    # and a bare `store.load()` (one the file neither defines nor imports)
+    # name a field of the innermost class around the call; on a value,
+    # `holder.store.load()` names a field of the value's type.
+    enclosing = (
+        paths.join(holders.filter(pl.col("kind") == ChunkKind.CLASS), on=["file", "source"])
+        .filter(inside)
+        .filter(span == span.min().over("reference"))
+        .select("reference", class_name="holder_name")
+    )
+    # What the file defines outside any class, and binds by import.
+    file_names = pl.concat(
+        [
+            captures.filter(pl.col("kind").is_in(DEFINITION_KINDS) & ~pl.col("in_class")).select(
+                "file", "source", "name"
+            ),
+            gathered.select(
+                "file",
+                "source",
+                name=pl.col("metadata")
+                .struct.field("bindings")
+                .list.eval(pl.element().struct.field("local")),
+            ).explode("name"),
+        ]
+    ).drop_nulls("name")
+    on_fields = (
+        paths.filter(pl.col("path").list.len() > 1)
+        .join(enclosing, on="reference")
+        .filter(
+            (pl.col("lookup") == Lookup.MEMBER)
+            | (
+                (pl.col("lookup") == Lookup.UNQUALIFIED)
+                & (pl.col("capture") == MetadataCaptureName.CALL)
+            )
+        )
+        .with_columns(head=pl.col("path").list.first())
+        .join(
+            file_names,
+            left_on=["file", "source", "head"],
+            right_on=["file", "source", "name"],
+            how="anti",
+        )
+        .join(
+            fields,
+            left_on=["file", "source", "class_name", "head"],
+            right_on=["file", "source", "class_name", "field"],
+        )
+        .select("reference", lookup=pl.lit(Lookup.TYPE.value), type="field_type", path="path")
+    )
+    paths = (
+        paths.join(on_fields, on="reference", how="left", suffix="_field")
+        .with_columns(
+            lookup=pl.coalesce("lookup_field", "lookup"), type=pl.coalesce("type_field", "type")
+        )
+        .drop("lookup_field", "type_field", "path_field")
+    )
+    through_value = (
+        paths.filter((pl.col("lookup") == Lookup.TYPE) & (pl.col("path").list.len() > 2))
+        .with_columns(class_name=pl.col("type").list.last(), field=pl.col("path").list.get(1))
+        .join(fields, on=["file", "source", "class_name", "field"])
+        .select("reference", type="field_type", path=pl.col("path").list.slice(1))
+    )
+    paths = (
+        paths.join(through_value, on="reference", how="left", suffix="_value")
+        .with_columns(
+            type=pl.coalesce("type_value", "type"), path=pl.coalesce("path_value", "path")
+        )
+        .drop("type_value", "path_value")
     )
     owned = (
         paths.drop("reference")

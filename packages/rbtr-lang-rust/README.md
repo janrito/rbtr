@@ -45,11 +45,11 @@ is a strict expected failure, so fixing one fails its test.
 - A Rust call by its full path (`crate::util::log()`) reaches nothing: its head,
   `crate`, `self` or `super`, is bound by no `use`. Pinned by
   `test_a_call_by_its_full_path_reaches_the_function`.
-- A call through a typed struct field (`self.store.load()`) or on a call's result
-  (`Store::create().load()`, `Store::new()` assigned to a local) reaches nothing: a
-  field's and a function's written types are not recorded; a parameter's, an annotated
-  `let`'s and a struct literal's are. Pinned by
-  `test_a_typed_field_and_a_factorys_return_reach_the_method`.
+- A call on a call's result (`Store::create().load()`, `Store::new()` assigned to a
+  local) reaches nothing: a function's written return type is not recorded. A call
+  through a struct field declared in another file than the `impl` reaches nothing
+  too: fields are read within one file. Pinned by
+  `test_a_factorys_return_reaches_the_method`.
 
 ## Grammar & dependencies
 

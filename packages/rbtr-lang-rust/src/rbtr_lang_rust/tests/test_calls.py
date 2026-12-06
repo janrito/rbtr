@@ -30,6 +30,7 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms",
             {
                 ("src/store.rs", "Store::load"): {
+                    ("src/app.rs", "run", "calls"),
                     ("src/lib.rs", "mod store;", "imports"),
                     ("src/store.rs", "reload", "calls"),
                     ("src/app.rs", "via_param", "calls"),
@@ -51,15 +52,13 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms",
             {
                 ("src/store.rs", "Store::load"): {
-                    ("src/app.rs", "run", "calls"),
                     ("src/app.rs", "via_factory", "calls"),
                 }
             },
-            id="a-typed-field-and-a-factorys-return-reach-the-method",
+            id="a-factorys-return-reaches-the-method",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="names only: a field's and a function's written types are not "
-                "recorded (call-graph coverage plan, Phase 4)",
+                reason="names only: a function's written return type is not recorded",
             ),
         ),
         # `crate::util::log()` calls `log` in `src/util.rs`.

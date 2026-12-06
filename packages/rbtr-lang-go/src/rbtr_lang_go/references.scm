@@ -76,3 +76,21 @@
     (type_identifier)
     (qualified_type)
   ] @_local_type)
+
+; A struct's typed fields are its fields (`@_local` at class scope), with
+; their written type as `@_local_type`: `h.store.Load()` on a value of the
+; struct is a call on one.
+(field_declaration
+  name: (field_identifier) @_local
+  type: [
+    (type_identifier)
+    (qualified_type)
+  ] @_local_type)
+
+(field_declaration
+  name: (field_identifier) @_local
+  type: (pointer_type
+    [
+      (type_identifier)
+      (qualified_type)
+    ] @_local_type))

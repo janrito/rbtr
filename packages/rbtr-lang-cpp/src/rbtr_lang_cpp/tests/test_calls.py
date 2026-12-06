@@ -41,6 +41,7 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms",
             {
                 ("store.hpp", "Store::load"): {
+                    ("app.cpp", "run", "calls"),
                     ("app.cpp", '#include "store.hpp"', "imports"),
                     ("store.hpp", "reload", "calls"),
                     ("app.cpp", "via_value", "calls"),
@@ -68,15 +69,13 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
                     ("app.cpp", "via_pointer", "calls"),
                     ("app.cpp", "via_declared", "calls"),
                     ("app.cpp", "via_auto", "calls"),
-                    ("app.cpp", "run", "calls"),
                     ("app.cpp", "via_factory", "calls"),
                 }
             },
-            id="a-typed-member-and-a-factorys-return-reach-the-method",
+            id="a-factorys-return-reaches-the-method",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="names only: a member's and a function's written types are not "
-                "recorded (call-graph coverage plan, Phase 4)",
+                reason="names only: a function's written return type is not recorded",
             ),
         ),
         # `check()` in `Order::save`, defined in `save.cpp`, reaches `Order`'s `check` through its class.

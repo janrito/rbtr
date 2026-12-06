@@ -30,6 +30,7 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms",
             {
                 ("store.go", "Store::Load"): {
+                    ("app.go", "Run", "calls"),
                     ("store.go", "Reload", "calls"),
                     ("app.go", "viaParam", "calls"),
                     ("app.go", "viaLiteral", "calls"),
@@ -46,15 +47,13 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
                     ("app.go", "viaParam", "calls"),
                     ("app.go", "viaLiteral", "calls"),
                     ("app.go", "viaVar", "calls"),
-                    ("app.go", "Run", "calls"),
                     ("app.go", "viaFactory", "calls"),
                 }
             },
-            id="a-struct-field-and-a-factorys-return-reach-the-method",
+            id="a-factorys-return-reaches-the-method",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="names only: a field's and a function's written types are not "
-                "recorded (call-graph coverage plan, Phase 4)",
+                reason="names only: a function's written return type is not recorded",
             ),
         ),
         # `main.go` and `util.go` at the repository root, one package: `helper()` calls `util.go`'s.

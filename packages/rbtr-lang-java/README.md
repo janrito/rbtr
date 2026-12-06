@@ -38,10 +38,9 @@ rbtr resolves calls by the names they are written with, without types
 or control flow. These are what that gets wrong in this language; each
 is a strict expected failure, so fixing one fails its test.
 
-- A call through a typed field (`field.load()` with `Store field`) or on a call's result
-  (`Store.create().load()`) reaches nothing: a field's and a method's written types are
-  not recorded; a parameter's and a local's are. Pinned by
-  `test_a_typed_field_and_a_factorys_return_reach_the_method`.
+- A call on a call's result (`Store.create().load()`) reaches nothing: a method's
+  written return type is not recorded. Pinned by
+  `test_a_factorys_return_reaches_the_method`.
 
 ## Grammar & dependencies
 

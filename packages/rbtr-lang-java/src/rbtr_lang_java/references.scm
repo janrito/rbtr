@@ -95,3 +95,24 @@
         (type_identifier)
         (scoped_type_identifier)
       ] @_local_type)))
+
+; A class's typed fields are its fields (`@_local` at class scope), with
+; their written type as `@_local_type`: `store.load()` in a method is a call
+; on one.
+(field_declaration
+  type: [
+    (type_identifier)
+    (scoped_type_identifier)
+  ] @_local_type
+  declarator: (variable_declarator
+    name: (identifier) @_local))
+
+(field_declaration
+  type: (generic_type
+    .
+    [
+      (type_identifier)
+      (scoped_type_identifier)
+    ] @_local_type)
+  declarator: (variable_declarator
+    name: (identifier) @_local))

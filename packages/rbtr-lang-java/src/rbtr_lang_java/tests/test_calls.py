@@ -29,6 +29,7 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms",
             {
                 ("Store.java", "Store::load"): {
+                    ("App.java", "viaField", "calls"),
                     ("Store.java", "reload", "calls"),
                     ("App.java", "viaParam", "calls"),
                     ("App.java", "viaDeclared", "calls"),
@@ -46,15 +47,13 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms",
             {
                 ("Store.java", "Store::load"): {
-                    ("App.java", "viaField", "calls"),
                     ("App.java", "viaFactory", "calls"),
                 }
             },
-            id="a-typed-field-and-a-factorys-return-reach-the-method",
+            id="a-factorys-return-reaches-the-method",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="names only: a field's and a function's written types are not "
-                "recorded (call-graph coverage plan, Phase 4)",
+                reason="names only: a function's written return type is not recorded",
             ),
         ),
         # `Main.java` and `Util.java` at the repository root, one package: `Util.helper()` calls `Util.java`'s.

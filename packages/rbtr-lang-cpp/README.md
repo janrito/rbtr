@@ -43,10 +43,11 @@ rbtr resolves calls by the names they are written with, without types
 or control flow. These are what that gets wrong in this language; each
 is a strict expected failure, so fixing one fails its test.
 
-- A call through a typed member (`store.load()` with a `Store store;` member) or on a
-  call's result (`Store::create().load()`) reaches nothing: a member's and a function's
-  written types are not recorded; a parameter's and a local's are, by value, reference
-  or pointer. Pinned by `test_a_typed_member_and_a_factorys_return_reach_the_method`.
+- A call on a call's result (`Store::create().load()`) reaches nothing: a function's
+  written return type is not recorded. A call through a member declared in another
+  file than the call (a header's class used from a `.cpp`) reaches nothing too:
+  members are read within one file. Pinned by
+  `test_a_factorys_return_reaches_the_method`.
 
 ## Grammar & dependencies
 

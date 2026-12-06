@@ -74,3 +74,21 @@
       (type_identifier)
       (scoped_type_identifier)
     ] @_local_type))
+
+; A struct's typed fields are its fields (`@_local` at class scope), with
+; their written type as `@_local_type`: `self.store.load()` in its `impl` is
+; a call on one.
+(field_declaration
+  name: (field_identifier) @_local
+  type: [
+    (type_identifier)
+    (scoped_type_identifier)
+  ] @_local_type)
+
+(field_declaration
+  name: (field_identifier) @_local
+  type: (reference_type
+    type: [
+      (type_identifier)
+      (scoped_type_identifier)
+    ] @_local_type))

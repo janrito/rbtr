@@ -41,6 +41,7 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms-ts",
             {
                 ("store.ts", "Store::load"): {
+                    ("app.ts", "run", "calls"),
                     ("store.ts", "reload", "calls"),
                     ("app.ts", "viaParam", "calls"),
                     ("app.ts", "viaConstructor", "calls"),
@@ -58,15 +59,13 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
             "call-forms-ts",
             {
                 ("store.ts", "Store::load"): {
-                    ("app.ts", "run", "calls"),
                     ("app.ts", "viaFactory", "calls"),
                 }
             },
-            id="a-typed-field-and-a-factorys-return-reach-the-method",
+            id="a-factorys-return-reaches-the-method",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason="names only: a field's and a function's written types are not "
-                "recorded (call-graph coverage plan, Phase 4)",
+                reason="names only: a function's written return type is not recorded",
             ),
         ),
         # `import Button from "./widget.js"` binds `Widget`, the default export; `Button()` calls it.

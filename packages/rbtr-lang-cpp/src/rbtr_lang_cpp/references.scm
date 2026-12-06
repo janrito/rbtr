@@ -79,3 +79,19 @@
           (qualified_identifier)
         ] @_local_type)
     ]))
+
+; A class's typed members are its fields (`@_local` at class scope), with
+; their written type as `@_local_type`: `store.load()` in a member function
+; is a call on one.
+(field_declaration
+  type: [
+    (type_identifier)
+    (qualified_identifier)
+  ] @_local_type
+  declarator: [
+    (field_identifier) @_local
+    (pointer_declarator
+      declarator: (field_identifier) @_local)
+    (reference_declarator
+      (field_identifier) @_local)
+  ])
