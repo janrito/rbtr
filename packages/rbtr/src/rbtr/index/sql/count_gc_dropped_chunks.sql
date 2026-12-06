@@ -1,9 +1,8 @@
 -- sqlfluff:templater:placeholder:repo_id:1
 -- sqlfluff:templater:placeholder:drop_shas:['x']
--- Split the chunks a GC drop set references into those that would be
--- freed versus those kept because another indexed ref still references
--- their (blob_sha, file_language).  Read-only: it does not simulate the
--- drop, so it serves dry-run and real runs identically.
+-- Count the chunks a GC drop set would free: those it references that no
+-- other indexed ref still references by (blob_sha, file_language).
+-- Read-only: it does not simulate the drop.
 --
 -- `candidates` are the chunks referenced by a snapshot in the drop set
 -- ($repo_id, $drop_shas).  A candidate is KEPT iff some snapshot
@@ -40,6 +39,4 @@ kept AS (
   )
 )
 
-SELECT
-  (SELECT count(*) FROM candidates) - (SELECT count(*) FROM kept) AS dropped,
-  (SELECT count(*) FROM kept) AS kept
+SELECT (SELECT count(*) FROM candidates) - (SELECT count(*) FROM kept) AS n

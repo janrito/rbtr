@@ -26,7 +26,6 @@ from rbtr.domain.identity import (
 )
 from rbtr.domain.models import (
     ChunkKind,
-    ChunkSplit,
     EdgeKind,
     IndexedSnapshot,
     ReplacedIndex,
@@ -49,7 +48,6 @@ from rbtr.index.results import (
     ChunkIdRow,
     ChunkPathResultRow,
     ChunkResultRow,
-    ChunkSplitRow,
     CountRow,
     EdgeResultRow,
     FileCandidateRow,
@@ -85,7 +83,7 @@ GET_CHUNKS_AT_PATHS_SQL = load_sql("get_chunks_at_paths.sql")
 SEARCH_FULLTEXT_SQL = load_sql("search_fulltext.sql")
 SEARCH_CANDIDATES_SQL = load_sql("search_candidates.sql")
 COUNT_ORPHAN_CHUNKS_SQL = load_sql("count_orphan_chunks.sql")
-COUNT_GC_CHUNK_SPLIT_SQL = load_sql("count_gc_chunk_split.sql")
+COUNT_GC_DROPPED_CHUNKS_SQL = load_sql("count_gc_dropped_chunks.sql")
 GET_CHUNK_PATHS_SQL = load_sql("get_chunk_paths.sql")
 CHUNK_COUNTS_BY_SNAPSHOT_SQL = load_sql("chunk_counts_by_snapshot.sql")
 DISTINCT_CHUNK_LANGUAGES_SQL = load_sql("distinct_chunk_languages.sql")
@@ -280,21 +278,20 @@ class Index:
         counts = self._store.sql_in_each_project(COUNT_ORPHAN_CHUNKS_SQL, {}, CountRow)
         return sum(int(frame["n"].sum()) for frame in counts)
 
-    def count_gc_chunk_split(self, repo: Repo, drop_shas: list[str]) -> ChunkSplit:
-        """Split a GC drop set's chunks into those it frees and those it keeps.
+    def count_gc_dropped_chunks(self, repo: Repo, drop_shas: list[str]) -> int:
+        """Count the chunks a gc dropping *drop_shas* from *repo* would free.
 
-        `dropped` is the chunks the drop set would free; `kept` is
-        candidate chunks retained because a ref outside the drop set
-        (another ref of this repo, or another checkout of its project) still references
-        their `(blob_sha, file_language)`.  Read-only — it computes the
-        split from the reference graph without simulating the drop, so
-        it serves dry-run and real runs alike.
+        A chunk is freed when no ref outside the drop set (another ref of
+        this repo, or another checkout of its project) references its
+        `(blob_sha, file_language)`.  Read-only: it counts from the
+        reference graph without simulating the drop, so dry and real runs
+        agree.
         """
         if not drop_shas:
-            return ChunkSplit(dropped=0, kept=0)
+            return 0
         params = {"repo_id": repo.repo_id, "drop_shas": drop_shas}
-        [split] = self._store.sql_in(repo, COUNT_GC_CHUNK_SPLIT_SQL, params, ChunkSplitRow).rows()
-        return ChunkSplit(dropped=int(split[0]), kept=int(split[1]))
+        frame = self._store.sql_in(repo, COUNT_GC_DROPPED_CHUNKS_SQL, params, CountRow)
+        return int(frame["n"].item())
 
     def chunk_counts_by_snapshot(
         self, *, repo: Repo | None = None

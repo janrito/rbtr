@@ -422,21 +422,7 @@ def gc_count_shas(
     return shas
 
 
-def test_gc_chunk_split_counts(
-    gc_count: GcCountScenario, gc_count_shas: dict[str, str], project_index: Index
-) -> None:
-    """`count_gc_chunk_split` splits candidate chunks into dropped vs kept.
-
-    A candidate (referenced by the drop set) is kept when a snapshot
-    outside the drop set still references its `(blob_sha, file_path)`,
-    else it is dropped.
-    """
-    drop = project_index.repos()[gc_count.drop_checkout]
-    split = project_index.count_gc_chunk_split(drop, [gc_count_shas[c] for c in gc_count.drop])
-    assert (split.dropped, split.kept) == (gc_count.expected_dropped, gc_count.expected_kept)
-
-
-def test_gc_chunk_split_agrees_with_real_deletion(
+def test_a_gc_dry_run_counts_the_chunks_its_real_run_deletes(
     gc_count: GcCountScenario,
     gc_count_shas: dict[str, str],
     project_index: Index,
@@ -445,7 +431,7 @@ def test_gc_chunk_split_agrees_with_real_deletion(
 ) -> None:
     """A gc's dry run predicts the chunks its real run deletes, leaving no orphans.
 
-    Guards against drift between `count_gc_chunk_split` (the prediction a
+    Guards against drift between `count_gc_dropped_chunks` (the prediction a
     dry run reports) and the `drop_snapshot` sweep (the deletion), and
     between the sweep and `count_orphan_chunks`. The gc keeps every commit
     the scenario does not drop.

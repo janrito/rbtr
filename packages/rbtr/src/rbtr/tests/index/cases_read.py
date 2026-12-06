@@ -131,18 +131,17 @@ class CheckoutCommit:
 
 @dataclass(frozen=True)
 class GcCountScenario:
-    """Commits to build + a drop set (by label) + expected (dropped, kept) chunk counts."""
+    """Commits to build, a drop set (by label) and the number of chunks the gc frees."""
 
     commits: list[CheckoutCommit]
     drop_checkout: int
     drop: list[str]
     expected_dropped: int
-    expected_kept: int
 
 
 @case(tags=["gc_counts"])
 def case_gc_split_last_reference() -> GcCountScenario:
-    """The drop removes the chunk's only reference → dropped."""
+    """The drop removes the chunk's only reference → freed."""
     only = b"""\
 def only():
     pass
@@ -152,13 +151,12 @@ def only():
         drop_checkout=0,
         drop=["c1"],
         expected_dropped=1,
-        expected_kept=0,
     )
 
 
 @case(tags=["gc_counts"])
 def case_gc_split_shared_cross_repo() -> GcCountScenario:
-    """Another repo references the same blob+path → kept."""
+    """Another repo references the same blob+path → not freed."""
     shared = b"""\
 def shared():
     pass
@@ -171,13 +169,12 @@ def shared():
         drop_checkout=0,
         drop=["c1"],
         expected_dropped=0,
-        expected_kept=1,
     )
 
 
 @case(tags=["gc_counts"])
 def case_gc_split_shared_same_repo_other_ref() -> GcCountScenario:
-    """A surviving ref of the same repo references the chunk → kept."""
+    """A surviving ref of the same repo references the chunk → not freed."""
     multi = b"""\
 def multi():
     pass
@@ -190,7 +187,6 @@ def multi():
         drop_checkout=0,
         drop=["c1"],
         expected_dropped=0,
-        expected_kept=1,
     )
 
 
@@ -213,7 +209,6 @@ def stays():
         drop_checkout=0,
         drop=["c1"],
         expected_dropped=1,
-        expected_kept=1,
     )
 
 

@@ -129,7 +129,7 @@ def run_gc(
             snapshots=counts.snapshots,
             file_snapshots=counts.file_snapshots,
             edges=counts.edges,
-            chunks=index.count_gc_chunk_split(repo, list(drop_set)).dropped,
+            chunks=index.count_gc_dropped_chunks(repo, list(drop_set)),
         )
 
     # Real run: accumulate the *actual* deletions (commit drops + the
@@ -202,7 +202,7 @@ def _dry_run_counts(index: Index, repo: Repo, *, drop_set: set[str]) -> GcCounts
     """Compute commit / snapshot / edge counts without writing.
 
     The chunk figures are computed separately by `run_gc` via
-    `count_gc_chunk_split` (a read-only reference-graph query that
+    `count_gc_dropped_chunks` (a read-only reference-graph query that
     needs no drop simulation), so this returns `chunks=0` and the
     caller overrides it.
     """

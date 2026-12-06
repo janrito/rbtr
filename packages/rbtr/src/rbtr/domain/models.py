@@ -579,14 +579,6 @@ concerns every client.
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class ChunkSplit:
-    """A gc drop set's candidate chunks: those it frees, and those another ref keeps."""
-
-    dropped: int
-    kept: int
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
 class IndexedSnapshot:
     """A snapshot a repo has fully indexed, and when it finished (naive UTC)."""
 
