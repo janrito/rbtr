@@ -6,7 +6,7 @@ ARCHITECTURE's "Data model" describes the files and tables.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -34,12 +34,16 @@ from rbtr.domain.models import (
     SnapshotRange,
     SnapshotRef,
 )
+from rbtr.domain.opinion import Opinion, OpinionState, Origin
 from rbtr.domain.resolution import module_files
 from rbtr.domain.tokenise import search_tokens
 from rbtr.errors import (
+    OpinionConflictError,
     RepoNotFoundError,
 )
 from rbtr.index import load_sql
+from rbtr.index.db import registered_views
+from rbtr.index.files import Opinions
 from rbtr.index.migrations import Migrate
 from rbtr.index.progress import ProgressCallback, _noop_progress
 from rbtr.index.results import (
@@ -56,6 +60,7 @@ from rbtr.index.results import (
     LanguageRow,
     NameReadingRow,
     NameTierRow,
+    OpinionRow,
     ScoredChunkResultRow,
     SnapshotCountsRow,
     SnapshotFileRow,
@@ -94,6 +99,13 @@ UNEMBEDDED_CHUNK_IDS_SQL = load_sql("unembedded_chunk_ids.sql")
 GET_CHUNKS_BY_ID_SQL = load_sql("get_chunks_by_id.sql")
 SNAPSHOTS_TO_EMBED_SQL = load_sql("snapshots_to_embed.sql")
 SNAPSHOT_FILE_PATHS_SQL = load_sql("snapshot_file_paths.sql")
+LIST_OPINIONS_SQL = load_sql("list_opinions.sql")
+GET_OPINIONS_BY_ID_SQL = load_sql("get_opinions_by_id.sql")
+INSERT_OPINION_SQL = load_sql("insert_opinion.sql")
+SUPERSEDE_PROBLEMS_SQL = load_sql("supersede_problems.sql")
+SUPERSEDE_OPINIONS_SQL = load_sql("supersede_opinions.sql")
+MISSING_OPINIONS_SQL = load_sql("missing_opinions.sql")
+RETRACT_OPINIONS_SQL = load_sql("retract_opinions.sql")
 
 
 class Index:
@@ -168,6 +180,71 @@ class Index:
     def forget(self, repo: Repo) -> None:
         """Forget a registered repo; see `Store.forget`."""
         self._store.forget(repo)
+
+    def record_opinion(
+        self,
+        opinion: Opinion,
+        *,
+        origin: Origin,
+        repo_path: str | None,
+        supersedes: list[str],
+    ) -> str:
+        """Record an opinion, supersede the named live opinions and return its id.
+
+        Raises `OpinionConflictError`, recording nothing, when a supersede
+        breaks a rule.
+        """
+        self._store.require_writable()
+        params = {**opinion.model_dump(), "origin": origin.value, "repo_path": repo_path}
+        with (
+            self._store.session(Opinions()) as session,
+            registered_views(session.cursor, _opinion_ids=supersedes) as cur,
+        ):
+            [(recorded,)] = cur.execute(INSERT_OPINION_SQL, params).fetchall()
+            checked = {"by": recorded, "language": opinion.language}
+            problems = cur.execute(SUPERSEDE_PROBLEMS_SQL, checked).fetchall()
+            if problems:
+                raise OpinionConflictError(problems=[f"{i} {why}" for i, why in problems])
+            cur.execute(SUPERSEDE_OPINIONS_SQL, {"by": recorded})
+        return str(recorded)
+
+    def retract_opinions(self, ids: list[str]) -> None:
+        """Withdraw the named opinions.
+
+        Raises `OpinionConflictError`, retracting nothing, when one does
+        not exist.
+        """
+        self._store.require_writable()
+        with (
+            self._store.session(Opinions()) as session,
+            registered_views(session.cursor, _opinion_ids=ids) as cur,
+        ):
+            missing = cur.execute(MISSING_OPINIONS_SQL).fetchall()
+            if missing:
+                raise OpinionConflictError(problems=[f"{i} does not exist" for (i,) in missing])
+            cur.execute(RETRACT_OPINIONS_SQL)
+
+    def opinions(
+        self, *, states: Collection[OpinionState], language: str | None = None
+    ) -> dy.DataFrame[OpinionRow]:
+        """The opinions in one of *states*, of *language* when given, oldest first."""
+        return self._store.sql_in(
+            Opinions(),
+            LIST_OPINIONS_SQL,
+            {"language": language},
+            OpinionRow,
+            _states=[s.value for s in states],
+        )
+
+    def opinions_by_id(self, ids: list[str]) -> dy.DataFrame[OpinionRow]:
+        """The opinions with these *ids*, whatever their state, oldest first."""
+        return self._store.sql_in(
+            Opinions(),
+            GET_OPINIONS_BY_ID_SQL,
+            {},
+            OpinionRow,
+            _opinion_ids=ids,
+        )
 
     @property
     def migrating(self) -> bool:

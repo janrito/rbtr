@@ -84,6 +84,21 @@ class IndexSchemaTooNewError(RbtrError):
         )
 
 
+class OpinionConflictError(RbtrError):
+    """Raised when a supersede or retract names an opinion it may not change.
+
+    A superseded opinion must exist, be live, share its successor's
+    language and differ from it; a retracted one must exist.  The
+    transaction rolls back, so nothing the call held is written.
+    *problems* names each rule broken, one per opinion.
+    """
+
+    error_code: str = "invalid_request"
+
+    def __init__(self, *, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+
+
 class OpinionsTooOldError(RbtrError):
     """Raised when the opinion file is older than this rbtr can migrate.
 

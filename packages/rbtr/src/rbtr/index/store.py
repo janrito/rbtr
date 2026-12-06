@@ -776,23 +776,24 @@ class Store:
 
     def sql_in[S: dy.Schema](
         self,
-        repo: Repo,
+        scope: Repo | Opinions,
         sql: str,
         params: Mapping[str, object],
         schema: type[S],
         **views: ViewData,
     ) -> dy.DataFrame[S]:
-        """*sql*'s rows in *repo*'s project file, as a frame of *schema*.
+        """*sql*'s rows in *scope*'s file, as a frame of *schema*: a repo's project file, or the opinion file.
 
         *sql* names its tables with no database: it runs through a cursor
         that has `USE`d the file, in a `_read` transaction. *views* are
         registered under their keyword names for the read and dropped when
-        it ends. Raises `IndexMigratingError` while the file waits for
+        it ends. Raises `IndexMigratingError` while a repo's file waits for
         `migrate`. A read at snapshots goes through `sql_within`, which
         provides `_snapshot_refs`.
         """
+        file = scope if isinstance(scope, Opinions) else self.project_file(scope)
         with (
-            self._read(self.project_file(repo)) as read,
+            self._read(file) as read,
             registered_views(read, **views) as cur,
         ):
             return frame_of(cur.sql(sql, params=params), schema)

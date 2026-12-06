@@ -26,6 +26,7 @@ from rbtr.domain.models import (
     SnapshotCounts,
     SnapshotRef,
 )
+from rbtr.domain.opinion import OpinionState, Origin
 from rbtr.domain.rules import ChunkRow, binding_list
 
 
@@ -80,6 +81,26 @@ class SnapshotFileRow(dy.Schema):
     repo_id = dy.Int32(nullable=False)
     file_path = dy.String(nullable=False)
     detected_language = dy.String(nullable=False)
+
+
+class OpinionRow(dy.Schema):
+    """Projected by `list_opinions.sql` and `get_opinions_by_id.sql`: an opinion and its state.
+
+    `repo_path` is null for an opinion recorded outside a repo.
+    `superseded_by` is set exactly when `state` is
+    `superseded`.  `created_at` is stored as UTC without a zone; validating
+    with `cast=True` gives it the zone.
+    """
+
+    id = dy.String(primary_key=True)
+    language = dy.String(nullable=False)
+    statement = dy.String(nullable=False)
+    example = dy.String(nullable=False)
+    origin = dy.Enum(o.value for o in Origin)
+    repo_path = dy.String(nullable=True)
+    state = dy.Enum(s.value for s in OpinionState)
+    superseded_by = dy.String(nullable=True)
+    created_at = dy.Datetime(nullable=False, time_zone="UTC")
 
 
 class _ChunkIdentity(dy.Schema):

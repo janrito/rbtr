@@ -1080,7 +1080,7 @@ The store routes a repo through `Store.project_file(repo)`. `Registry()`
 and `Opinions()` name the fixed files. Each value gives the alias under
 which its file is attached, and each thread has one cursor per file.
 `Index` supplies the SQL, parameters, result schema and view data.
-`Store.sql_in` (one project),
+`Store.sql_in` (one project or the opinion file),
 `Store.sql_within` (the project files some refs are in) or
 `Store.sql_in_each_project` (every project) runs it, on a read cursor in a read-only
 transaction, and returns a frame of the schema. DuckDB refuses any write a read
@@ -1115,6 +1115,17 @@ and delete the old file after the retire delay](docs/diagrams/file-switch.png)
 schema defined by [`opinions.sql`](src/rbtr/index/sql/opinions.sql).
 It is outside the registry and project-file lifecycle. A read-only
 open with no opinion file attaches an empty one in memory.
+
+An opinion pairs a statement with a diff in one language. Its ID hashes
+those three values. Recording the same three values preserves the
+existing row, including its provenance (`origin` and optional `repo_path`)
+and state. A row starts `live`. A replacement leaves it `superseded` with
+its successor's ID; withdrawing it leaves it `retracted`.
+
+`Index` records and supersedes in one transaction on the opinion file.
+Each replacement target must be another live opinion of the same language.
+Retraction requires an existing ID. A failed SQL check raises
+`OpinionConflictError` and the write session rolls back the whole request.
 
 ### Repo registration
 
@@ -1423,12 +1434,9 @@ win (7–32× for 3 vectors).
 - **Writes** register a staging frame the upsert reads from:
   `_stg` (chunks / snapshots / edges) and `_emb_stg`
   (embeddings), via `ProjectSession._bulk_insert`.
-- **Sets of strings** a statement matches rows against are
-  registered views too, never list parameters: `_chunk_ids`,
-  `_named`, `_file_paths`, `_blob_shas`, `_ref_names`,
-  `_kept_ids` and `_drop_shas`. The caller passes the list or
-  set itself; `registered_views` registers it as one `String`
-  column, `value`.
+- **Sets of strings** use the same mechanism. For inputs such as
+  `_file_paths` or `_opinion_ids`, the caller passes a list or set and
+  `registered_views` supplies the `String` column `value`.
 
 Write/staging schemas live in `index/staging.py` and read-result
 schemas in `index/results.py`, kept independent by import-linter.
