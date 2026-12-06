@@ -1,8 +1,8 @@
 # rbtr search-quality dataset
 
 Characterisation of the query set **before** measurement — the input
-to the benchmark, not its results. 3629 queries across
-5 repos and 14 languages.
+to the benchmark, not its results. 4822 queries across
+5 repos and 17 languages.
 
 The three axes are independent: `symbol_kind` is the target chunk,
 `provenance` is how the query was generated, and `query_kind` is
@@ -14,62 +14,71 @@ The indexed commit and sampled sizes per repo.
 
 | slug                 | sha            | symbols | sampled queries |
 | -------------------- | -------------- | ------- | --------------- |
-| `anthropics__skills` | `5128e1865d67` | 5462    | 431             |
-| `astral-sh__uv`      | `cfe5277bc422` | 27256   | 505             |
-| `badlogic__pi-mono`  | `a0a16c7762e6` | 24302   | 369             |
-| `django__django`     | `e78a46a8fb29` | 67406   | 415             |
-| `rbtr__rbtr`         | `d6ebe41d8953` | 5973    | 345             |
+| `anthropics__skills` | `5128e1865d67` | 4861    | 692             |
+| `astral-sh__uv`      | `cfe5277bc422` | 27836   | 599             |
+| `badlogic__pi-mono`  | `a0a16c7762e6` | 26323   | 485             |
+| `django__django`     | `e78a46a8fb29` | 71733   | 524             |
+| `rbtr__rbtr`         | `d6ebe41d8953` | 6145    | 396             |
 
 ## Queries per language
 
-| language   | n   |
-| ---------- | --- |
-| python     | 887 |
-| typescript | 517 |
-| javascript | 427 |
-| bash       | 391 |
-| css        | 349 |
-| rust       | 251 |
-| markdown   | 198 |
-| json       | 197 |
-| yaml       | 93  |
-| sql        | 80  |
-| rst        | 70  |
-| toml       | 70  |
-| plaintext  | 60  |
-| html       | 39  |
+| language   | n    |
+| ---------- | ---- |
+| python     | 1085 |
+| typescript | 720  |
+| javascript | 567  |
+| bash       | 478  |
+| css        | 364  |
+| markdown   | 285  |
+| rust       | 265  |
+| json       | 230  |
+| html       | 187  |
+| rst        | 144  |
+| yaml       | 101  |
+| toml       | 92   |
+| sql        | 86   |
+| java       | 62   |
+| plaintext  | 60   |
+| ruby       | 49   |
+| go         | 47   |
 
 ## Target coverage — `symbol_kind` × `provenance`
 
 Which kinds of chunk the queries target, and how each splits across
 generation strategies. A kind absent here is not measured.
 
-| symbol_kind | body | concept | docstring | name | total |
-| ----------- | ---- | ------- | --------- | ---- | ----- |
-| variable    | 182  | 311     | 76        | 186  | 755   |
-| class       | 136  | 258     | 110       | 137  | 641   |
-| function    | 131  | 255     | 122       | 131  | 639   |
-| method      | 100  | 175     | 60        | 100  | 435   |
-| doc_section | 130  | 198     | 0         | 75   | 403   |
-| comment     | 178  | 178     | 0         | 0    | 356   |
-| config_key  | 80   | 159     | 21        | 80   | 340   |
-| raw_chunk   | 30   | 30      | 0         | 0    | 60    |
+| symbol_kind   | body | concept | docstring | name | total |
+| ------------- | ---- | ------- | --------- | ---- | ----- |
+| variable      | 184  | 316     | 76        | 190  | 766   |
+| class         | 142  | 262     | 110       | 143  | 657   |
+| function      | 132  | 249     | 107       | 132  | 620   |
+| fragment      | 270  | 291     | 21        | 0    | 582   |
+| doc_section   | 145  | 259     | 57        | 95   | 556   |
+| comment       | 224  | 224     | 0         | 0    | 448   |
+| method        | 102  | 174     | 61        | 102  | 439   |
+| config_key    | 80   | 162     | 21        | 80   | 343   |
+| statement     | 93   | 139     | 59        | 0    | 291   |
+| raw_chunk     | 30   | 30      | 0         | 0    | 60    |
+| test_function | 20   | 20      | 0         | 20   | 60    |
 
 ## Target × request shape — `symbol_kind` × `query_kind`
 
 For each target kind, the request shapes generated against it. Both
 axes are independent of provenance.
 
-| symbol_kind | concept | identifier | code | total |
-| ----------- | ------- | ---------- | ---- | ----- |
-| variable    | 329     | 312        | 114  | 755   |
-| class       | 258     | 247        | 136  | 641   |
-| function    | 257     | 250        | 132  | 639   |
-| method      | 176     | 170        | 89   | 435   |
-| doc_section | 212     | 139        | 52   | 403   |
-| comment     | 191     | 153        | 12   | 356   |
-| config_key  | 160     | 152        | 28   | 340   |
-| raw_chunk   | 31      | 12         | 17   | 60    |
+| symbol_kind   | concept | identifier | code | total |
+| ------------- | ------- | ---------- | ---- | ----- |
+| variable      | 334     | 316        | 116  | 766   |
+| class         | 264     | 255        | 138  | 657   |
+| function      | 251     | 237        | 132  | 620   |
+| fragment      | 304     | 104        | 174  | 582   |
+| doc_section   | 297     | 185        | 74   | 556   |
+| comment       | 236     | 189        | 23   | 448   |
+| method        | 176     | 172        | 91   | 439   |
+| config_key    | 164     | 151        | 28   | 343   |
+| statement     | 148     | 63         | 80   | 291   |
+| raw_chunk     | 31      | 12         | 17   | 60    |
+| test_function | 33      | 3          | 24   | 60    |
 
 ## Not measured
 
@@ -78,27 +87,22 @@ No queries are generated for these chunk kinds: `import`.
 Languages skipped for having fewer measurable chunks than the
 threshold:
 
-| slug                 | language     | n_chunks |
-| -------------------- | ------------ | -------- |
-| `anthropics__skills` | `go`         | 44       |
-| `anthropics__skills` | `html`       | 10       |
-| `anthropics__skills` | `java`       | 48       |
-| `anthropics__skills` | `rst`        | 27       |
-| `anthropics__skills` | `ruby`       | 35       |
-| `astral-sh__uv`      | `c`          | 3        |
-| `astral-sh__uv`      | `javascript` | 41       |
-| `badlogic__pi-mono`  | `c`          | 14       |
-| `badlogic__pi-mono`  | `html`       | 6        |
-| `badlogic__pi-mono`  | `plaintext`  | 48       |
-| `badlogic__pi-mono`  | `python`     | 7        |
-| `badlogic__pi-mono`  | `yaml`       | 32       |
-| `django__django`     | `toml`       | 9        |
-| `rbtr__rbtr`         | `css`        | 2        |
-| `rbtr__rbtr`         | `javascript` | 1        |
-| `rbtr__rbtr`         | `plaintext`  | 48       |
-| `rbtr__rbtr`         | `rust`       | 1        |
-| `rbtr__rbtr`         | `toml`       | 45       |
-| `rbtr__rbtr`         | `yaml`       | 13       |
+| slug                | language     | n_chunks |
+| ------------------- | ------------ | -------- |
+| `astral-sh__uv`     | `c`          | 5        |
+| `astral-sh__uv`     | `javascript` | 18       |
+| `badlogic__pi-mono` | `c`          | 15       |
+| `badlogic__pi-mono` | `html`       | 37       |
+| `badlogic__pi-mono` | `plaintext`  | 8        |
+| `badlogic__pi-mono` | `python`     | 8        |
+| `badlogic__pi-mono` | `yaml`       | 32       |
+| `django__django`    | `toml`       | 9        |
+| `rbtr__rbtr`        | `css`        | 2        |
+| `rbtr__rbtr`        | `javascript` | 1        |
+| `rbtr__rbtr`        | `plaintext`  | 38       |
+| `rbtr__rbtr`        | `rust`       | 1        |
+| `rbtr__rbtr`        | `toml`       | 47       |
+| `rbtr__rbtr`        | `yaml`       | 13       |
 
 ## Classification — `provenance` × `query_kind`
 
@@ -108,92 +112,93 @@ scatter here is that difference made visible.
 
 | provenance  | concept | identifier | code  | n    |
 | ----------- | ------- | ---------- | ----- | ---- |
-| `body`      | 2.9%    | 40.1%      | 57.0% | 967  |
-| `concept`   | 99.4%   | 0.6%       | 0.0%  | 1564 |
-| `docstring` | 5.9%    | 88.7%      | 5.4%  | 389  |
-| `name`      | 1.1%    | 97.7%      | 1.1%  | 709  |
+| `body`      | 2.7%    | 38.1%      | 59.2% | 1422 |
+| `concept`   | 99.6%   | 0.4%       | 0.0%  | 2126 |
+| `docstring` | 10.5%   | 82.0%      | 7.4%  | 512  |
+| `name`      | 3.8%    | 94.1%      | 2.1%  | 762  |
 
 ## Examples
 
 Sampled queries per provenance — the actual text fed to search,
 verbatim.
 
-**`body` → code** · rust · `class` · MarkerOperator
+**`body` → code** · python · `function` · main
 
 ````text
-impl Display for MarkerOperator {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Equal => "==",
-            Self::NotEqual => "!=",
+def main():
+    results = [run_command(command) for command in read_commands()]
+    failed = sum(result.returncode != 0 for result in results)
+    for result in results:
+        report_result(result)
 ````
 
-**`body` → code** · python · `method` · __str__
+**`body` → code** · html · `fragment` ·
 
 ````text
-def __str__(self) -> str:
-        return (self.family + "_" + self.variant) if self.variant else self.family
+<p align="center">
+  <img alt="Shows a bar chart with benchmark results." src="https://github.com/astral-sh/uv/assets/1309177/03aa9163-1c79-4a87-a31d-7a9311ed9310#only-dark">
+</p>
 ````
 
-**`body` → code** · rst · `doc_section` ·
+**`body` → code** · python · `variable` · URL
 
 ````text
-[package.optional-dependencies]
-grpc = [
-    { name = "grpcio" },
-]
+# To be kept in sync with: `docs/index.md`
+URL = "https://github.com/astral-sh/uv/assets/1309177/{}"
 ````
 
-**`concept` → concept** · rust · `method` · with_cache_on_nocow_fs
+**`concept` → concept** · python · `method` · load_module
 
 ````text
-configure the cache to use a copy-on-write filesystem for testing
+apply compatibility patches to imported distutils modules
 ````
 
-**`concept` → concept** · python · `comment` ·
+**`concept` → concept** · css · `variable` · --rock
 
 ````text
-how are packages installed through a requirements file or the anyio dependency
+what color is the rock theme variable
 ````
 
-**`concept` → concept** · css · `class` · .toclink:hover
+**`concept` → concept** · bash · `doc_section` ·
 
 ````text
-change table of contents link color on hover
+how to install keyring and artifact registry auth plugin with uv
 ````
 
-**`docstring` → code** · rust · `class` · InstalledVersion
+**`docstring` → concept** · python · `variable` · CPYTHON_MUSL_STATIC_RELEASE_END
 
 ````text
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+# The date at which the default CPython musl builds became dynamically linked
+# instead of statically.
 ````
 
-**`docstring` → identifier** · python · `variable` · USE_UV_EXECUTABLE
+**`docstring` → identifier** · rust · `function` · virtual_empty
 
 ````text
-# Use the `uv build-backend` command rather than `uv-build`.
+/// Test for how run reacts to a pyproject.toml without a `[project]`
+#[test]
 ````
 
-**`docstring` → identifier** · rust · `function` · collect_build_hints
+**`docstring` → identifier** · python · `class` · Plan
 
 ````text
-/// Collect hints from a build [`Error`] by inspecting its inner types.
+"""Return the full environment for running uv publish."""
 ````
 
-**`name` → identifier** · rust · `method` · get
+**`name` → identifier** · rust · `function` · run_zipapp
 
 ````text
-TextStoreMode::get
+run_zipapp
 ````
 
-**`name` → identifier** · python · `method` · interpreter
+**`name` → identifier** · python · `variable` · widget
 
 ````text
-ELFFile::interpreter
+widget
 ````
 
-**`name` → identifier** · rust · `function` · find_python_from_active_python
+**`name` → identifier** · python · `function` · report_result
 
 ````text
-tests::find_python_from_active_python
+report_result
 ````
