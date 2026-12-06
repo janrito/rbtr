@@ -73,6 +73,22 @@ def test_generated_queries_target_real_chunks(index: Index, mixed_kind_ref: Snap
     assert unresolved.is_empty(), unresolved
 
 
+def test_a_name_query_is_the_bare_name(index: Index, mixed_kind_ref: SnapshotRef) -> None:
+    """A scoped symbol's `name` query is its name alone, as agents search for a name."""
+    queries, _, _ = extract_queries(
+        index,
+        "test",
+        mixed_kind_ref,
+        min_per_language=1,
+    )
+
+    named = queries.filter(pl.col("provenance") == "name").join(
+        index.chunks(at=mixed_kind_ref).select("id", "scope").unique("id"), on="id"
+    )
+    assert (named["scope"] != "").any()
+    assert named["text"].to_list() == named["name"].to_list()
+
+
 @pytest.mark.parametrize(
     ("file_path", "provenance", "expected"),
     [

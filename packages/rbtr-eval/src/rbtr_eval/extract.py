@@ -18,7 +18,6 @@ import polars as pl
 from pydantic import BaseModel, Field
 
 from rbtr.config import config
-from rbtr.domain.identity import SCOPE_SEPARATOR
 from rbtr.domain.models import SnapshotRef
 from rbtr.index.index import Index
 from rbtr.languages.extract import docstrings
@@ -89,7 +88,7 @@ def symbol_queries(symbols: pl.DataFrame, slug: str) -> dy.DataFrame[QueryRow]:
 
     *symbols* holds one row per chunk (`id`, `scope`, `name`, `kind`,
     `language`, `content`). A symbol with a
-    name yields a `name` query, its scope-qualified name; one whose
+    name yields a `name` query, its bare name; one whose
     content opens with a usable sentence a `body` query; one with a doc
     comment a `docstring` query. Unnamed chunks (comments, raw slices,
     heading-less paragraphs) yield body and docstring queries only.
@@ -97,9 +96,7 @@ def symbol_queries(symbols: pl.DataFrame, slug: str) -> dy.DataFrame[QueryRow]:
     targets = symbols.with_columns(slug=pl.lit(slug), symbol_kind=pl.col("kind"))
     by_name = targets.filter(pl.col("name") != "").with_columns(
         provenance=pl.lit("name"),
-        text=pl.when(pl.col("scope") != "")
-        .then(pl.concat_str("scope", pl.lit(SCOPE_SEPARATOR), "name"))
-        .otherwise("name"),
+        text="name",
     )
     by_body = targets.with_columns(
         provenance=pl.lit("body"),
