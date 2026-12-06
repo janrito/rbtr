@@ -103,9 +103,9 @@ def test_a_file_is_extracted_by_the_language_it_is(
     assert [(s.language, s.kind, s.name) for s in symbols] == expected
 
 
-@pytest.fixture
-def many_keys(tmp_path: Path) -> Path:
-    """A 200 KB JSON document of about 6,000 chunks, nested as a converted document's pages are."""
+@pytest.fixture(params=[2, None], ids=["indented", "one-line"])
+def many_keys(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    """A JSON document of about 12,000 chunks, nested as a converted document's pages are, indented or on one line."""
     pages = [
         {
             "cells": [
@@ -114,10 +114,10 @@ def many_keys(tmp_path: Path) -> Path:
             ],
             "size": {"width": 612, "height": 792},
         }
-        for i in range(98)
+        for i in range(196)
     ]
     path = tmp_path / "pages.json"
-    path.write_text(json.dumps({"pages": pages}, indent=2))
+    path.write_text(json.dumps({"pages": pages}, indent=request.param))
     return path
 
 
@@ -126,9 +126,10 @@ def test_a_file_of_many_chunks_is_extracted_without_a_copy_of_it_per_chunk(
 ) -> None:
     """Extracting a file grows memory by about its size, not its size times its chunks.
 
-    Copied into each of this file's 6,000 chunks, its 200 KB would take
-    1.2 GB. It runs in a process of its own, so the peak is this
-    extraction's and no earlier test's.
+    Copied into each of this file's 12,000 chunks, its 400 KB would take
+    4.8 GB; on one line, the text before each chunk on its line, 1 GB. It
+    runs in a process of its own, so the peak is this extraction's and no
+    earlier test's.
     """
     measured = subprocess.run(
         [
@@ -154,5 +155,5 @@ print(len(chunks), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before)
     chunks, grown = int(measured[0]), int(measured[1])
     # ru_maxrss is in bytes on macOS and in kilobytes on Linux.
     grown_mib = grown / 2**20 if sys.platform == "darwin" else grown / 2**10
-    assert chunks > 6000
+    assert chunks > 12000
     assert grown_mib < 300

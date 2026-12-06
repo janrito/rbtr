@@ -361,15 +361,19 @@ def flush_with_above() -> pl.Expr:
 
 
 def starts_line() -> pl.Expr:
-    """Only spaces and tabs precede a span on its line.
+    """Only spaces and tabs precede a span on its line: its column is within its line's `indent`.
 
     A comment that trails code (`x = 1  # note`) does not: it documents
     the statement before it, so it never folds into what follows.
     """
-    return (
-        text(pl.col("start_byte") - pl.col("column"), pl.col("start_byte"))
-        .str.strip_chars(" \t")
-        .eq("")
+    return pl.col("column") <= pl.col("indent")
+
+
+def line_indents() -> pl.Expr:
+    """Each line of a file's `content`, as a list in line order, measured by its leading spaces and tabs."""
+    lines = pl.col("content").cast(pl.String).str.split("\n")
+    return lines.list.eval(
+        pl.element().str.len_bytes() - pl.element().str.strip_chars_start(" \t").str.len_bytes()
     )
 
 
@@ -522,13 +526,22 @@ def fold_comments(
     # The file's content is joined only to be sliced row by row, and dropped
     # before any sort, window or group: those copy it into every row.
     contents = files.select("file", "content").rechunk().lazy()
+    # Measured once per line, not sliced per span: on a long line the text
+    # before each span would add up to the line's length times its spans.
+    indents = (
+        files.lazy()
+        .select("file", indent=line_indents())
+        .with_columns(line_start=pl.int_ranges(1, pl.col("indent").list.len() + 1))
+        .explode("indent", "line_start")
+    )
     above_end = pl.col("end_byte").shift(1).over("source")
     return (
         captures.sort("source", "order")
         .with_columns(above_end=above_end)
+        .join(indents, on=["file", "line_start"], how="left", maintain_order="left")
         .join(contents, on="file", maintain_order="left")
         .with_columns(starts_line=starts_line(), flush=flush_with_above())
-        .drop("content", "above_end")
+        .drop("content", "above_end", "indent")
         .with_columns(block=starts_block().cum_sum().over("source"))
         .group_by("source", "block", maintain_order=True)
         .agg(
