@@ -8,17 +8,19 @@ itself (`pip install rbtr`).
 ## What it ingests
 
 - **Sections** — major `<body>` elements (`<main>`, `<article>`, `<nav>`, …)
-  → doc sections, named by their `id` (else the tag name).
+  → doc sections, named by their `id` (else the tag name); any other element
+  with an `id` or `name` → a doc section of that name.
 - **Imports** — `<script src>` and `<link href>` → import chunks carrying the
-  referenced path and a language hint, so edges link to the target file.
+  referenced path and a language hint, so edges link to the target file;
+  `<a href="page.html#id">` → an import naming the element `id`.
 
 ## Chunks produced
 
 ```html
 <main id="content">…</main>           <!-- doc_section "content"                  -->
 <nav>…</nav>                          <!-- doc_section "nav"                      -->
-<script src="app.js"></script>        <!-- import {module: app.js, hint: javascript} -->
-<link rel="stylesheet" href="a.css">  <!-- import {module: a.css, hint: css}      -->
+<script src="app.js"></script>        <!-- import, imports [{module: app.js, hint: javascript}] -->
+<link rel="stylesheet" href="a.css">  <!-- import, imports [{module: a.css, hint: css}]      -->
 ```
 
 ## Embedded / injected chunks

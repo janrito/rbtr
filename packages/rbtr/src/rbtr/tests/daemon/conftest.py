@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 
@@ -23,16 +24,21 @@ import zmq
 from pytest_mock import MockerFixture
 
 from rbtr.daemon.client import DaemonClient
-from rbtr.daemon.messages import Request, Response
+from rbtr.daemon.messages import (
+    GcEndedNotification,
+    GcRequest,
+    Request,
+    Response,
+    notification_adapter,
+)
 from rbtr.daemon.server import Daemon
-from rbtr.domain.models import ChunkKind, Edge, EdgeKind, FileSnapshot, IndexResult, Repo
+from rbtr.domain.models import EveryRepoGcMode, GcCounts, GcMode, IndexResult, Repo
 from rbtr.index.build import build_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
 from rbtr.index.progress import ProgressCallback
-from rbtr.index.staging import TokenisedChunk
 
-from ..index.conftest import make_chunk
+from ..conftest import make_commit
 
 
 @pytest.fixture
@@ -112,6 +118,45 @@ def write_released() -> Generator[threading.Event]:
 
 
 @pytest.fixture
+def gc_started() -> threading.Event:
+    return threading.Event()
+
+
+@pytest.fixture
+def gc_released() -> Generator[threading.Event]:
+    released = threading.Event()
+    yield released
+    released.set()
+
+
+@pytest.fixture
+def held_gc(
+    fake_repo: str,
+    gc_started: threading.Event,
+    gc_released: threading.Event,
+    mocker: MockerFixture,
+) -> None:
+    """A gc request reports one repo of two collected, then waits for `gc_released`."""
+
+    def collect(
+        index: Index,
+        *,
+        mode: EveryRepoGcMode,
+        dry_run: bool,
+        compact: bool = False,
+        on_progress: ProgressCallback,
+    ) -> tuple[GcCounts, int]:
+        on_progress("collecting", 1, 2)
+        gc_started.set()
+        if not gc_released.wait(20):
+            msg = "gc was not released"
+            raise TimeoutError(msg)
+        return GcCounts(), 1
+
+    mocker.patch("rbtr.daemon.handlers.run_gc_all", autospec=True, side_effect=collect)
+
+
+@pytest.fixture
 def held_watch(
     seeded_index: Index,
     write_started: threading.Event,
@@ -166,69 +211,32 @@ def fake_repo_subdir(fake_repo: str) -> str:
 
 @pytest.fixture
 def daemon_commit(fake_repo: str) -> str:
-    """HEAD SHA of the fake repo — used as the indexed commit."""
-    repo = pygit2.Repository(fake_repo)
-    return str(repo.head.target)
+    """A commit on `fake_repo`'s `main`, now its HEAD: a config module and an app importing it.
 
-
-@pytest.fixture
-def daemon_chunks() -> list[TokenisedChunk]:
-    """A function, a variable, a class, and an import of the function."""
-    return [
-        make_chunk(
-            "fn_config",
-            name="load_config",
-            content="def load_config(path):\n    return open(path).read()\n",
-            path="src/config.py",
-            blob="blob_config",
-            kind=ChunkKind.FUNCTION,
-        ),
-        make_chunk(
-            "var_config",
-            name="MAX_SIZE",
-            content="MAX_SIZE = 100\n",
-            path="src/config.py",
-            blob="blob_config",
-            kind=ChunkKind.VARIABLE,
-        ),
-        make_chunk(
-            "cls_app",
-            name="Application",
-            content="class Application:\n    pass\n",
-            path="src/app.py",
-            blob="blob_app",
-            kind=ChunkKind.CLASS,
-        ),
-        make_chunk(
-            "imp_config",
-            name="from config import load_config",
-            content="from config import load_config",
-            path="src/app.py",
-            blob="blob_app",
-            kind=ChunkKind.IMPORT,
-        ),
-    ]
-
-
-@pytest.fixture
-def daemon_edges(daemon_chunks: list[TokenisedChunk]) -> list[Edge]:
-    """The import chunk edges into the function it imports.
-
-    Built from the chunks themselves: an id is derived from content, so
-    an edge written with a literal would point at nothing.
+    `src/config.py` holds a variable and a function, `src/app.py` a
+    class and an import of the function, so a build gives one chunk of
+    each kind and an `imports` edge.
     """
-    by_name = {c.name: c for c in daemon_chunks}
-    imp = by_name["from config import load_config"]
-    fn = by_name["load_config"]
-    return [
-        Edge(
-            source_id=imp.id,
-            target_id=fn.id,
-            kind=EdgeKind.IMPORTS,
-            source_path=imp.file_path,
-            target_path=fn.file_path,
-        ),
-    ]
+    config_py = b"""\
+MAX_SIZE = 100
+
+
+def load_config(path):
+    return open(path).read()
+"""
+    app_py = b"""\
+from config import load_config
+
+
+class Application:
+    pass
+"""
+    repo = pygit2.Repository(fake_repo)
+    files = {"src/config.py": config_py, "src/app.py": app_py}
+    sha = str(make_commit(repo, files, parents=[repo.head.peel(pygit2.Commit).id]))
+    # The files on disk match HEAD, as after a real commit, so the worktree is clean.
+    repo.checkout_head(strategy=pygit2.GIT_CHECKOUT_FORCE)  # type: ignore[no-untyped-call]  # pygit2 untyped
+    return sha
 
 
 @pytest.fixture
@@ -258,71 +266,44 @@ def empty_index() -> Generator[Index]:
 
 
 @pytest.fixture
-def seeded_index(
-    fake_repo: str,
-    daemon_commit: str,
-    daemon_chunks: list[TokenisedChunk],
-    daemon_edges: list[Edge],
-    index: Index,
-) -> Index:
-    """The root store pre-loaded with daemon test data for one repo."""
-    chunks = daemon_chunks
-    repo = index.register(fake_repo)
-    with index.session(repo) as ws:
-        for c in chunks:
-            ws.add_chunk(c)
-        ws.insert_snapshots(
-            [
-                FileSnapshot(snapshot_sha=daemon_commit, file_path=c.file_path, blob_sha=c.blob_sha)
-                for c in chunks
-            ],
-        )
-        ws.insert_edges(daemon_edges, snapshot_sha=daemon_commit)
-        ws.mark_indexed(snapshot_sha=daemon_commit)
+def seeded_index(fake_repo: str, daemon_commit: str, index: Index) -> Index:
+    """The root store with `fake_repo` built at `daemon_commit`."""
+    build_index(fake_repo, daemon_commit, index)
     return index
 
 
 @pytest.fixture
-def changed_head(seeded_index: Index, fake_repo: str) -> str:
-    """Add a second indexed commit to `seeded_index`; return its SHA.
+def changed_head(seeded_index: Index, fake_repo: str, daemon_commit: str) -> str:
+    """A second commit after `daemon_commit`, built into `seeded_index`; returns its SHA.
 
-    Diffs against the base commit (`daemon_commit`): `load_config` is
-    modified and a new `helper` is added. The head SHA is synthetic —
-    the diff is keyed on the stored snapshots, not on git tree content.
+    `load_config` is modified and a new `helper` is added. The commit is
+    on a branch of its own, so `fake_repo`'s HEAD stays `daemon_commit`.
     """
-    head = "f" * 40
-    repo = seeded_index.repo(fake_repo)
-    with seeded_index.session(repo) as ws:
-        ws.add_chunk(
-            make_chunk(
-                "fn_config_v2",
-                name="load_config",
-                content="def load_config(path):\n    with open(path) as f:\n        return f.read()\n",
-                path="src/config.py",
-                blob="blob_config_v2",
-                kind=ChunkKind.FUNCTION,
-            )
-        )
-        ws.add_chunk(
-            make_chunk(
-                "fn_helper",
-                name="helper",
-                content="def helper():\n    return 1\n",
-                path="src/config.py",
-                blob="blob_config_v2",
-                kind=ChunkKind.FUNCTION,
-            )
-        )
-        ws.insert_snapshots(
-            [
-                FileSnapshot(
-                    snapshot_sha=head, file_path="src/config.py", blob_sha="blob_config_v2"
-                ),
-                FileSnapshot(snapshot_sha=head, file_path="src/app.py", blob_sha="blob_app"),
-            ],
-        )
-        ws.mark_indexed(snapshot_sha=head)
-    return head
+    config_py = b"""\
+MAX_SIZE = 100
+
+
+def load_config(path):
+    with open(path) as f:
+        return f.read()
+
+
+def helper():
+    return 1
+"""
+    app_py = b"""\
+from config import load_config
+
+
+class Application:
+    pass
+"""
+    repo = pygit2.Repository(fake_repo)
+    files = {"src/config.py": config_py, "src/app.py": app_py}
+    parents = [pygit2.Oid(hex=daemon_commit)]
+    sha = str(make_commit(repo, files, parents=parents, ref="refs/heads/changed"))
+    build_index(fake_repo, sha, seeded_index)
+    return sha
 
 
 @contextlib.contextmanager
@@ -351,6 +332,38 @@ def serving(server: Daemon) -> Iterator[Daemon]:
         server.request_shutdown()
         thread.join(timeout=30)
         assert not thread.is_alive(), "daemon thread still running after shutdown"
+
+
+@contextlib.contextmanager
+def subscribed(server: Daemon, repo_path: str) -> Iterator[zmq.Socket[bytes]]:
+    """A SUB socket on *server*'s notifications that is known to receive them.
+
+    A PUB socket drops what it publishes before a subscription reaches it,
+    and the daemon has no handshake to say when one has.  So this sends a
+    dry-run gc of *repo_path*, which publishes its progress and `gc_ended`
+    and writes nothing, until that `gc_ended` arrives.  The probe's own
+    notifications are read here, so the block sees only what it triggers.
+    """
+    sub: zmq.Socket[bytes] = zmq.Context.instance().socket(zmq.SUB)
+    sub.connect(server.pub_addr)
+    sub.subscribe(b"")
+    try:
+        deadline = time.monotonic() + 30
+        probe = GcRequest(repo_path=repo_path, mode=GcMode.WATCHED, dry_run=True)
+        received = False
+        with DaemonClient(server.runtime_dir) as client:
+            while not received:
+                assert time.monotonic() < deadline, "the subscription received nothing"
+                client.send(probe)
+                wait_until = time.monotonic() + 2
+                while not received and (remaining := wait_until - time.monotonic()) > 0:
+                    if not sub.poll(int(remaining * 1000)):
+                        break
+                    notification = notification_adapter.validate_json(sub.recv())
+                    received = isinstance(notification, GcEndedNotification)
+        yield sub
+    finally:
+        sub.close()
 
 
 @pytest.fixture

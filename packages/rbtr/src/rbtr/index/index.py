@@ -1,84 +1,111 @@
 """The code index's API: registry changes and every read.
 
-Writes go through the `WriteSession` that `Index.session` returns.
+Writes go through the `ProjectSession` that `Index.session` returns.
 ARCHITECTURE's "Data model" describes the files and tables.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 
 import dataframely as dy
-import duckdb
 import polars as pl
 import structlog
 
 from rbtr.config import config
+from rbtr.domain.edge_frames import ModuleFileRow, ModulePathRow
+from rbtr.domain.identity import (
+    final_name,
+    qualifier_scope,
+    qualifier_splits,
+    request_parts,
+    split_module,
+    split_scope,
+)
 from rbtr.domain.models import (
-    Chunk,
     ChunkKind,
-    ChunkSplit,
     EdgeKind,
     IndexedSnapshot,
+    ReplacedIndex,
     Repo,
     SnapshotCounts,
     SnapshotRange,
     SnapshotRef,
 )
-from rbtr.domain.tokenise import tokenise_code
+from rbtr.domain.opinion import Opinion, OpinionState, Origin
+from rbtr.domain.resolution import module_files
+from rbtr.domain.tokenise import search_tokens
 from rbtr.errors import (
+    OpinionConflictError,
     RepoNotFoundError,
 )
 from rbtr.index import load_sql
 from rbtr.index.db import registered_views
+from rbtr.index.files import Opinions
+from rbtr.index.migrations import Migrate
+from rbtr.index.progress import ProgressCallback, _noop_progress
 from rbtr.index.results import (
+    CandidateRow,
     ChangedSymbolRow,
-    ChunkContentRow,
+    ChunkIdRow,
     ChunkPathResultRow,
     ChunkResultRow,
+    CountRow,
     EdgeResultRow,
-    InboundDegreeResultRow,
+    FileCandidateRow,
     InboundRefResultRow,
-    NameMatchRow,
+    IndexedSnapshotRow,
+    LanguageRow,
+    NameReadingRow,
+    NameTierRow,
+    OpinionRow,
     ScoredChunkResultRow,
     SnapshotCountsRow,
-    _decode_metadata,
-    chunk_ids_view,
-    file_paths_view,
-    frame_to_chunks,
+    SnapshotFileRow,
+    WatchedRefRow,
+    best_name_match,
+    edge_weights_view,
     frame_to_snapshot_counts,
-    snapshot_refs_view,
 )
 from rbtr.index.store import Store
-from rbtr.index.writer import WriteSession
+from rbtr.index.writer import ProjectSession
+from rbtr.languages.manager import get_manager
 
 log = structlog.get_logger(__name__)
 
 
 # Pre-load all SQL at import time so file I/O is not on the hot path.
-_GET_CHUNKS_SQL = load_sql("get_chunks.sql")
-_GET_EDGES_SQL = load_sql("get_edges.sql")
-_INBOUND_REFS_SQL = load_sql("inbound_refs.sql")
-_CHANGED_SYMBOLS_SQL = load_sql("changed_symbols.sql")
-_SEARCH_BY_NAME_SQL = load_sql("search_by_name.sql")
-_SEARCH_SIMILAR_SQL = load_sql("search_similar.sql")
-_SEARCH_FULLTEXT_SQL = load_sql("search_fulltext.sql")
-_COUNT_ORPHAN_CHUNKS_SQL = load_sql("count_orphan_chunks.sql")
-_COUNT_GC_CHUNK_SPLIT_SQL = load_sql("count_gc_chunk_split.sql")
-_INBOUND_DEGREE_SQL = load_sql("inbound_degree.sql")
-_GET_CHUNK_PATHS_SQL = load_sql("get_chunk_paths.sql")
-_CHUNK_COUNTS_BY_SNAPSHOT_SQL = load_sql("chunk_counts_by_snapshot.sql")
-_DISTINCT_CHUNK_LANGUAGES_SQL = load_sql("distinct_chunk_languages.sql")
-_HAS_INDEXED_SQL = load_sql("has_indexed.sql")
-_LIST_INDEXED_COMMITS_SQL = load_sql("list_indexed_snapshots.sql")
-_LIST_WATCHED_REFS_SQL = load_sql("list_watched_refs.sql")
-_COUNT_FILE_SNAPSHOTS_SQL = load_sql("count_file_snapshots.sql")
-_COUNT_EDGES_SQL = load_sql("count_edges.sql")
-_UNEMBEDDED_CHUNK_IDS_SQL = load_sql("unembedded_chunk_ids.sql")
-_GET_CHUNKS_BY_ID_SQL = load_sql("get_chunks_by_id.sql")
+GET_CHUNKS_SQL = load_sql("get_chunks.sql")
+GET_EDGES_SQL = load_sql("get_edges.sql")
+INBOUND_REFS_SQL = load_sql("inbound_refs.sql")
+CHANGED_SYMBOLS_SQL = load_sql("changed_symbols.sql")
+NAME_TIERS_SQL = load_sql("name_tiers.sql")
+GET_CHUNKS_AT_PATHS_SQL = load_sql("get_chunks_at_paths.sql")
+SEARCH_FULLTEXT_SQL = load_sql("search_fulltext.sql")
+SEARCH_CANDIDATES_SQL = load_sql("search_candidates.sql")
+COUNT_ORPHAN_CHUNKS_SQL = load_sql("count_orphan_chunks.sql")
+COUNT_GC_DROPPED_CHUNKS_SQL = load_sql("count_gc_dropped_chunks.sql")
+GET_CHUNK_PATHS_SQL = load_sql("get_chunk_paths.sql")
+CHUNK_COUNTS_BY_SNAPSHOT_SQL = load_sql("chunk_counts_by_snapshot.sql")
+DISTINCT_CHUNK_LANGUAGES_SQL = load_sql("distinct_chunk_languages.sql")
+HAS_INDEXED_SQL = load_sql("has_indexed.sql")
+LIST_INDEXED_COMMITS_SQL = load_sql("list_indexed_snapshots.sql")
+LIST_WATCHED_REFS_SQL = load_sql("list_watched_refs.sql")
+COUNT_FILE_SNAPSHOTS_SQL = load_sql("count_file_snapshots.sql")
+COUNT_EDGES_SQL = load_sql("count_edges.sql")
+UNEMBEDDED_CHUNK_IDS_SQL = load_sql("unembedded_chunk_ids.sql")
+GET_CHUNKS_BY_ID_SQL = load_sql("get_chunks_by_id.sql")
+SNAPSHOTS_TO_EMBED_SQL = load_sql("snapshots_to_embed.sql")
+SNAPSHOT_FILE_PATHS_SQL = load_sql("snapshot_file_paths.sql")
+LIST_OPINIONS_SQL = load_sql("list_opinions.sql")
+GET_OPINIONS_BY_ID_SQL = load_sql("get_opinions_by_id.sql")
+INSERT_OPINION_SQL = load_sql("insert_opinion.sql")
+SUPERSEDE_PROBLEMS_SQL = load_sql("supersede_problems.sql")
+SUPERSEDE_OPINIONS_SQL = load_sql("supersede_opinions.sql")
+MISSING_OPINIONS_SQL = load_sql("missing_opinions.sql")
+RETRACT_OPINIONS_SQL = load_sql("retract_opinions.sql")
 
 
 class Index:
@@ -87,47 +114,52 @@ class Index:
     Reads and registry methods use thread-local cursors and may run on different
     threads. Calls block, so keep them off a UI loop. The caller coordinates
     overlapping write workflows; Index methods do not acquire a shared writer
-    lock. Create and use each `WriteSession` on one thread.
+    lock. Create and use each `ProjectSession` on one thread.
 
     Read-only by default: registry writes and `session` require `writable=True`
     or raise `RuntimeError`. The caller owns the handle and closes it after all
     users finish.
+
+    Opening brings every file to this schema version, or replaces an index
+    too old to migrate; a read-only open refuses to change a file.
+    `Migrate.LATER` leaves project files that migrate on a copy for
+    `migrate`; until then they raise `IndexMigratingError`.
     """
 
-    def __init__(self, db_path: Path | str | None = None, *, writable: bool = False) -> None:
-        self._store = Store(db_path, writable=writable)
+    def __init__(
+        self,
+        db_path: Path | str | None = None,
+        *,
+        writable: bool = False,
+        migrate: Migrate = Migrate.ON_OPEN,
+    ) -> None:
+        self._store = Store(db_path, writable=writable, migrate=migrate)
 
     @property
     def db_path(self) -> str | None:
         """The registry's path; `None` for an in-memory index."""
         return self._store.db_path
 
+    @property
+    def replaced(self) -> ReplacedIndex | None:
+        """The index replaced when this one was opened; see `Store.replaced`."""
+        return self._store.replaced
+
     @classmethod
-    def from_config(cls, *, writable: bool = False) -> Index:
+    def from_config(cls, *, writable: bool = False, migrate: Migrate = Migrate.ON_OPEN) -> Index:
         """Open the database at the central DB path."""
-        return cls(config.db_path, writable=writable)
+        return cls(config.db_path, writable=writable, migrate=migrate)
 
-    @contextmanager
-    def reader(self, repo: Repo, **frames: pl.DataFrame) -> Iterator[duckdb.DuckDBPyConnection]:
-        """A cursor on *repo*'s project file, with *frames* registered as temp views.
-
-        The query a caller writes decides what it reads; *frames* bind the
-        values it joins against, each under its keyword name, and are
-        dropped when the block ends.
-        """
-        with registered_views(self._store.data(repo), **frames) as cur:
-            yield cur
-
-    def session(self, repo: Repo) -> WriteSession:
+    def session(self, repo: Repo) -> ProjectSession:
         """Return a transaction context manager for rows belonging to `repo`.
 
         Create and use it on the same thread. Entry begins a transaction; normal
         exit flushes and commits, exceptional exit rolls back that transaction.
-        Writes must satisfy `WriteSession`'s completion rules. Raise `RuntimeError`
+        Writes must satisfy `ProjectSession`'s completion rules. Raise `RuntimeError`
         on a read-only Index.
         """
         self._store.require_writable()
-        return WriteSession(self._store.data(repo), repo)
+        return ProjectSession(self._store.session(self._store.project_file(repo)), repo)
 
     def close(self) -> None:
         """Delete retired files and close connections after all users have finished."""
@@ -149,6 +181,80 @@ class Index:
         """Forget a registered repo; see `Store.forget`."""
         self._store.forget(repo)
 
+    def record_opinion(
+        self,
+        opinion: Opinion,
+        *,
+        origin: Origin,
+        repo_path: str | None,
+        supersedes: list[str],
+    ) -> str:
+        """Record an opinion, supersede the named live opinions and return its id.
+
+        Raises `OpinionConflictError`, recording nothing, when a supersede
+        breaks a rule.
+        """
+        self._store.require_writable()
+        params = {**opinion.model_dump(), "origin": origin.value, "repo_path": repo_path}
+        with (
+            self._store.session(Opinions()) as session,
+            registered_views(session.cursor, _opinion_ids=supersedes) as cur,
+        ):
+            [(recorded,)] = cur.execute(INSERT_OPINION_SQL, params).fetchall()
+            checked = {"by": recorded, "language": opinion.language}
+            problems = cur.execute(SUPERSEDE_PROBLEMS_SQL, checked).fetchall()
+            if problems:
+                raise OpinionConflictError(problems=[f"{i} {why}" for i, why in problems])
+            cur.execute(SUPERSEDE_OPINIONS_SQL, {"by": recorded})
+        return str(recorded)
+
+    def retract_opinions(self, ids: list[str]) -> None:
+        """Withdraw the named opinions.
+
+        Raises `OpinionConflictError`, retracting nothing, when one does
+        not exist.
+        """
+        self._store.require_writable()
+        with (
+            self._store.session(Opinions()) as session,
+            registered_views(session.cursor, _opinion_ids=ids) as cur,
+        ):
+            missing = cur.execute(MISSING_OPINIONS_SQL).fetchall()
+            if missing:
+                raise OpinionConflictError(problems=[f"{i} does not exist" for (i,) in missing])
+            cur.execute(RETRACT_OPINIONS_SQL)
+
+    def opinions(
+        self, *, states: Collection[OpinionState], language: str | None = None
+    ) -> dy.DataFrame[OpinionRow]:
+        """The opinions in one of *states*, of *language* when given, oldest first."""
+        return self._store.sql_in(
+            Opinions(),
+            LIST_OPINIONS_SQL,
+            {"language": language},
+            OpinionRow,
+            _states=[s.value for s in states],
+        )
+
+    def opinions_by_id(self, ids: list[str]) -> dy.DataFrame[OpinionRow]:
+        """The opinions with these *ids*, whatever their state, oldest first."""
+        return self._store.sql_in(
+            Opinions(),
+            GET_OPINIONS_BY_ID_SQL,
+            {},
+            OpinionRow,
+            _opinion_ids=ids,
+        )
+
+    @property
+    def migrating(self) -> bool:
+        """Whether any project file waits for `migrate`; see `Store.migrating`."""
+        return self._store.migrating
+
+    def migrate(self, on_progress: ProgressCallback = _noop_progress) -> None:
+        """Migrate the project files `Migrate.LATER` left waiting; see `Store.migrate`."""
+        self._store.migrate(on_progress)
+
     def compact(self, repo: Repo) -> None:
         """Rewrite *repo*'s project file into a fresh one; see `Store.compact`."""
         self._store.compact(repo)
@@ -160,6 +266,10 @@ class Index:
     def compact_grown(self, ratio: float) -> int:
         """Compact every project file grown past *ratio*; see `Store.compact_grown`."""
         return self._store.compact_grown(ratio)
+
+    def rebuild_fts(self) -> int:
+        """Rebuild every project file's FTS index; see `Store.rebuild_fts`."""
+        return self._store.rebuild_fts()
 
     def missing_since(self) -> dict[Repo, datetime]:
         """When each repo whose path was found gone was first found so."""
@@ -196,62 +306,42 @@ class Index:
 
     def watched_refs(self, repo: Repo) -> list[str]:
         """Return the repo's watched refs (symbolic names), sorted by name."""
-        rows = (
-            self._store.data(repo)
-            .execute(_LIST_WATCHED_REFS_SQL, {"repo_id": repo.repo_id})
-            .fetchall()
-        )
-        return [str(r[0]) for r in rows]
+        params = {"repo_id": repo.repo_id}
+        return self._store.sql_in(repo, LIST_WATCHED_REFS_SQL, params, WatchedRefRow)[
+            "ref"
+        ].to_list()
 
     def has_indexed(self, *, at: SnapshotRef) -> bool:
         """Return whether the snapshot at *at* was fully indexed."""
-        row = (
-            self._store.data(at.repo)
-            .execute(
-                _HAS_INDEXED_SQL, {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
-            )
-            .fetchone()
-        )
-        return row is not None
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        return int(self._store.sql_in(at.repo, HAS_INDEXED_SQL, params, CountRow)["n"].item()) > 0
 
     def indexed_snapshots(self, repo: Repo) -> list[IndexedSnapshot]:
         """Return the repo's indexed snapshots, newest first."""
-        rows = (
-            self._store.data(repo)
-            .execute(_LIST_INDEXED_COMMITS_SQL, {"repo_id": repo.repo_id})
-            .fetchall()
-        )
-        return [IndexedSnapshot(snapshot_sha=str(r[0]), indexed_at=r[1]) for r in rows]
+        params = {"repo_id": repo.repo_id}
+        frame = self._store.sql_in(repo, LIST_INDEXED_COMMITS_SQL, params, IndexedSnapshotRow)
+        return [
+            IndexedSnapshot(snapshot_sha=snapshot_sha, indexed_at=indexed_at)
+            for snapshot_sha, indexed_at in frame.select("snapshot_sha", "indexed_at").iter_rows()
+        ]
 
     def count_file_snapshots(self, *, at: SnapshotRef) -> int:
         """Return the number of `file_snapshots` rows for this commit.
 
         Read-only. Used by dry-run GC reporting.
         """
-        row = (
-            self._store.data(at.repo)
-            .execute(
-                _COUNT_FILE_SNAPSHOTS_SQL,
-                {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .fetchone()
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        return int(
+            self._store.sql_in(at.repo, COUNT_FILE_SNAPSHOTS_SQL, params, CountRow)["n"].item()
         )
-        return int(row[0]) if row else 0
 
     def count_edges(self, *, at: SnapshotRef) -> int:
         """Return the number of `edges` rows for this commit.
 
         Read-only. Used by dry-run GC reporting.
         """
-        row = (
-            self._store.data(at.repo)
-            .execute(
-                _COUNT_EDGES_SQL,
-                {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .fetchone()
-        )
-        return int(row[0]) if row else 0
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        return int(self._store.sql_in(at.repo, COUNT_EDGES_SQL, params, CountRow)["n"].item())
 
     def count_orphan_chunks(self) -> int:
         """Count chunks no file snapshot in their project references.
@@ -260,26 +350,25 @@ class Index:
         checkouts, so a chunk is an orphan iff no snapshot of any of them
         references its `(blob_sha, file_language)`.  Summed over projects.
         """
-        rows = self._store.each_file(lambda cur: cur.execute(_COUNT_ORPHAN_CHUNKS_SQL).fetchone())
-        return sum(int(row[0]) for row in rows if row is not None)
+        counts = self._store.sql_in_each_project(COUNT_ORPHAN_CHUNKS_SQL, {}, CountRow)
+        return sum(int(frame["n"].sum()) for frame in counts)
 
-    def count_gc_chunk_split(self, repo: Repo, drop_shas: list[str]) -> ChunkSplit:
-        """Split a GC drop set's chunks into those it frees and those it keeps.
+    def count_gc_dropped_chunks(self, repo: Repo, drop_shas: list[str]) -> int:
+        """Count the chunks a gc dropping *drop_shas* from *repo* would free.
 
-        `dropped` is the chunks the drop set would free; `kept` is
-        candidate chunks retained because a ref outside the drop set
-        (another ref of this repo, or another checkout of its project) still references
-        their `(blob_sha, file_language)`.  Read-only — it computes the
-        split from the reference graph without simulating the drop, so
-        it serves dry-run and real runs alike.
+        A chunk is freed when no ref outside the drop set (another ref of
+        this repo, or another checkout of its project) references its
+        `(blob_sha, file_language)`.  Read-only: it counts from the
+        reference graph without simulating the drop, so dry and real runs
+        agree.
         """
         if not drop_shas:
-            return ChunkSplit(dropped=0, kept=0)
-        params = {"repo_id": repo.repo_id, "drop_shas": drop_shas}
-        row = self._store.data(repo).execute(_COUNT_GC_CHUNK_SPLIT_SQL, params).fetchone()
-        if row is None:
-            return ChunkSplit(dropped=0, kept=0)
-        return ChunkSplit(dropped=int(row[0]), kept=int(row[1]))
+            return 0
+        params = {"repo_id": repo.repo_id}
+        frame = self._store.sql_in(
+            repo, COUNT_GC_DROPPED_CHUNKS_SQL, params, CountRow, _drop_shas=drop_shas
+        )
+        return int(frame["n"].item())
 
     def chunk_counts_by_snapshot(
         self, *, repo: Repo | None = None
@@ -295,10 +384,10 @@ class Index:
         chunks counts zero.  Ordered most recently indexed first, ties
         broken by `snapshot_sha`.
         """
-        frame = self._chunk_counts_frame(repo)
+        frame = self.chunk_counts_frame(repo)
         return frame_to_snapshot_counts(frame, {r.repo_id: r for r in self._store.repos()})
 
-    def _chunk_counts_frame(
+    def chunk_counts_frame(
         self, scope: Repo | SnapshotRef | None
     ) -> dy.DataFrame[SnapshotCountsRow]:
         """Back the counts readers with one validated frame.
@@ -311,12 +400,14 @@ class Index:
         repo_id = repo.repo_id if repo is not None else None
         params = {"repo_id": repo_id, "snapshot_sha": snapshot_sha}
 
-        def count(cur: duckdb.DuckDBPyConnection) -> pl.DataFrame:
-            return cur.execute(_CHUNK_COUNTS_BY_SNAPSHOT_SQL, params).pl()
-
-        frames = (
-            [count(self._store.data(repo))] if repo is not None else self._store.each_file(count)
-        )
+        if repo is None:
+            frames = self._store.sql_in_each_project(
+                CHUNK_COUNTS_BY_SNAPSHOT_SQL, params, SnapshotCountsRow
+            )
+        else:
+            frames = [
+                self._store.sql_in(repo, CHUNK_COUNTS_BY_SNAPSHOT_SQL, params, SnapshotCountsRow)
+            ]
         if not frames:
             return SnapshotCountsRow.create_empty()
         return (
@@ -324,6 +415,24 @@ class Index:
             .sort(["indexed_at", "snapshot_sha"], descending=[True, False])
             .pipe(SnapshotCountsRow.validate, cast=True)
         )
+
+    def snapshots_to_embed(self) -> list[SnapshotRef]:
+        """Return every indexed snapshot holding a chunk without a vector, newest first.
+
+        Ties in `indexed_at` fall to `snapshot_sha`, as in
+        `chunk_counts_by_snapshot`.  A snapshot of a repo forgotten since
+        is left out.
+        """
+        frame = validated_concat(
+            self._store.sql_in_each_project(SNAPSHOTS_TO_EMBED_SQL, {}, IndexedSnapshotRow),
+            IndexedSnapshotRow,
+        ).sort(["indexed_at", "snapshot_sha"], descending=[True, False])
+        repos = {r.repo_id: r for r in self._store.repos()}
+        return [
+            repo.at(snapshot_sha)
+            for repo_id, snapshot_sha in frame.select("repo_id", "snapshot_sha").iter_rows()
+            if (repo := repos.get(repo_id)) is not None
+        ]
 
     def chunk_counts_for_snapshot(self, *, at: SnapshotRef) -> SnapshotCounts:
         """Return chunk and embedded counts for one indexed snapshot.
@@ -333,7 +442,7 @@ class Index:
         holds no chunks, or was never marked indexed, reads as zero of
         zero.
         """
-        frame = self._chunk_counts_frame(at)
+        frame = self.chunk_counts_frame(at)
         if frame.is_empty():
             return SnapshotCounts(total=0, embedded=0)
         row = frame.row(0, named=True)
@@ -348,17 +457,14 @@ class Index:
         path that touches `chunks.embedding`, and the caller fetches the
         chunks themselves by id.
         """
-        rows = (
-            self._store.data(at.repo)
-            .execute(
-                _UNEMBEDDED_CHUNK_IDS_SQL,
-                {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
-            )
-            .fetchall()
-        )
-        return [str(r[0]) for r in rows]
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        return self._store.sql_in(at.repo, UNEMBEDDED_CHUNK_IDS_SQL, params, ChunkIdRow)[
+            "id"
+        ].to_list()
 
-    def chunks_by_id(self, chunk_ids: list[str], *, at: SnapshotRef) -> list[Chunk]:
+    def chunks_by_id(
+        self, chunk_ids: list[str], *, at: SnapshotRef
+    ) -> dy.DataFrame[ChunkResultRow]:
         """Return the named chunks as they are seen at *at*, ordered by id.
 
         An id that no longer resolves at *at* is left out of the
@@ -366,18 +472,15 @@ class Index:
         between a work list being drawn up and a page of it being read.
         """
         if not chunk_ids:
-            return []
+            return ChunkResultRow.create_empty()
         params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
-        with registered_views(
-            self._store.data(at.repo), _chunk_ids=chunk_ids_view(chunk_ids)
-        ) as cur:
-            frame = (
-                cur.execute(_GET_CHUNKS_BY_ID_SQL, params)
-                .pl()
-                .pipe(_decode_metadata)
-                .pipe(ChunkResultRow.validate, cast=True)
-            )
-        return frame_to_chunks(frame)
+        return self._store.sql_in(
+            at.repo,
+            GET_CHUNKS_BY_ID_SQL,
+            params,
+            ChunkResultRow,
+            _chunk_ids=chunk_ids,
+        )
 
     def distinct_chunk_languages(self) -> set[str]:
         """Return every real language present in any project's file.
@@ -386,10 +489,8 @@ class Index:
         result is the set of languages some plugin has actually
         extracted -- a record of the plugin set that built the index.
         """
-        rows = self._store.each_file(
-            lambda cur: cur.execute(_DISTINCT_CHUNK_LANGUAGES_SQL).fetchall()
-        )
-        return {str(r[0]) for file_rows in rows for r in file_rows}
+        frames = self._store.sql_in_each_project(DISTINCT_CHUNK_LANGUAGES_SQL, {}, LanguageRow)
+        return {language for frame in frames for language in frame["language"]}
 
     def chunks(
         self,
@@ -398,8 +499,12 @@ class Index:
         file_path: str | None = None,
         kind: ChunkKind | None = None,
         name: str | None = None,
-    ) -> list[Chunk]:
-        """Query chunks visible at *at* with optional filters."""
+    ) -> dy.DataFrame[ChunkResultRow]:
+        """Query chunks visible at *at* with optional filters, one row per location.
+
+        Rows come in one order every read: by file path, start line, end
+        line, kind, names and id.
+        """
         kind_val = kind.value if kind is not None else None
         params = {
             "repo_id": at.repo.repo_id,
@@ -408,14 +513,7 @@ class Index:
             "kind": kind_val,
             "name": name,
         }
-        frame = (
-            self._store.data(at.repo)
-            .execute(_GET_CHUNKS_SQL, params)
-            .pl()
-            .pipe(_decode_metadata)
-            .pipe(ChunkResultRow.validate, cast=True)
-        )
-        return frame_to_chunks(frame)
+        return self._store.sql_in(at.repo, GET_CHUNKS_SQL, params, ChunkResultRow)
 
     def inbound_refs(
         self, target_ids: list[str], *, at: SnapshotRef
@@ -427,46 +525,10 @@ class Index:
         """
         if not target_ids:
             return InboundRefResultRow.create_empty()
-        with registered_views(
-            self._store.data(at.repo), _snapshot_refs=snapshot_refs_view([at])
-        ) as cur:
-            return (
-                cur.execute(_INBOUND_REFS_SQL, {"target_ids": target_ids})
-                .pl()
-                .pipe(InboundRefResultRow.validate, cast=True)
-            )
-
-    def chunk_contents(self, *, at: SnapshotRef) -> dy.DataFrame[ChunkContentRow]:
-        """Return all chunks at *at* as a content-only frame.
-
-        The frame is validated through `ChunkContentRow` and
-        contains identity columns (`file_path`, `scope`, `name`,
-        `line_start`, `line_end`, `kind`) plus `language` and
-        `content`.
-        """
-        params = {
-            "repo_id": at.repo.repo_id,
-            "snapshot_sha": at.snapshot_sha,
-            "file_path": None,
-            "kind": None,
-            "name": None,
-        }
-        return (
-            self._store.data(at.repo)
-            .execute(_GET_CHUNKS_SQL, params)
-            .pl()
-            .select(
-                "file_path",
-                "scope",
-                "name",
-                "line_start",
-                "line_end",
-                "kind",
-                "language",
-                "content",
-            )
-            .pipe(ChunkContentRow.validate, cast=True)
+        [frame] = self._store.sql_within(
+            [at], INBOUND_REFS_SQL, {}, InboundRefResultRow, _chunk_ids=target_ids
         )
+        return frame
 
     def edges(
         self,
@@ -483,26 +545,8 @@ class Index:
             "target_id": target_id,
             "kind": kind_val,
         }
-        return _concat(self._within(within, _GET_EDGES_SQL, params), EdgeResultRow)
-
-    def inbound_degrees(
-        self, chunk_ids: list[str], *, within: list[SnapshotRef]
-    ) -> dy.DataFrame[InboundDegreeResultRow]:
-        """Return inbound edge counts for the given chunk IDs.
-
-        A chunk two projects share has edges in each file; its degree is
-        their sum.
-        """
-        if not chunk_ids:
-            return InboundDegreeResultRow.create_empty()
-        frames = self._within(within, _INBOUND_DEGREE_SQL, {"chunk_ids": chunk_ids})
-        if not frames:
-            return InboundDegreeResultRow.create_empty()
-        return (
-            pl.concat(frames)
-            .group_by("chunk_id")
-            .agg(pl.col("degree").sum())
-            .pipe(InboundDegreeResultRow.validate, cast=True)
+        return validated_concat(
+            self._store.sql_within(within, GET_EDGES_SQL, params, EdgeResultRow), EdgeResultRow
         )
 
     def changed_symbols(
@@ -534,59 +578,188 @@ class Index:
             "base_sha": between.base_sha,
             "scope_all": not file_paths,
         }
-        paths = file_paths_view(file_paths or [])
-        with registered_views(self._store.data(between.repo), _file_paths=paths) as cur:
-            return (
-                cur.execute(_CHANGED_SYMBOLS_SQL, params)
-                .pl()
-                .pipe(_decode_metadata)
-                .pipe(ChangedSymbolRow.validate, cast=True)
-            )
+        return self._store.sql_in(
+            between.repo,
+            CHANGED_SYMBOLS_SQL,
+            params,
+            ChangedSymbolRow,
+            _file_paths=file_paths or [],
+        )
 
     def name_matches(
         self, pattern: str, *, within: list[SnapshotRef]
     ) -> dy.DataFrame[ChunkResultRow]:
-        """Return name-matched chunks as a validated frame.
+        """The chunks *pattern* names best, as `name_tiers` ranks them, at each path.
 
-        Resolution is tiered: exact → case-insensitive exact →
-        prefix → substring.  Only the best tier that has matches
-        is returned, across every file *within* spans.
+        Only the best tier any file *within* spans has is returned, and
+        never the every-word tier: a lookup by name does not guess.
         """
-        params = {"name": pattern, "pattern": f"%{pattern}%"}
-        frames = self._within(within, _SEARCH_BY_NAME_SQL, params)
-        if not frames:
+        best = self.name_tiers(pattern, within=within).filter(best_name_match())
+        if best.is_empty():
             return ChunkResultRow.create_empty()
-        matches = pl.concat(frames).pipe(_decode_metadata).pipe(NameMatchRow.validate, cast=True)
+        frames = self._store.sql_within(
+            within, GET_CHUNKS_AT_PATHS_SQL, {}, ChunkResultRow, _chunk_paths=best
+        )
         return (
-            matches.filter(pl.col("match_tier") == pl.col("match_tier").min())
-            .drop("match_tier")
+            pl.concat(frames)
             .sort("file_path", "line_start")
             .pipe(ChunkResultRow.validate, cast=True)
         )
 
-    def similar_matches(
+    def name_tiers(self, request: str, *, within: list[SnapshotRef]) -> dy.DataFrame[NameTierRow]:
+        """Every chunk *request* names, at each path *within* spans, with how well (`NameTier`).
+
+        The request is read whole, as a literal name, and, when `::` or a
+        separator in `config.qualifier_separators` splits it, as its last
+        part placed by the rest: in a scope ending with it, in a file the
+        leading parts name as a module (resolved as an import would be,
+        for each language in the snapshot) with the remaining parts as
+        the exact scope, or in a base of a class so placed.  A request of
+        two or more words also names a chunk whose name holds every word.
+        """
+        qualified = (
+            pl.DataFrame({"request": [request]})
+            .with_columns(parts=request_parts(config.qualifier_separators))
+            .filter(pl.col("parts").list.len() > 1)
+        )
+        splits = (
+            qualified.with_columns(split=qualifier_splits())
+            .explode("split")
+            .select(needle=final_name(), module=split_module(), scope=split_scope())
+        )
+        # The snapshot's files, to resolve modules among, only when a split asks.
+        files = (
+            SnapshotFileRow.create_empty()
+            if splits.is_empty()
+            else validated_concat(
+                self._store.sql_within(within, SNAPSHOT_FILE_PATHS_SQL, {}, SnapshotFileRow),
+                SnapshotFileRow,
+            )
+        )
+        lookups = (
+            files.select("repo_id", language="detected_language")
+            .unique()
+            .join(splits, how="cross")
+            .with_row_index("lookup")
+        )
+        # Registrations only: a read has no manifest text, so Go's `go.mod`
+        # substitutions are not applied.  One lookup batch per repository:
+        # each resolves among its own paths.
+        resolutions = get_manager().resolutions()
+        in_modules = pl.concat(
+            [
+                ModuleFileRow.create_empty(),
+                *(
+                    module_files(
+                        lookups.filter(pl.col("repo_id") == repo_id)
+                        .select(
+                            "lookup",
+                            "language",
+                            attempt=pl.lit(0),
+                            path="module",
+                            importer_path=pl.lit(""),
+                            importer_extension=pl.lit(""),
+                        )
+                        .pipe(ModulePathRow.validate, cast=True),
+                        set(repo_files),
+                        resolutions,
+                    )
+                    for repo_id, repo_files in files.group_by("repo_id")
+                    .agg("file_path")
+                    .iter_rows()
+                ),
+            ],
+            how="vertical",
+        )
+        readings = (
+            pl.concat(
+                [
+                    NameReadingRow.create_empty(),
+                    pl.DataFrame({"needle": [request]}),
+                    qualified.select(needle=final_name(), scope=qualifier_scope()),
+                    in_modules.join(lookups, on="lookup").select(
+                        "needle", "repo_id", "scope", file_path="target_path"
+                    ),
+                ],
+                how="diagonal_relaxed",
+            )
+            .unique()
+            .pipe(NameReadingRow.validate, cast=True)
+        )
+        frames = self._store.sql_within(
+            within,
+            NAME_TIERS_SQL,
+            {"steps": config.follow_steps, "request": request},
+            NameTierRow,
+            _readings=readings,
+        )
+        return validated_concat(frames, NameTierRow)
+
+    def search_candidates(
         self,
+        lex_query: str,
         query_embeddings: list[list[float]],
+        named_ids: list[str],
         *,
         within: list[SnapshotRef],
-        top_k: int = 10,
-    ) -> dy.DataFrame[ScoredChunkResultRow]:
-        """Return cosine-similar chunks across multiple query vectors.
+        lexical_n: int,
+        semantic_n: int,
+        edge_weights: Mapping[EdgeKind, float],
+    ) -> dy.DataFrame[CandidateRow]:
+        """A search's candidates in every file *within* spans, each scored on every channel.
 
-        Registers a temporary polars frame of vectors, cross-joins
-        it with the chunks table, and keeps the best (MAX) cosine
-        similarity per chunk.  One table scan regardless of the
-        number of query vectors.
-
-        Thread-safe: `register`/`unregister` are cursor-scoped —
-        the views are invisible to other cursors, so concurrent
-        calls on different thread-local cursors cannot collide.
-        Each file returns its best *top_k*; the merge keeps the best
-        *top_k* of those.
+        A candidate is a row (a chunk at a path) among the best *lexical_n*
+        by BM25 for *lex_query*, the best *semantic_n* by cosine against
+        *query_embeddings* (none without them), or a chunk *named_ids* names.
+        Each carries its BM25 and its best cosine whichever channel chose it,
+        and its inbound edges weighted by kind (*edge_weights*, 1 for a kind
+        not listed), summed over the files.
         """
-        vecs_frame = pl.DataFrame({"vec": query_embeddings}).cast({"vec": pl.List(pl.Float32)})
-        frames = self._within(within, _SEARCH_SIMILAR_SQL, {"top_k": top_k}, _qvecs=vecs_frame)
-        return _best(frames, top_k)
+        tokenised_query = pl.select(search_tokens(pl.lit(lex_query))).item()
+        params = {
+            "tokenised_query": tokenised_query,
+            "lexical_n": lexical_n,
+            "semantic_n": semantic_n,
+        }
+        frames = self._store.sql_within(
+            within,
+            SEARCH_CANDIDATES_SQL,
+            params,
+            FileCandidateRow,
+            _qvecs=pl.DataFrame({"vec": query_embeddings}, schema={"vec": pl.List(pl.Float32)}),
+            _named=named_ids,
+            _edge_weights=edge_weights_view(edge_weights),
+        )
+        if not frames:
+            return CandidateRow.create_empty()
+        # Each file counts its own edges; a chunk's degree is their sum.
+        degree = (
+            pl.concat([frame.select("id", "degree").unique("id") for frame in frames])
+            .group_by("id")
+            .agg(pl.col("degree").sum())
+        )
+        rows = pl.concat(frames).drop("degree").join(degree, on="id", how="left")
+        # Each file kept its best rows per channel; keep the best over all
+        # files, ties broken by chunk id then path, as each file broke them.
+        keys = ["id", "repo_id", "file_path"]
+        kept = pl.concat(
+            [
+                rows.filter("by_keyword")
+                .sort("lexical", "id", "file_path", descending=[True, False, False])
+                .head(lexical_n)
+                .select(keys),
+                rows.filter("by_meaning")
+                .sort("semantic", "id", "file_path", descending=[True, False, False])
+                .head(semantic_n)
+                .select(keys),
+                rows.filter("named").select(keys),
+            ]
+        ).unique()
+        return (
+            rows.join(kept, on=keys, how="semi")
+            .drop("by_keyword", "by_meaning", "named")
+            .pipe(CandidateRow.validate, cast=True)
+        )
 
     def fulltext_matches(
         self,
@@ -600,11 +773,14 @@ class Index:
         Each file scores against its own statistics and returns its best
         *top_k*; the merge keeps the best *top_k* of those.
         """
-        tokenised_query = tokenise_code(query)
+        tokenised_query = pl.select(search_tokens(pl.lit(query))).item()
         if not tokenised_query:
             return ScoredChunkResultRow.create_empty()
         params = {"tokenised_query": tokenised_query, "top_k": top_k}
-        return _best(self._within(within, _SEARCH_FULLTEXT_SQL, params), top_k)
+        return best_scored(
+            self._store.sql_within(within, SEARCH_FULLTEXT_SQL, params, ScoredChunkResultRow),
+            top_k,
+        )
 
     def chunk_paths(
         self, chunk_ids: list[str], *, within: list[SnapshotRef]
@@ -612,37 +788,28 @@ class Index:
         """Return `(id, file_path)` for the given chunk IDs."""
         if not chunk_ids:
             return ChunkPathResultRow.create_empty()
-        frames = self._within(within, _GET_CHUNK_PATHS_SQL, {"chunk_ids": chunk_ids})
-        return _concat(frames, ChunkPathResultRow)
-
-    def _within(
-        self,
-        within: list[SnapshotRef],
-        sql: str,
-        params: Mapping[str, object],
-        **frames: pl.DataFrame,
-    ) -> list[pl.DataFrame]:
-        """Run *sql* on each file *within* spans, with its refs as `_snapshot_refs`.
-
-        *frames* are registered beside the refs.  One raw frame per file.
-        """
-
-        def read(cur: duckdb.DuckDBPyConnection, refs: list[SnapshotRef]) -> pl.DataFrame:
-            views = {"_snapshot_refs": snapshot_refs_view(refs), **frames}
-            with registered_views(cur, **views) as c:
-                return c.execute(sql, params).pl()
-
-        return self._store.across(within, read)
+        frames = self._store.sql_within(
+            within,
+            GET_CHUNK_PATHS_SQL,
+            {},
+            ChunkPathResultRow,
+            _chunk_ids=chunk_ids,
+        )
+        return validated_concat(frames, ChunkPathResultRow)
 
 
-def _concat[S: dy.Schema](frames: list[pl.DataFrame], schema: type[S]) -> dy.DataFrame[S]:
+def validated_concat[S: dy.Schema](
+    frames: list[dy.DataFrame[S]], schema: type[S]
+) -> dy.DataFrame[S]:
     """One validated frame of the per-file *frames*."""
     if not frames:
         return schema.create_empty()
     return pl.concat(frames).pipe(schema.validate, cast=True)
 
 
-def _best(frames: list[pl.DataFrame], top_k: int) -> dy.DataFrame[ScoredChunkResultRow]:
+def best_scored(
+    frames: list[dy.DataFrame[ScoredChunkResultRow]], top_k: int
+) -> dy.DataFrame[ScoredChunkResultRow]:
     """The *top_k* best-scored rows of the per-file *frames*."""
     if not frames:
         return ScoredChunkResultRow.create_empty()
@@ -650,6 +817,5 @@ def _best(frames: list[pl.DataFrame], top_k: int) -> dy.DataFrame[ScoredChunkRes
         pl.concat(frames)
         .sort("score", descending=True)
         .head(top_k)
-        .pipe(_decode_metadata)
         .pipe(ScoredChunkResultRow.validate, cast=True)
     )

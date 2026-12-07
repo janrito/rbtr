@@ -10,7 +10,7 @@ import { stripVTControlCharacters as plain } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { describe, expect } from "vitest";
 
-import type { SearchHitOut, StatusResponse } from "../extensions/rbtr/generated/protocol.js";
+import type { ErrorResponse, SearchHitOut, StatusResponse } from "../extensions/rbtr/generated/protocol.js";
 import {
   extractPayload,
   fileScopeSuffix,
@@ -20,6 +20,7 @@ import {
   renderFindRefsResult,
   renderIndexResult,
   renderListSymbolsResult,
+  renderOpinionResult,
   renderReadSymbolResult,
   renderSearchResult,
   renderStatusResult,
@@ -30,6 +31,7 @@ import { test } from "./session.fixtures.js";
 type ToolResult = Parameters<typeof extractPayload>[0];
 
 const hit: SearchHitOut = {
+  id: "c33",
   name: "load_config",
   kind: "function",
   file_paths: ["src/config.py"],
@@ -116,6 +118,42 @@ describe("renderIndexResult", () => {
   });
 });
 
+describe("renderOpinionResult", () => {
+  const opinion = {
+    id: "a1e90b2efa2eff04",
+    language: "python",
+    statement: "Return early rather than nest.",
+    example: "-    if user:\n+    if not user:\n",
+    state: "live",
+    created_at: "2026-12-02T10:00:00Z",
+    origin: "feedback",
+    repo_path: "/work/rbtr",
+  };
+  test.for([
+    [
+      "what was recorded, and what it replaced",
+      { kind: "opinion_record", opinion, superseded: ["0f0e0d0c0b0a0908"] },
+      "✓ opinion recorded: Return early rather than nest., replacing 0f0e0d0c0b0a0908",
+    ],
+    [
+      "what was retracted",
+      { kind: "opinion_retract", retracted: ["a1e90b2efa2eff04"] },
+      "✓ opinions retracted: a1e90b2efa2eff04",
+    ],
+    [
+      "each opinion listed",
+      { kind: "opinion_list", opinions: [opinion] },
+      "1 opinions\n  a1e90b2efa2eff04  python  live  Return early rather than nest.",
+    ],
+  ] as const)("shows %s", ([_name, response, expected], { theme }) => {
+    const text = renderOpinionResult(daemonResult(response), { isPartial: false }, theme).render(200).join("\n");
+    const lines = plain(text)
+      .split("\n")
+      .map((line) => line.trimEnd());
+    expect(lines.join("\n")).toBe(expected);
+  });
+});
+
 describe("formatWatched", () => {
   test("renders indexed / pending / unresolvable markers", () => {
     const out = formatWatched([
@@ -154,22 +192,24 @@ describe("renderStatusResult", () => {
       { sha: "c".repeat(40), names: [], total: 1200, embedded: 0 },
       { sha: "d".repeat(40), names: [], total: 0, embedded: 0 },
     ],
-    active_build: {
-      repo_path: "/repo",
-      ref: "e".repeat(40),
-      phase: "chunking",
-      current: 3,
-      total: 10,
-      elapsed_seconds: 65,
-    },
-    active_embed: {
-      repo_path: "/repo",
-      ref: "e".repeat(40),
-      phase: "embedding",
-      current: 5,
-      total: 20,
-      elapsed_seconds: 12,
-    },
+    active: [
+      {
+        work: { kind: "build", repo_path: "/repo", ref: "e".repeat(40) },
+        phase: "chunking",
+        current: 3,
+        total: 10,
+        elapsed_seconds: 65,
+      },
+      {
+        work: { kind: "embed", repo_path: "/repo", ref: "e".repeat(40) },
+        phase: "embedding",
+        current: 5,
+        total: 20,
+        elapsed_seconds: 12,
+      },
+      { work: { kind: "collect" }, phase: "collecting", current: 1, total: 4, elapsed_seconds: 3 },
+      { work: { kind: "migrate" }, phase: "migrating", current: 2, total: 4, elapsed_seconds: 5 },
+    ],
   };
 
   test("renders one line per ref, in the shape the TUI uses", ({ theme }) => {
@@ -180,30 +220,37 @@ describe("renderStatusResult", () => {
     expect(lines).toContain("dddddddddddd  0 indexed  0 embedded ✓");
   });
 
-  test("reports the running build and embed pass", ({ theme }) => {
+  test("reports the running build, embed pass and gc", ({ theme }) => {
     const lines = statusLines(status, theme);
     expect(lines).toContain("⟳ Building: eeeeeeeeeeee — chunking 3/10 (30%) — 1m05s");
     expect(lines).toContain("\u21BB Embedding: eeeeeeeeeeee — 5/20 (25%) — 12s");
+    expect(lines).toContain("⟳ Collecting: 1/4 (25%) — 3s");
+    expect(lines).toContain("⟳ Migrating index files: 2/4 (50%) — 5s");
   });
 
   test("suppresses the percentage when the job has no total yet", ({ theme }) => {
     const starting: StatusResponse = {
       kind: "status",
       state: "repo_not_indexed",
-      active_build: {
-        repo_path: "/repo",
-        ref: "f".repeat(40),
-        phase: "walking",
-        current: 0,
-        total: 0,
-        elapsed_seconds: 2,
-      },
+      active: [
+        {
+          work: { kind: "build", repo_path: "/repo", ref: "f".repeat(40) },
+          phase: "walking",
+          current: 0,
+          total: 0,
+          elapsed_seconds: 2,
+        },
+      ],
     };
     expect(statusLines(starting, theme)).toContain("⟳ Building: ffffffffffff — walking 0/0 — 2s");
   });
 
   test.for<{ response: StatusResponse; line: string }>([
     { response: { kind: "status", state: "no_index" }, line: "✗ the index does not exist" },
+    {
+      response: { kind: "status", state: "migrating" },
+      line: "! migrating the index's files; reads wait until it ends",
+    },
     {
       response: { kind: "status", state: "repo_not_indexed", repo_path: "/repo", db_size_bytes: 2 ** 20 },
       line: "✗ this repo is not indexed · 1.0 MiB",
@@ -237,14 +284,15 @@ describe("renderStatusResult", () => {
     const justOverAMinute: StatusResponse = {
       kind: "status",
       state: "repo_not_indexed",
-      active_embed: {
-        repo_path: "/repo",
-        ref: "f".repeat(40),
-        phase: "embedding",
-        current: 1,
-        total: 2,
-        elapsed_seconds: 60,
-      },
+      active: [
+        {
+          work: { kind: "embed", repo_path: "/repo", ref: "f".repeat(40) },
+          phase: "embedding",
+          current: 1,
+          total: 2,
+          elapsed_seconds: 60,
+        },
+      ],
     };
     expect(statusLines(justOverAMinute, theme)).toContain("\u21BB Embedding: ffffffffffff — 1/2 (50%) — 1m00s");
   });
@@ -295,8 +343,11 @@ describe("footerLabel", () => {
 
 describe("statusFooter", () => {
   const ref = { sha: "a".repeat(40), names: ["main"], total: 3500, embedded: 3500 };
-  test.for<{ status: StatusResponse | null; daemon: boolean; text: string }>([
+  const notARepo = { kind: "error", code: "repo_not_found", message: "Not a git repository: ." } as const;
+  test.for<{ status: StatusResponse | ErrorResponse | null; daemon: boolean; text: string }>([
     { status: null, daemon: false, text: "rbtr: not running" },
+    { status: notARepo, daemon: false, text: "rbtr: not a git repository" },
+    { status: notARepo, daemon: true, text: "rbtr: not a git repository" },
     { status: { kind: "status", state: "no_index" }, daemon: false, text: "rbtr: not running" },
     {
       status: { kind: "status", state: "indexed", indexed_refs: [ref] },
@@ -344,6 +395,7 @@ describe("a running read's row", () => {
 
 describe("renderSearchResult", () => {
   const previewHit: SearchHitOut = {
+    id: "c360",
     name: "load_config",
     kind: "function",
     file_paths: ["src/config.py"],
@@ -356,6 +408,7 @@ describe("renderSearchResult", () => {
   };
 
   const plainHit: SearchHitOut = {
+    id: "c372",
     name: "helper",
     kind: "function",
     file_paths: ["src/util.py"],
@@ -366,6 +419,7 @@ describe("renderSearchResult", () => {
   };
 
   const windowHit: SearchHitOut = {
+    id: "c382",
     name: "big",
     kind: "function",
     file_paths: ["src/big.py"],

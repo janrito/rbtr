@@ -4,12 +4,16 @@
  * the tools.
  */
 
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import type { ToolAnnotations } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { Check } from "typebox/schema";
 import { describe, expect, inject } from "vitest";
 
-import type { Request } from "../extensions/rbtr/generated/protocol.js";
+import type { HandledRequest } from "../extensions/rbtr/daemon-client.js";
+import type { Response } from "../extensions/rbtr/generated/protocol.js";
+import { modelText, OUTLINE_EXCLUDES, SEARCH_PREVIEW_LINES } from "../extensions/rbtr/model-text.js";
 import { type Ask, type Call, type PiSession, type ToolEnd, test, textOf, until } from "./session.fixtures.js";
 
 /** The output schema *name* declares in the session. */
@@ -35,7 +39,7 @@ type Reply = { kind: string } & Record<string, unknown>;
  * the session's repository, which shows what `shows` holds; or a reply the
  * extension writes itself.
  */
-type Expected = { ask: DistributiveOmit<Request, "repo_path">; shows: Reply } | { reply: Reply };
+type Expected = { ask: DistributiveOmit<HandledRequest, "repo_path">; shows: Reply } | { reply: Reply };
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -43,6 +47,18 @@ const { subject } = inject("corpus");
 
 /** A name nothing defines. */
 const unknown = `${subject.name}_defined_nowhere`;
+
+/** An opinion's id: the first 16 hex digits of the sha256 of its language, statement and example, joined by the unit separator. */
+function opinionId(language: string, statement: string, example: string): string {
+  return createHash("sha256").update([language, statement, example].join("\x1f")).digest("hex").slice(0, 16);
+}
+
+/** An example diff: nested code objected to, an early return preferred. */
+const earlyReturn = `-    if user:
+-        return user.name
++    if not user:
++        return None
+`;
 
 /** A call at the ref no daemon has indexed, which every read refuses. */
 const unindexed = { ref: "unindexed" };
@@ -65,13 +81,13 @@ async function checkReplies(pi: PiSession, ask: Ask, cwd: string, steps: [Call, 
             typeof field === "number" && !Number.isInteger(field) ? Number(field.toPrecision(12)) : field,
           ),
         );
-      expect(rounded(reply), label).toEqual(rounded(await ask({ ...expected.ask, repo_path: cwd } as Request)));
+      expect(rounded(reply), label).toEqual(rounded(await ask({ ...expected.ask, repo_path: cwd } as HandledRequest)));
       expect(reply, label).toMatchObject(expected.shows);
     } else {
       expect(reply, label).toMatchObject(expected.reply);
     }
     expect(end.isError, label).toBe(reply.kind === "error");
-    expect(JSON.parse(textOf(end.result)), label).toEqual(reply);
+    expect(textOf(end.result), label).toBe(modelText(reply as Response));
     const schema = outputSchema(pi, end.name);
     expect(Check(schema, reply), label).toBe(true);
     // The schema is the tool's own: a reply of another kind fails it.
@@ -134,7 +150,7 @@ test.for<[string, [Call, Expected][]]>([
       [
         { name: "rbtr_list_symbols", args: { file: subject.file } },
         {
-          ask: { kind: "list_symbols", file_path: subject.file },
+          ask: { kind: "list_symbols", file_path: subject.file, kinds: { exclude: OUTLINE_EXCLUDES } },
           shows: {
             kind: "list_symbols",
             chunks: expect.arrayContaining([expect.objectContaining({ name: subject.name })]),
@@ -144,13 +160,16 @@ test.for<[string, [Call, Expected][]]>([
       [
         { name: "rbtr_list_symbols", args: { file: `${subject.file}.missing` } },
         {
-          ask: { kind: "list_symbols", file_path: `${subject.file}.missing` },
+          ask: { kind: "list_symbols", file_path: `${subject.file}.missing`, kinds: { exclude: OUTLINE_EXCLUDES } },
           shows: { kind: "list_symbols", chunks: [] },
         },
       ],
       [
         { name: "rbtr_list_symbols", args: { file: subject.file, ...unindexed } },
-        { ask: { kind: "list_symbols", file_path: subject.file, ...unindexed }, shows: refused },
+        {
+          ask: { kind: "list_symbols", file_path: subject.file, kinds: { exclude: OUTLINE_EXCLUDES }, ...unindexed },
+          shows: refused,
+        },
       ],
     ],
   ],
@@ -188,13 +207,16 @@ test.for<[string, [Call, Expected][]]>([
       [
         { name: "rbtr_search", args: { query: subject.name } },
         {
-          ask: { kind: "search", query: subject.name },
+          ask: { kind: "search", query: subject.name, preview_lines: SEARCH_PREVIEW_LINES },
           shows: { kind: "search", results: expect.arrayContaining([expect.objectContaining({ name: subject.name })]) },
         },
       ],
       [
         { name: "rbtr_search", args: { query: subject.name, ...unindexed } },
-        { ask: { kind: "search", query: subject.name, ...unindexed }, shows: refused },
+        {
+          ask: { kind: "search", query: subject.name, preview_lines: SEARCH_PREVIEW_LINES, ...unindexed },
+          shows: refused,
+        },
       ],
     ],
   ],
@@ -219,7 +241,7 @@ test.for<[string, [Call, Expected][]]>([
     ],
   ],
 ])(
-  "%s: each reply is rbtr's response, the same to the model and to scripts",
+  "%s: each reply is rbtr's response: scripts get it, the model reads its text",
   async ([, steps], { ask, repo, processes, pi }) => {
     await pi.start();
     await checkReplies(pi, ask, repo, steps);
@@ -254,6 +276,40 @@ describe("in a repository of the test's own", () => {
       [
         { name: "rbtr_watch", args: { refs: ["HEAD"], remove: true } },
         { reply: { kind: "error", message: "HEAD cannot be removed from the watch set" } },
+      ],
+    ]);
+  });
+
+  // Opinions are kept in the daemon's data directory, which other test
+  // files share, so this one records a statement of its own.
+  test("rbtr_opinion: records in the session's repository, lists, and retracts", async ({ ask, writableRepo, pi }) => {
+    const statement = `Return early rather than nest (${writableRepo}).`;
+    const id = opinionId("python", statement, earlyReturn);
+    await pi.start();
+    await checkReplies(pi, ask, writableRepo, [
+      [
+        {
+          name: "rbtr_opinion",
+          args: { action: "record", language: "python", statement, example: earlyReturn, origin: "feedback" },
+        },
+        {
+          reply: {
+            kind: "opinion_record",
+            opinion: { id, statement, origin: "feedback", repo_path: realpathSync(writableRepo), state: "live" },
+          },
+        },
+      ],
+      [
+        { name: "rbtr_opinion", args: { action: "list", language: "python" } },
+        { reply: { kind: "opinion_list", opinions: expect.arrayContaining([expect.objectContaining({ id })]) } },
+      ],
+      [
+        { name: "rbtr_opinion", args: { action: "retract", ids: [id] } },
+        { reply: { kind: "opinion_retract", retracted: [id] } },
+      ],
+      [
+        { name: "rbtr_opinion", args: { action: "retract", ids: ["0000000000000000"] } },
+        { reply: { kind: "error", code: "invalid_request" } },
       ],
     ]);
   });
@@ -354,6 +410,53 @@ describe("with a daemon of its own", () => {
     expect(gc.result.structuredContent).toMatchObject({ kind: "gc", dry_run: false });
   });
 
+  test("with the daemon gone, calls made in one turn take turns at the index", async ({ cli, pi }) => {
+    await pi.start();
+    // A first call waits out the daemon's start in the background, so the stop finds it.
+    await pi.run({ name: "rbtr_read_symbol", args: { symbol: subject.name } });
+    cli("daemon", "stop");
+    // One turn, three calls: pi runs them at once, and each falls back to a CLI process.
+    const ends = await pi.run([
+      { name: "rbtr_read_symbol", args: { symbol: subject.name } },
+      { name: "rbtr_find_refs", args: { symbol: subject.name } },
+      { name: "rbtr_list_symbols", args: { file: subject.file } },
+    ]);
+    expect(ends.map((end) => [end.name, end.isError, textOf(end.result).includes("index_locked")]).sort()).toEqual([
+      ["rbtr_find_refs", false, false],
+      ["rbtr_list_symbols", false, false],
+      ["rbtr_read_symbol", false, false],
+    ]);
+  });
+
+  test("with the daemon gone, an opinion is recorded from the CLI in the session's repository", async ({
+    cli,
+    processes,
+    repo,
+    pi,
+  }) => {
+    await pi.start();
+    // A first call waits out the daemon's start in the background, so the stop finds it.
+    await pi.run({ name: "rbtr_opinion", args: { action: "list" } });
+    cli("daemon", "stop");
+    const statement = "Return early rather than nest the path that succeeds.";
+    const [end] = await pi.run({
+      name: "rbtr_opinion",
+      args: { action: "record", language: "python", statement, example: earlyReturn, origin: "review" },
+    });
+    expect(processes()).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^python3 -m rbtr --json opinion record /)]),
+    );
+    expect(end.result.structuredContent).toMatchObject({
+      kind: "opinion_record",
+      opinion: {
+        id: opinionId("python", statement, earlyReturn),
+        example: earlyReturn,
+        origin: "review",
+        repo_path: realpathSync(repo),
+      },
+    });
+  });
+
   test("with the daemon gone, a found and a refused reply come from the CLI and are the same", async ({
     cli,
     processes,
@@ -377,7 +480,23 @@ describe("with a daemon of its own", () => {
     expect(fromCli.map((end) => [end.isError, end.result.structuredContent])).toEqual(
       fromDaemon.map((end) => [end.isError, end.result.structuredContent]),
     );
-    for (const end of fromCli) expect(JSON.parse(textOf(end.result))).toEqual(end.result.structuredContent);
+    for (const end of fromCli) {
+      const reply = end.result.structuredContent as Reply;
+      expect(textOf(end.result)).toBe(modelText(reply as Response));
+    }
+  });
+});
+
+describe("with a daemon of its own and the CLI slow to answer", () => {
+  test.override({ ownDaemon: true, slow: { "python3 -m rbtr --json status": 6000 } });
+
+  test("with the daemon gone, rbtr_status answers from the CLI", async ({ cli, processes, pi }) => {
+    await pi.start();
+    await pi.run({ name: "rbtr_index_tools", args: {} });
+    cli("daemon", "stop");
+    const [end] = await pi.run({ name: "rbtr_status", args: {} });
+    expect(processes()).toContain("python3 -m rbtr --json status");
+    expect(end.result.structuredContent).toMatchObject({ kind: "status", state: "indexed" });
   });
 });
 
@@ -385,6 +504,14 @@ describe("with codemode", () => {
   test.override({ piSettings: { defaultTools: ["+codemode"] } });
 
   // A tool that asks the user, or loads tools, is the model's to call.
+  test("a script reads a reply's fields from the response, not from the model's text", async ({ pi }) => {
+    await pi.start();
+    const code = `const reply = await tools.rbtr_read_symbol({ symbol: ${JSON.stringify(subject.name)} });
+text(reply.kind + " " + reply.chunks[0].name);`;
+    const [script] = await pi.run({ name: "codemode", args: { code } });
+    expect(textOf(script.result)).toContain(`read_symbol ${subject.name}`);
+  });
+
   test("a script can call the loaded rbtr_status, but not rbtr_gc or the loader", async ({ pi }) => {
     await pi.start();
     await pi.run({ name: "rbtr_index_tools", args: {} });

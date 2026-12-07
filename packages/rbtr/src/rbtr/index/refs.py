@@ -129,7 +129,7 @@ def ensure_indexed(index: Index, at: SnapshotRef, requested_ref: str) -> None:
     *requested_ref* is what the client asked for, which the message
     quotes; *at* is what it resolved to.
 
-    The daemon's `_dispatch` upgrades this to an "index is building"
+    The daemon's `_respond` upgrades this to an "index is building"
     message when it will index that snapshot; inline callers see the
     plain "not indexed" guidance.
     """

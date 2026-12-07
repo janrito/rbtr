@@ -60,6 +60,22 @@ def test_named_refs_and_the_stale_rule_cannot_be_asked_for_together() -> None:
     assert "stale" in str(excinfo.value)
 
 
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        b'{"include":["class"],"exclude":["import"]}',
+        b'{"include":[]}',
+        b"{}",
+    ],
+    ids=["both", "empty", "neither"],
+)
+def test_a_kind_filter_names_kinds_to_include_or_to_exclude(kinds: bytes) -> None:
+    """A filter is one list of kinds, kept or dropped; any other shape is refused."""
+    raw = b'{"kind":"list_symbols","repo_path":"/r","file_path":"a.py","kinds":' + kinds + b"}"
+    with pytest.raises(ValidationError):
+        request_adapter.validate_json(raw)
+
+
 def test_a_scope_cannot_be_asked_of_named_refs() -> None:
     """Breadth belongs to the stale rule: a named ref is watched in the
     one repo the request names."""
@@ -83,3 +99,52 @@ def test_a_request_across_every_repo_carries_nothing_of_one_repo(raw: bytes, fie
     with pytest.raises(ValidationError) as excinfo:
         request_adapter.validate_json(raw)
     assert field in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"kind":"search","repo_path":"/r","query":"q","limit":0}',
+        b'{"kind":"search_all","query":"q","limit":-1}',
+    ],
+    ids=["zero", "negative"],
+)
+def test_a_search_asks_for_at_least_one_result(raw: bytes) -> None:
+    """A search for no results is a mis-shaped call, refused before it reaches search."""
+    with pytest.raises(ValidationError) as excinfo:
+        request_adapter.validate_json(raw)
+    assert "limit" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        (
+            b'{"kind":"opinion_record","language":"klingon","statement":"o",\
+"example":"-x\\n+y\\n"}',
+            "klingon",
+        ),
+        (
+            b'{"kind":"opinion_record","language":"python","statement":"o",\
+"example":"+y\\n"}',
+            "'-' line",
+        ),
+        (
+            b'{"kind":"opinion_record","language":"python","statement":"o",\
+"example":"-x\\ny\\n"}',
+            "starts with",
+        ),
+        (
+            b'{"kind":"opinion_record","language":"python","statement":"  ",\
+"example":"-x\\n"}',
+            "statement",
+        ),
+        (b'{"kind":"opinion_retract","ids":[]}', "at least 1 item"),
+    ],
+    ids=["unknown-language", "nothing-objected-to", "unprefixed-line", "blank-statement", "no-ids"],
+)
+def test_an_opinion_request_that_could_not_be_kept_is_refused(raw: bytes, reason: str) -> None:
+    """An opinion in a language no plugin reads, a diff with nothing objected to, or an empty statement, never reaches the store."""
+    with pytest.raises(ValidationError) as excinfo:
+        request_adapter.validate_json(raw)
+    assert reason in str(excinfo.value)

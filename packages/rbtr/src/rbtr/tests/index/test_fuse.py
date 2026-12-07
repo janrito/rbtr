@@ -13,7 +13,7 @@ import pytest
 from pytest_cases import fixture, parametrize_with_cases
 
 from rbtr.config import config
-from rbtr.domain.models import QueryKind, ScoredChunk
+from rbtr.domain.models import ChunkKind, QueryKind, ScoredChunk
 from rbtr.index.results import FusionInputRow
 from rbtr.index.search import fuse_scores, match_preview_exprs, materialise_scored
 
@@ -41,10 +41,23 @@ def fused(scenario: FuseScenario) -> tuple[FuseScenario, list[ScoredChunk]]:
             "name_tokens": [""] * n,
             "line_start": [1] * n,
             "line_end": [1] * n,
-            "metadata": [{"module": "", "names": "", "dots": ""}] * n,
-            "has_embedding": [False] * n,
+            "start_byte": [0] * n,
+            "end_byte": [0] * n,
+            # An import is stored with its import; other kinds import nothing.
+            "metadata": [
+                {
+                    "node_types": None,
+                    "refs": None,
+                    "imports": [{"text": s.name, **s.metadata.model_dump()}]
+                    if s.kind == ChunkKind.IMPORT
+                    else [],
+                }
+                for s in scenario.chunks
+            ],
+            "embedding_state": ["none"] * n,
             "lexical": [scenario.lexical.get(cid, 0.0) for cid in ids],
             "semantic": [scenario.semantic.get(cid, 0.0) for cid in ids],
+            "name_match": [scenario.name_match.get(cid, 0.0) for cid in ids],
             "importance": [1.0] * n,
             "proximity": [1.0] * n,
         },
@@ -54,7 +67,6 @@ def fused(scenario: FuseScenario) -> tuple[FuseScenario, list[ScoredChunk]]:
     validated = FusionInputRow.validate(candidates, cast=True)
     frame = fuse_scores(
         validated,
-        query=scenario.query,
         alpha=scenario.alpha
         if scenario.alpha is not None
         else config.search_weights[QueryKind.IDENTIFIER].alpha,
@@ -133,24 +145,51 @@ def test_every_result_has_populated_breakdown(
     [
         # Densest line wins: line 1 holds both tokens, lines 0 and 2 none.
         (
-            "def f():\n    deps = agent_deps\n    x = 1",
+            """\
+def f():
+    deps = agent_deps
+    x = 1""",
             ["agent", "deps"],
             1,
             ["agent", "deps"],
         ),
         # Tie on count resolves to the earliest line.
-        ("deps here\nagent here\nx", ["agent", "deps"], 0, ["agent", "deps"]),
+        (
+            """\
+deps here
+agent here
+x""",
+            ["agent", "deps"],
+            0,
+            ["agent", "deps"],
+        ),
         # A camelCase fragment matches inside a compound identifier.
         (
-            "class AgentDeps:\n    pass",
+            """\
+class AgentDeps:
+    pass""",
             ["agentdeps", "agent", "deps"],
             0,
             ["agentdeps", "agent", "deps"],
         ),
         # No token occurs: no anchor, no terms.
-        ("def f():\n    return 1", ["zzz", "qqq"], None, []),
+        (
+            """\
+def f():
+    return 1""",
+            ["zzz", "qqq"],
+            None,
+            [],
+        ),
         # Empty token set: no anchor, no terms.
-        ("anything\nhere", [], None, []),
+        (
+            """\
+anything
+here""",
+            [],
+            None,
+            [],
+        ),
         # Empty content: no anchor, no terms.
         ("", ["agent"], None, []),
     ],
@@ -180,7 +219,19 @@ def test_match_preview_is_row_wise() -> None:
     """
     offset, terms = match_preview_exprs(["agent"])
     out = (
-        pl.DataFrame({"content": ["x = 1\nagent here", "no match", "agent\nmore"]})
+        pl.DataFrame(
+            {
+                "content": [
+                    """\
+x = 1
+agent here""",
+                    "no match",
+                    """\
+agent
+more""",
+                ]
+            }
+        )
         .select(offset.alias("match_line_offset"), terms.alias("matched_terms"))
         .to_dicts()
     )

@@ -24,7 +24,8 @@ import asyncio
 import sys
 import threading
 from enum import StrEnum
-from typing import Annotated, Self
+from pathlib import Path
+from typing import Annotated, Self, get_type_hints
 
 import duckdb
 import structlog
@@ -39,6 +40,7 @@ from pydantic_settings import (
 from rich_argparse import RichHelpFormatter
 
 from rbtr.cli.output import (
+    draw_progress,
     emit,
     fail,
     print_banner,
@@ -48,6 +50,7 @@ from rbtr.cli.output import (
     reject_arguments,
 )
 from rbtr.config import Config, WeightTriple, config
+from rbtr.daemon import handlers
 from rbtr.daemon.client import (
     live_status,
     start_daemon,
@@ -55,22 +58,25 @@ from rbtr.daemon.client import (
     try_daemon,
 )
 from rbtr.daemon.handlers import (
-    handle_changed_symbols,
-    handle_daemon_config,
-    handle_find_refs,
-    handle_forget,
-    handle_forget_stale,
-    handle_gc,
-    handle_gc_all,
-    handle_list_symbols,
-    handle_read_symbol,
-    handle_search,
-    handle_search_all,
-    handle_status,
-    handle_status_all,
-    handle_unwatch,
-    handle_unwatch_stale,
-    handle_unwatch_stale_all,
+    ChangedSymbolsHandler,
+    DaemonConfigHandler,
+    FindRefsHandler,
+    ForgetHandler,
+    ForgetStaleHandler,
+    GcAllHandler,
+    GcHandler,
+    ListSymbolsHandler,
+    OpinionListHandler,
+    OpinionRecordHandler,
+    OpinionRetractHandler,
+    ReadSymbolHandler,
+    SearchAllHandler,
+    SearchHandler,
+    StatusAllHandler,
+    StatusHandler,
+    UnwatchHandler,
+    UnwatchStaleAllHandler,
+    UnwatchStaleHandler,
 )
 from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
@@ -79,6 +85,7 @@ from rbtr.daemon.messages import (
     DaemonConfigResponse,
     ErrorCode,
     ErrorResponse,
+    ExcludeKinds,
     FindRefsRequest,
     FindRefsResponse,
     ForgetRequest,
@@ -87,12 +94,21 @@ from rbtr.daemon.messages import (
     GcAllRequest,
     GcRequest,
     GcResponse,
+    IncludeKinds,
     IndexState,
+    KindFilter,
     ListSymbolsRequest,
     ListSymbolsResponse,
     OkResponse,
+    OpinionListRequest,
+    OpinionListResponse,
+    OpinionRecordRequest,
+    OpinionRecordResponse,
+    OpinionRetractRequest,
+    OpinionRetractResponse,
     ReadSymbolRequest,
     ReadSymbolResponse,
+    Response,
     SearchAllRequest,
     SearchRequest,
     SearchResponse,
@@ -108,15 +124,19 @@ from rbtr.daemon.messages import (
     WatchSetResponse,
     protocol_json_schema,
 )
+from rbtr.daemon.rpc import request_type
 from rbtr.daemon.server import Daemon
 from rbtr.daemon.status import DaemonStatusReport, uptime_seconds as _uptime_seconds
-from rbtr.domain.models import GcMode, Scope
-from rbtr.errors import ExitCode, IndexLockedError, IndexNotBuiltError, RbtrError
+from rbtr.domain.models import ChunkKind, GcMode, Scope
+from rbtr.domain.opinion import OpinionState, Origin
+from rbtr.errors import ExitCode, IndexLockedError, IndexNotBuiltError, RbtrError, RepoNotFoundError
 from rbtr.git import HEAD_REF, normalise_repo_path, resolve_ref
+from rbtr.index.activity import Activity
 from rbtr.index.build import build_index
 from rbtr.index.embed import embed_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
+from rbtr.index.migrations import Migrate
 from rbtr.index.reranker import Reranker
 from rbtr.languages.manager import get_manager
 from rbtr.logging import configure_logging
@@ -131,7 +151,9 @@ def _normalise_choice(value: str | Scope | GcMode) -> str | Scope | GcMode:
 
 # Case-insensitive choices: a human may type `all`, `ALL`, or `All`,
 # and `watched-only` for `watched_only`.  Normalisation happens here
-# at the CLI boundary; the wire protocol stays strict.
+# at the CLI boundary; the wire protocol stays strict.  Plain
+# assignments, not `type` aliases: pydantic-settings' help names a
+# `type` alias (`--scope ScopeField`) instead of listing its choices.
 ScopeField = Annotated[Scope, BeforeValidator(_normalise_choice)]
 
 
@@ -139,15 +161,12 @@ class KeptSet(StrEnum):
     """The sets `--keep` can name, each a `GcMode` it selects.
 
     `GcMode.KEEP` has no member here: the refs it keeps are named by
-    `--keep-refs`, which is what selects it.  `EVERYTHING` is
-    `GcMode.ORPHANS` said as what survives it — every commit, since
-    it sweeps crashed-build residue alone.
+    `--keep-refs`, which is what selects it.
     """
 
     WATCHED = "watched"
     WATCHED_ONLY = "watched_only"
     HEAD_ONLY = "head_only"
-    EVERYTHING = "everything"
 
 
 KeepField = Annotated[KeptSet, BeforeValidator(_normalise_choice)]
@@ -169,7 +188,8 @@ class DaemonServe(BaseModel):
         config.runtime_dir.mkdir(parents=True, exist_ok=True)
         print_banner()
         try:
-            index = Index.from_config(writable=True)
+            # The daemon migrates once it is ready, so clients meet a running daemon.
+            index = Index.from_config(writable=True, migrate=Migrate.LATER)
         except IndexLockedError:
             # Another process holds the index; the store logged it.  The
             # code tells `start_daemon` to wait for that process's daemon.
@@ -210,6 +230,7 @@ class DaemonStart(BaseModel):
                 pub=running.pub,
                 version=running.version,
                 uptime_seconds=_uptime_seconds(running.started_at),
+                replaced=running.replaced,
             )
         )
 
@@ -251,6 +272,7 @@ class DaemonStatusCmd(BaseModel):
                 pub=status.pub,
                 version=status.version,
                 uptime_seconds=_uptime_seconds(status.started_at),
+                replaced=status.replaced,
             )
         )
 
@@ -337,7 +359,7 @@ class Watch(BaseModel):
 
         self._report_watch(try_daemon(request), started=True)
 
-    def _report_watch(self, resp: object, *, started: bool) -> None:
+    def _report_watch(self, resp: Response | None, *, started: bool) -> None:
         """Print the outcome of a daemon watch (add) request."""
         suffix = " (daemon started)" if started else ""
         match resp:
@@ -361,7 +383,7 @@ class Watch(BaseModel):
         resolved_refs: list[str],
     ) -> None:
         """Run indexing inline (blocking)."""
-        index = Index.from_config(writable=True)
+        index = open_writable_index()
         # Refuse to rebuild languages whose plugin isn't loaded -- that
         # would re-extract raw chunks and churn embeddings -- unless the
         # caller overrides with --allow-missing-plugins.
@@ -370,13 +392,19 @@ class Watch(BaseModel):
         )
         repo = index.register(resolved_repo)
 
-        with progress_reporter("Parsing files", "Embedding") as (on_parse, on_embed):
+        with progress_reporter("Parsing files", "Inferring edges", "Embedding") as (
+            on_parse,
+            on_edges,
+            on_embed,
+        ):
 
             def on_progress(phase: str, done: int, total: int) -> None:
                 if phase == "embedding":
                     on_embed(done, total)
                 elif phase == "parsing":
                     on_parse(done, total)
+                elif phase == "edges":
+                    on_edges(done, total)
 
             # Each ref is an independent full build.
             result = build_index(
@@ -463,15 +491,15 @@ class Unwatch(BaseModel):
             )
         resp = try_daemon(request) if self.daemon else None
         if resp is None:
-            index = Index.from_config(writable=True)
+            index = open_writable_index()
             try:
                 match request:
                     case UnwatchStaleAllRequest():
-                        resp = handle_unwatch_stale_all(request, index)
+                        resp = UnwatchStaleAllHandler(index)(request)
                     case UnwatchStaleRequest():
-                        resp = handle_unwatch_stale(request, index)
+                        resp = UnwatchStaleHandler(index)(request)
                     case UnwatchRequest():
-                        resp = handle_unwatch(request, index)
+                        resp = UnwatchHandler(index)(request)
             finally:
                 index.close()
         match resp:
@@ -520,12 +548,12 @@ class Forget(BaseModel):
         )
         resp = try_daemon(request) if self.daemon else None
         if resp is None:
-            index = Index.from_config(writable=True)
+            index = open_writable_index()
             try:
                 resp = (
-                    handle_forget_stale(request, index)
+                    ForgetStaleHandler(index)(request)
                     if isinstance(request, ForgetStaleRequest)
-                    else handle_forget(request, index)
+                    else ForgetHandler(index)(request)
                 )
             finally:
                 index.close()
@@ -577,6 +605,9 @@ class Search(BaseModel):
         Scope.WORKSPACE,
         description="Search scope: workspace (this repo) or all (every indexed repo).",
     )
+    preview_lines: int | None = Field(
+        None, ge=1, description="Lines of each hit's body to preview (default: the config's)"
+    )
 
     @model_validator(mode="after")
     def _check_ref(self) -> Self:
@@ -599,6 +630,7 @@ class Search(BaseModel):
                 query_kind=self.query_kind,
                 keywords=self.keywords,
                 variants=self.variants,
+                preview_lines=self.preview_lines,
             )
         else:
             request = SearchRequest(
@@ -610,6 +642,7 @@ class Search(BaseModel):
                 query_kind=self.query_kind,
                 keywords=self.keywords,
                 variants=self.variants,
+                preview_lines=self.preview_lines,
             )
 
         match try_daemon(request):
@@ -626,12 +659,12 @@ class Search(BaseModel):
                 try:
                     match request:
                         case SearchAllRequest():
-                            resp = handle_search_all(
-                                request, index, embedder=embedder, reranker=reranker
+                            resp = SearchAllHandler(index, embedder=embedder, reranker=reranker)(
+                                request
                             )
                         case SearchRequest():
-                            resp = handle_search(
-                                request, index, embedder=embedder, reranker=reranker
+                            resp = SearchHandler(index, embedder=embedder, reranker=reranker)(
+                                request
                             )
                     emit(resp)
                 except RbtrError as exc:
@@ -675,7 +708,7 @@ class ReadSymbol(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_read_symbol(request, index))
+                    emit(ReadSymbolHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -690,13 +723,33 @@ class ListSymbols(BaseModel):
         None, description="Git ref (defaults to working tree if dirty, HEAD if clean)"
     )
     repo_path: str = Field(".", description="Repository path")
+    kind: list[ChunkKind] | None = Field(
+        None, description="Keep only symbols of this kind (repeatable)"
+    )
+    exclude_kind: list[ChunkKind] | None = Field(
+        None, description="Drop symbols of this kind (repeatable)"
+    )
+
+    @model_validator(mode="after")
+    def _check_kinds(self) -> Self:
+        """The request takes one list of kinds, kept or dropped."""
+        if self.kind and self.exclude_kind:
+            msg = "--kind keeps kinds and --exclude-kind drops them; use one"
+            raise ValueError(msg)
+        return self
 
     def cli_cmd(self) -> None:
         resolved_repo = normalise_repo_path(self.repo_path)
+        kinds: KindFilter | None = None
+        if self.kind:
+            kinds = IncludeKinds(include=self.kind)
+        elif self.exclude_kind:
+            kinds = ExcludeKinds(exclude=self.exclude_kind)
         request = ListSymbolsRequest(
             repo_path=resolved_repo,
             file_path=self.file,
             ref=self.ref,
+            kinds=kinds,
         )
 
         match try_daemon(request):
@@ -708,7 +761,7 @@ class ListSymbols(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_list_symbols(request, index))
+                    emit(ListSymbolsHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -745,7 +798,7 @@ class FindRefs(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_find_refs(request, index))
+                    emit(FindRefsHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -780,7 +833,7 @@ class ChangedSymbols(BaseModel):
                 index = Index.from_config()
 
                 try:
-                    emit(handle_changed_symbols(request, index))
+                    emit(ChangedSymbolsHandler(index)(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -828,9 +881,9 @@ class Status(BaseModel):
                 try:
                     match request:
                         case StatusAllRequest():
-                            emit(handle_status_all(request, index))
+                            emit(StatusAllHandler(index, Activity())(request))
                         case StatusRequest():
-                            emit(handle_status(request, index))
+                            emit(StatusHandler(index, Activity())(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -845,9 +898,8 @@ class Gc(BaseModel):
 
     `--keep` says what a run keeps: `watched` (the default — HEAD,
     local branches and tags, the watch set and the current worktree),
-    `watched-only`, `head-only`, or `orphans`, which drops no commits
-    and sweeps crashed-build residue. `--keep-refs <refs>` keeps those
-    refs and HEAD instead. Every run sweeps that residue.
+    `watched-only` or `head-only`. `--keep-refs <refs>` keeps those refs
+    and HEAD instead. Every run deletes what no snapshot claims.
 
     Operates on the current repo by default; `--scope all` reclaims
     across every indexed repo at once, keeping `watched` or
@@ -863,8 +915,7 @@ class Gc(BaseModel):
         KeptSet.WATCHED,
         description=(
             "What a run keeps: watched (HEAD, local branches/tags and the watch "
-            "set), watched-only, head-only, or everything (every commit; sweeps "
-            "crashed-build residue alone)."
+            "set), watched-only or head-only."
         ),
     )
     keep_refs: list[str] = Field(
@@ -882,8 +933,6 @@ class Gc(BaseModel):
         """The retention these flags name; refs to keep are their own."""
         if self.keep_refs:
             return GcMode.KEEP
-        if self.keep is KeptSet.EVERYTHING:
-            return GcMode.ORPHANS
         return GcMode(self.keep.value)
 
     @model_validator(mode="after")
@@ -929,13 +978,16 @@ class Gc(BaseModel):
                 fail(err)
             case None:
                 # No daemon: this process holds DuckDB's exclusive lock, so
-                # compaction's connection swap is safe here (allow_compact).
-                index = Index.from_config(writable=True)
+                # compaction's connection swap is safe here.
+                index = open_writable_index()
 
                 try:
                     self._run_inline(request, index)
                 except RbtrError as exc:
                     fail(exc)
+                finally:
+                    # Closing deletes the files compaction replaced.
+                    index.close()
             case resp:
                 fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
 
@@ -948,16 +1000,167 @@ class Gc(BaseModel):
         """
         match request:
             case GcRequest():
-                emit(handle_gc(request, index, allow_compact=True))
+                emit(GcHandler(index, Activity())(request))
             case GcAllRequest():
                 with progress_reporter("Collecting repos") as (on_repo,):
-                    response = handle_gc_all(
-                        request,
-                        index,
-                        allow_compact=True,
-                        on_progress=lambda _repo_path, done, total: on_repo(done, total),
-                    )
-                emit(response)
+                    activity = Activity(report=lambda event: draw_progress(on_repo, event))
+                    emit(GcAllHandler(index, activity)(request))
+
+
+def open_writable_index() -> Index:
+    """The index, writable, with its waiting files migrated under a bar on stderr."""
+    index = Index.from_config(writable=True, migrate=Migrate.LATER)
+    try:
+        with progress_reporter("Migrating index files") as (on_migrated,):
+            index.migrate(lambda _phase, done, total: on_migrated(done, total))
+    except BaseException:
+        index.close()
+        raise
+    return index
+
+
+class OpinionRecord(BaseModel):
+    """Record an opinion about code, and a diff showing it.
+
+    The diff's `-` lines show the code objected to, its `+` lines the
+    code preferred, and lines starting with a space are context.
+    """
+
+    statement: str = Field(description="The opinion, in your own words")
+    language: str = Field(description="The language it applies to, one a loaded plugin reads")
+    example_file: str = Field(description="File holding the diff; `-` reads it from stdin")
+    origin: Origin = Field(
+        Origin.STATED,
+        description="What it responded to: feedback on the agent's work, a review, or neither",
+    )
+    supersedes: list[str] = Field(
+        [], description="Ids of live opinions this one replaces (comma-separated)"
+    )
+    daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
+
+    def cli_cmd(self) -> None:
+        try:
+            example = (
+                sys.stdin.read()
+                if self.example_file == "-"
+                else Path(self.example_file).read_text(encoding="utf-8")
+            )
+        except OSError as exc:
+            msg = f"Cannot read the diff: {exc}"
+            raise RbtrError(msg) from exc
+        # Recorded in the repo the command runs in, if any.
+        try:
+            repo_path: str | None = normalise_repo_path(".")
+        except RepoNotFoundError:
+            repo_path = None
+        request = OpinionRecordRequest(
+            language=self.language,
+            statement=self.statement,
+            example=example,
+            origin=self.origin,
+            repo_path=repo_path,
+            supersedes=self.supersedes,
+        )
+        resp = try_daemon(request) if self.daemon else None
+        if resp is None:
+            index = open_writable_index()
+            try:
+                resp = OpinionRecordHandler(index)(request)
+            finally:
+                index.close()
+        match resp:
+            case OpinionRecordResponse():
+                emit(resp)
+            case ErrorResponse() as err:
+                fail(err)
+            case _:
+                fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
+
+
+class OpinionRetract(BaseModel):
+    """Withdraw opinions, live or superseded."""
+
+    ids: CliPositionalArg[list[str]] = Field(description="Ids of the opinions to retract")
+    daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
+
+    def cli_cmd(self) -> None:
+        request = OpinionRetractRequest(ids=self.ids)
+        resp = try_daemon(request) if self.daemon else None
+        if resp is None:
+            index = open_writable_index()
+            try:
+                resp = OpinionRetractHandler(index)(request)
+            finally:
+                index.close()
+        match resp:
+            case OpinionRetractResponse():
+                emit(resp)
+            case ErrorResponse() as err:
+                fail(err)
+            case _:
+                fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
+
+
+class OpinionList(BaseModel):
+    """List opinions, oldest first: the live ones, or those in the states named."""
+
+    states: list[OpinionState] = Field(
+        [OpinionState.LIVE],
+        description="States to list: live, superseded, retracted (comma-separated)",
+    )
+    language: str | None = Field(None, description="List only this language's opinions")
+    daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
+
+    def cli_cmd(self) -> None:
+        request = OpinionListRequest(states=self.states, language=self.language)
+        resp = try_daemon(request) if self.daemon else None
+        if resp is None:
+            try:
+                index = Index.from_config()
+            except IndexNotBuiltError:
+                # Recording creates the index, so with none there are no opinions.
+                resp = OpinionListResponse(opinions=[])
+            else:
+                try:
+                    resp = OpinionListHandler(index)(request)
+                finally:
+                    index.close()
+        match resp:
+            case OpinionListResponse():
+                emit(resp)
+            case ErrorResponse() as err:
+                fail(err)
+            case _:
+                fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
+
+
+class OpinionCmd(BaseModel):
+    """Record, retract and list opinions about code, kept across every repo."""
+
+    record: CliSubCommand[OpinionRecord]
+    retract: CliSubCommand[OpinionRetract]
+    list: CliSubCommand[OpinionList]
+
+    def cli_cmd(self) -> None:
+        CliApp.run_subcommand(self)
+
+
+def reply_kind_by_request_kind() -> dict[str, str]:
+    """Each request kind's reply kind, as its handler class declares its request and reply.
+
+    The handler classes are those in `rbtr.daemon.handlers` with a `resource`.
+    """
+    return {
+        request_type(handler).model_fields["kind"].default: get_type_hints(handler.__call__)[
+            "return"
+        ]
+        .model_fields["kind"]
+        .default
+        for handler in vars(handlers).values()
+        if isinstance(handler, type)
+        and handler.__module__ == handlers.__name__
+        and "resource" in vars(handler)
+    }
 
 
 class SchemaDump(BaseModel):
@@ -968,7 +1171,9 @@ class SchemaDump(BaseModel):
 
     def cli_cmd(self) -> None:
         # Always outputs JSON — ignore json_output mode.
-        print_json_schema(protocol_json_schema())
+        print_json_schema(
+            {**protocol_json_schema(), "reply_kind_by_request_kind": reply_kind_by_request_kind()}
+        )
 
 
 class ConfigCmd(BaseModel):
@@ -985,7 +1190,7 @@ class ConfigCmd(BaseModel):
                 emit(resp)
             case None:
                 print_err("[dim]daemon not running — showing local config[/]")
-                emit(handle_daemon_config(DaemonConfigRequest()))
+                emit(DaemonConfigHandler()(DaemonConfigRequest()))
             case ErrorResponse() as err:
                 fail(err)
             case resp:
@@ -1011,6 +1216,7 @@ class Rbtr(
     changed_symbols: CliSubCommand[ChangedSymbols]
     status: CliSubCommand[Status]
     gc: CliSubCommand[Gc]
+    opinion: CliSubCommand[OpinionCmd]
     schema_dump: CliSubCommand[SchemaDump]
     config: CliSubCommand[ConfigCmd]
 

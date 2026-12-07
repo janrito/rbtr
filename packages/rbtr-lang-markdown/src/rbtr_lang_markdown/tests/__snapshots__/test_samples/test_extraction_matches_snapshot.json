@@ -1,572 +1,536 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "api.md",
-    "kind": "doc_section",
     "name": "API",
+    "kind": "doc_section",
+    "file_path": "api.md",
     "scope": "",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "# API",
     "line_start": 1,
-    "line_end": 23,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "2c7daedc00c3c7d6"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "api.md",
+    "name": "Format a greeting — the helper",
     "kind": "doc_section",
-    "name": "format-greeting",
+    "file_path": "api.md",
     "scope": "API",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "## format-greeting\n\nFormats a greeting for a name.\n\nCall it from Python:\n\n```python\nfrom greeter import format_greeting\n\n\ndef demo() -> str:\n    return format_greeting(\"Ada\")\n```\n\nOr wrap it in a shell helper:\n\n```sh\ngreet() {\n  format-greeting \"$1\"\n}\n```",
     "line_start": 3,
-    "line_end": 23,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "109d715f42693cb8"
+    "line_end": 23
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "api.md",
-    "kind": "import",
     "name": "from greeter import format_greeting",
+    "kind": "import",
+    "file_path": "api.md",
     "scope": "",
     "language": "python",
-    "file_language": "markdown",
-    "content": "from greeter import format_greeting",
     "line_start": 10,
     "line_end": 10,
-    "metadata": {
-      "module": "greeter",
-      "names": "format_greeting",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "74f03a6de992dc7f"
+    "imports": [
+      {
+        "module": "greeter",
+        "names": "format_greeting",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "format_greeting",
+            "local": "format_greeting"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "api.md",
-    "kind": "function",
     "name": "demo",
+    "kind": "function",
+    "file_path": "api.md",
     "scope": "",
     "language": "python",
-    "file_language": "markdown",
-    "content": "def demo() -> str:\n    return format_greeting(\"Ada\")",
     "line_start": 13,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c34727a853e41eca"
+    "line_end": 14
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "api.md",
-    "kind": "function",
     "name": "greet",
+    "kind": "function",
+    "file_path": "api.md",
     "scope": "",
     "language": "bash",
-    "file_language": "markdown",
-    "content": "greet() {\n  format-greeting \"$1\"\n}",
     "line_start": 20,
-    "line_end": 22,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8c2a2674bc4397a4"
+    "line_end": 22
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "config.md",
-    "kind": "doc_section",
     "name": "Configuration",
-    "scope": "",
-    "language": "markdown",
-    "file_language": "markdown",
-    "content": "# Configuration\n\nGreeter configuration options.",
-    "line_start": 1,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "48cef8211b89a8e9"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "embedding.md",
     "kind": "doc_section",
-    "name": "Embedding",
+    "file_path": "config.md",
     "scope": "",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "# Embedding\n\nExamples embedded in the docs, each extracted in its own language —\nincluding code nested two levels deep.\n\nThe greeter config, in YAML:\n\n```yaml\nservice: greeter\nlocales:\n  - en\n  - fr\n```\n\nThe same in TOML:\n\n```toml\n[service]\nname = \"greeter\"\n```\n\nEmbedded in a page — the stylesheet is an import and the inline script is\nextracted as JavaScript:\n\n```html\n<head>\n  <link rel=\"stylesheet\" href=\"greeter.css\">\n</head>\n<body>\n  <main>\n    <script>\n      function mount() {\n        return greet(\"Ada\");\n      }\n    </script>\n  </main>\n</body>\n```\n\nAnd a component — Markdown delegates to the Svelte chunker, which in turn\ndelegates its `<script>` to TypeScript and its `<style>` to SCSS:\n\n```svelte\n<script lang=\"ts\">\n  export let name: string;\n\n  function shout(): string {\n    return name.toUpperCase();\n  }\n</script>\n\n<h1>Hello {name}</h1>\n\n<style lang=\"scss\">\n  h1 {\n    color: $brand;\n  }\n</style>\n```",
     "line_start": 1,
-    "line_end": 59,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "df44fb0751a2e287"
+    "line_end": 3
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "embedding.md",
-    "kind": "config_key",
-    "name": "service",
+    "name": "Locale options {#locale}",
+    "kind": "doc_section",
+    "file_path": "config.md",
+    "scope": "Configuration",
+    "language": "markdown",
+    "line_start": 5,
+    "line_end": 15
+  },
+  {
+    "name": "install-notes",
+    "kind": "doc_section",
+    "file_path": "config.md",
     "scope": "",
-    "language": "yaml",
-    "file_language": "markdown",
-    "content": "service: greeter",
+    "language": "html",
     "line_start": 9,
-    "line_end": 9,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ae1d52dfa09eb7d3"
+    "line_end": 9
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
+    "file_path": "config.md",
+    "scope": "",
+    "language": "html",
+    "line_start": 9,
+    "line_end": 9
+  },
+  {
+    "name": "legacy-options",
+    "kind": "doc_section",
+    "file_path": "config.md",
+    "scope": "",
+    "language": "html",
+    "line_start": 11,
+    "line_end": 11
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "config.md",
+    "scope": "",
+    "language": "html",
+    "line_start": 15,
+    "line_end": 15
+  },
+  {
+    "name": "Embedding",
+    "kind": "doc_section",
     "file_path": "embedding.md",
+    "scope": "",
+    "language": "markdown",
+    "line_start": 1,
+    "line_end": 59
+  },
+  {
+    "name": "service",
     "kind": "config_key",
-    "name": "locales",
+    "file_path": "embedding.md",
     "scope": "",
     "language": "yaml",
-    "file_language": "markdown",
-    "content": "locales:\n  - en\n  - fr\n",
-    "line_start": 10,
-    "line_end": 12,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "4a87589526263838"
+    "line_start": 9,
+    "line_end": 9
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "embedding.md",
+    "name": "locales",
     "kind": "config_key",
+    "file_path": "embedding.md",
+    "scope": "",
+    "language": "yaml",
+    "line_start": 10,
+    "line_end": 12
+  },
+  {
     "name": "service",
+    "kind": "config_key",
+    "file_path": "embedding.md",
     "scope": "",
     "language": "toml",
-    "file_language": "markdown",
-    "content": "[service]\nname = \"greeter\"\n",
     "line_start": 18,
-    "line_end": 19,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "2bb023144a0bc124"
+    "line_end": 19
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "embedding.md",
-    "kind": "doc_section",
     "name": "head",
+    "kind": "doc_section",
+    "file_path": "embedding.md",
     "scope": "",
     "language": "html",
-    "file_language": "markdown",
-    "content": "<head>\n  <link rel=\"stylesheet\" href=\"greeter.css\">\n</head>",
     "line_start": 26,
-    "line_end": 28,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "0bbeff81bcd42bd8"
+    "line_end": 28
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "embedding.md",
-    "kind": "import",
     "name": "<link rel=\"stylesheet\" href=\"greeter.css\">",
+    "kind": "import",
+    "file_path": "embedding.md",
     "scope": "",
     "language": "html",
-    "file_language": "markdown",
-    "content": "<link rel=\"stylesheet\" href=\"greeter.css\">\n",
     "line_start": 27,
     "line_end": 27,
-    "metadata": {
-      "module": "greeter.css",
-      "names": "",
-      "dots": "",
-      "language_hint": "css"
-    },
-    "id": "e2edbae5555f2f19"
+    "imports": [
+      {
+        "module": "greeter.css",
+        "names": "",
+        "language_hint": "css",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "embedding.md",
-    "kind": "doc_section",
     "name": "body",
-    "scope": "",
-    "language": "html",
-    "file_language": "markdown",
-    "content": "<body>\n  <main>\n    <script>\n      function mount() {\n        return greet(\"Ada\");\n      }\n    </script>\n  </main>\n</body>",
-    "line_start": 29,
-    "line_end": 37,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "3b2d426c7972f32c"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "embedding.md",
     "kind": "doc_section",
-    "name": "main",
+    "file_path": "embedding.md",
     "scope": "",
     "language": "html",
-    "file_language": "markdown",
-    "content": "<main>\n    <script>\n      function mount() {\n        return greet(\"Ada\");\n      }\n    </script>\n  </main>",
-    "line_start": 30,
-    "line_end": 36,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "5020fa98112d45ed"
+    "line_start": 29,
+    "line_end": 37
   },
   {
-    "blob_sha": "sha1",
+    "name": "main",
+    "kind": "doc_section",
     "file_path": "embedding.md",
-    "kind": "function",
+    "scope": "",
+    "language": "html",
+    "line_start": 30,
+    "line_end": 36
+  },
+  {
     "name": "mount",
+    "kind": "function",
+    "file_path": "embedding.md",
     "scope": "",
     "language": "javascript",
-    "file_language": "markdown",
-    "content": "function mount() {\n        return greet(\"Ada\");\n      }",
     "line_start": 32,
-    "line_end": 34,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "bcc80c45d1374028"
+    "line_end": 34
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "embedding.md",
-    "kind": "doc_section",
-    "name": "embedding",
     "scope": "",
     "language": "svelte",
-    "file_language": "markdown",
-    "content": "<h1>Hello {name}</h1>",
-    "line_start": 52,
-    "line_end": 52,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "92cc8afb35010155"
+    "line_start": 44,
+    "line_end": 44
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "embedding.md",
-    "kind": "function",
-    "name": "shout",
     "scope": "",
     "language": "typescript",
-    "file_language": "markdown",
-    "content": "function shout(): string {\n    return name.toUpperCase();\n  }",
-    "line_start": 47,
-    "line_end": 49,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "7a73639f5e543f37"
+    "line_start": 45,
+    "line_end": 45
   },
   {
-    "blob_sha": "sha1",
+    "name": "shout",
+    "kind": "function",
     "file_path": "embedding.md",
-    "kind": "class",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 47,
+    "line_end": 49
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "embedding.md",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 50,
+    "line_end": 50
+  },
+  {
+    "name": "embedding",
+    "kind": "doc_section",
+    "file_path": "embedding.md",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 52,
+    "line_end": 52
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "embedding.md",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 54,
+    "line_end": 54
+  },
+  {
     "name": "h1",
+    "kind": "class",
+    "file_path": "embedding.md",
     "scope": "",
     "language": "scss",
-    "file_language": "markdown",
-    "content": "h1 {\n    color: $brand;\n  }",
     "line_start": 55,
-    "line_end": 57,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "4698b4e4c0f8f62f"
+    "line_end": 57
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "guides/setup.md",
-    "kind": "doc_section",
+    "name": "",
+    "kind": "fragment",
+    "file_path": "embedding.md",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 58,
+    "line_end": 58
+  },
+  {
     "name": "Setup",
+    "kind": "doc_section",
+    "file_path": "guides/setup.md",
     "scope": "",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "# Setup\n\nLinked from `markdown.md`. Links its own sibling by bare name, which only\nresolves relative to this directory.\n\nSee [the troubleshooting notes](troubleshooting.md) when a step fails.",
     "line_start": 1,
-    "line_end": 6,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b80fb0dc49cf8182"
+    "line_end": 6
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "guides/setup.md",
-    "kind": "import",
     "name": "troubleshooting.md",
+    "kind": "import",
+    "file_path": "guides/setup.md",
     "scope": "",
-    "language": "markdown",
-    "file_language": "markdown",
-    "content": "troubleshooting.md",
+    "language": "markdown_inline",
     "line_start": 6,
     "line_end": 6,
-    "metadata": {
-      "module": "troubleshooting.md",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "0c8c655bc8b80ed2"
+    "imports": [
+      {
+        "module": "troubleshooting.md",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "guides/troubleshooting.md",
-    "kind": "doc_section",
     "name": "Troubleshooting",
+    "kind": "doc_section",
+    "file_path": "guides/troubleshooting.md",
     "scope": "",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "# Troubleshooting\n\nLinked from `guides/setup.md` as a bare sibling.",
     "line_start": 1,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "62f2dfbaa2ad968d"
+    "line_end": 3
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "guides/troubleshooting.md",
-    "kind": "doc_section",
     "name": "A step failed",
+    "kind": "doc_section",
+    "file_path": "guides/troubleshooting.md",
     "scope": "Troubleshooting",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "## A step failed\n\nRe-run it.",
     "line_start": 5,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ebc6602dd94fa459"
+    "line_end": 7
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "locales.md",
+    "name": "Underlined headings",
     "kind": "doc_section",
+    "file_path": "headings.md",
+    "scope": "",
+    "language": "markdown",
+    "line_start": 1,
+    "line_end": 4
+  },
+  {
+    "name": "Details",
+    "kind": "doc_section",
+    "file_path": "headings.md",
+    "scope": "Underlined headings",
+    "language": "markdown",
+    "line_start": 6,
+    "line_end": 9
+  },
+  {
     "name": "Locales",
+    "kind": "doc_section",
+    "file_path": "locales.md",
     "scope": "",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "# Locales\n\nSupported locales: en, fr.",
     "line_start": 1,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "263a624af44dc6c0"
+    "line_end": 3
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "markdown.md",
-    "kind": "doc_section",
     "name": "Greeter",
+    "kind": "doc_section",
+    "file_path": "markdown.md",
     "scope": "",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "# Greeter\n\nA small library for formatting greetings for named recipients.",
     "line_start": 1,
-    "line_end": 18,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "3518e5e677ddcfcb"
+    "line_end": 3
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "markdown.md",
-    "kind": "doc_section",
     "name": "Usage",
+    "kind": "doc_section",
+    "file_path": "markdown.md",
     "scope": "Greeter",
     "language": "markdown",
-    "file_language": "markdown",
-    "content": "## Usage\n\nConfigure it via [the config file](config.md), then call the\n[format helper](api.md#format-greeting).\n\nFor background, see [an external guide](https://example.com), which is\nnot treated as a cross-reference.",
     "line_start": 5,
-    "line_end": 18,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "666fe40dd1fa7d09"
+    "line_end": 14
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "markdown.md",
-    "kind": "doc_section",
-    "name": "Locales",
-    "scope": "Greeter::Usage",
-    "language": "markdown",
-    "file_language": "markdown",
-    "content": "### Locales\n\nSupported locales are documented in [the locales table](locales.md).\nJump to [the usage section](#usage) for examples.\n\nStart with [the setup guide](guides/setup.md).",
-    "line_start": 13,
-    "line_end": 18,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f8f354ddd2c76ada"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "markdown.md",
-    "kind": "import",
     "name": "config.md",
+    "kind": "import",
+    "file_path": "markdown.md",
     "scope": "",
-    "language": "markdown",
-    "file_language": "markdown",
-    "content": "config.md",
+    "language": "markdown_inline",
     "line_start": 7,
     "line_end": 7,
-    "metadata": {
-      "module": "config.md",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f34c1ab828fe105d"
+    "imports": [
+      {
+        "module": "config.md",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "markdown.md",
+    "name": "api.md#format-a-greeting-the-helper",
     "kind": "import",
-    "name": "api.md#format-greeting",
+    "file_path": "markdown.md",
     "scope": "",
-    "language": "markdown",
-    "file_language": "markdown",
-    "content": "api.md#format-greeting",
+    "language": "markdown_inline",
     "line_start": 8,
     "line_end": 8,
-    "metadata": {
-      "module": "api.md",
-      "names": "format-greeting",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "fb745bd0eb9bde56"
+    "imports": [
+      {
+        "module": "api.md",
+        "names": "format-a-greeting-the-helper",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "markdown.md",
+    "name": "config.md#locale",
     "kind": "import",
+    "file_path": "markdown.md",
+    "scope": "",
+    "language": "markdown_inline",
+    "line_start": 9,
+    "line_end": 9,
+    "imports": [
+      {
+        "module": "config.md",
+        "names": "locale",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "config.md#install-notes",
+    "kind": "import",
+    "file_path": "markdown.md",
+    "scope": "",
+    "language": "markdown_inline",
+    "line_start": 10,
+    "line_end": 10,
+    "imports": [
+      {
+        "module": "config.md",
+        "names": "install-notes",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "config.md#legacy-options",
+    "kind": "import",
+    "file_path": "markdown.md",
+    "scope": "",
+    "language": "markdown_inline",
+    "line_start": 11,
+    "line_end": 11,
+    "imports": [
+      {
+        "module": "config.md",
+        "names": "legacy-options",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "Locales",
+    "kind": "doc_section",
+    "file_path": "markdown.md",
+    "scope": "Greeter::Usage",
+    "language": "markdown",
+    "line_start": 16,
+    "line_end": 21
+  },
+  {
     "name": "locales.md",
-    "scope": "",
-    "language": "markdown",
-    "file_language": "markdown",
-    "content": "locales.md",
-    "line_start": 15,
-    "line_end": 15,
-    "metadata": {
-      "module": "locales.md",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "e2eaba79a5fca49f"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "markdown.md",
     "kind": "import",
-    "name": "guides/setup.md",
+    "file_path": "markdown.md",
     "scope": "",
-    "language": "markdown",
-    "file_language": "markdown",
-    "content": "guides/setup.md",
+    "language": "markdown_inline",
     "line_start": 18,
     "line_end": 18,
-    "metadata": {
-      "module": "guides/setup.md",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "767aab4ee8a878dc"
+    "imports": [
+      {
+        "module": "locales.md",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "#usage",
+    "kind": "import",
+    "file_path": "markdown.md",
+    "scope": "",
+    "language": "markdown_inline",
+    "line_start": 19,
+    "line_end": 19,
+    "imports": [
+      {
+        "module": "markdown.md",
+        "names": "usage",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "guides/setup.md",
+    "kind": "import",
+    "file_path": "markdown.md",
+    "scope": "",
+    "language": "markdown_inline",
+    "line_start": 21,
+    "line_end": 21,
+    "imports": [
+      {
+        "module": "guides/setup.md",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "Release notes",
+    "kind": "doc_section",
+    "file_path": "notes.txt",
+    "scope": "",
+    "language": "markdown",
+    "line_start": 1,
+    "line_end": 3
+  },
+  {
+    "name": "Upgrading",
+    "kind": "doc_section",
+    "file_path": "notes.txt",
+    "scope": "Release notes",
+    "language": "markdown",
+    "line_start": 5,
+    "line_end": 9
+  },
+  {
+    "name": "",
+    "kind": "doc_section",
+    "file_path": "notes.txt",
+    "scope": "",
+    "language": "bash",
+    "line_start": 8,
+    "line_end": 8
   }
 ]

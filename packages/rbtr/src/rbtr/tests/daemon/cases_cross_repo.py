@@ -13,10 +13,10 @@ from dataclasses import dataclass
 from pytest_cases import case
 
 from rbtr.daemon.handlers import (
-    handle_search,
-    handle_search_all,
-    handle_status,
-    handle_status_all,
+    SearchAllHandler,
+    SearchHandler,
+    StatusAllHandler,
+    StatusHandler,
 )
 from rbtr.daemon.messages import (
     SearchAllRequest,
@@ -26,6 +26,7 @@ from rbtr.daemon.messages import (
     StatusRequest,
     StatusResponse,
 )
+from rbtr.index.activity import Activity
 from rbtr.index.index import Index
 
 
@@ -45,10 +46,10 @@ class ScopeScenario:
 def case_workspace() -> ScopeScenario:
     """Only the request's own repo, no search attribution."""
     return ScopeScenario(
-        search=lambda index, path: handle_search(
-            SearchRequest(repo_path=path, query="load"), index
+        search=lambda index, path: SearchHandler(index)(
+            SearchRequest(repo_path=path, query="load")
         ),
-        status=lambda index, path: handle_status(StatusRequest(repo_path=path), index),
+        status=lambda index, path: StatusHandler(index, Activity())(StatusRequest(repo_path=path)),
         expected_repos=frozenset({1}),
         attributed=False,
     )
@@ -58,8 +59,8 @@ def case_workspace() -> ScopeScenario:
 def case_all() -> ScopeScenario:
     """Every indexed repo, attributed by path."""
     return ScopeScenario(
-        search=lambda index, _path: handle_search_all(SearchAllRequest(query="load"), index),
-        status=lambda index, _path: handle_status_all(StatusAllRequest(), index),
+        search=lambda index, _path: SearchAllHandler(index)(SearchAllRequest(query="load")),
+        status=lambda index, _path: StatusAllHandler(index, Activity())(StatusAllRequest()),
         expected_repos=frozenset({1, 2}),
         attributed=True,
     )

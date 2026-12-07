@@ -1,90 +1,104 @@
-"""The index's write session: every change to a project's data goes through `WriteSession`."""
+"""Writing a project's data: every change to it goes through a `ProjectSession`."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import TracebackType
+from typing import NewType
 
-import duckdb
+import dataframely as dy
 import polars as pl
 import structlog
 
 from rbtr.config import config
-from rbtr.domain.models import Edge, FileSnapshot, GcCounts, Repo
+from rbtr.domain.edge_frames import EdgeChunkRow, InferredEdgeRow
+from rbtr.domain.models import FileSnapshot, GcCounts, Repo, SnapshotRef
 from rbtr.index import load_sql
-from rbtr.index.db import build_fts, registered_views
+from rbtr.index.db import build_fts, frame_of, registered_views
+from rbtr.index.files import Project, WriteSession
 from rbtr.index.staging import (
-    TokenisedChunk,
-    serial_map_view,
-    staged_chunks,
+    ChunkStagingRow,
+    EmbeddingStagingRow,
+    SerialMapRow,
     staged_edges,
-    staged_embeddings,
     staged_file_snapshots,
 )
 
-_BLOB_IS_CURRENT_SQL = load_sql("blob_is_current.sql")
+CURRENT_BLOBS_SQL = load_sql("current_blobs.sql")
 _COUNT_UNCLAIMED_BLOBS_SQL = load_sql("count_unclaimed_blobs.sql")
-_GET_SNAPSHOT_LANGUAGE_SQL = load_sql("get_snapshot_language.sql")
+SNAPSHOT_LANGUAGES_SQL = load_sql("snapshot_languages.sql")
 _DELETE_CHUNKS_FOR_BLOBS_SQL = load_sql("delete_chunks_for_blobs.sql")
 _ADD_WATCHED_REFS_SQL = load_sql("insert_watched_refs.sql")
 _REMOVE_WATCHED_REFS_SQL = load_sql("delete_watched_refs.sql")
 _DELETE_EDGES_SQL = load_sql("delete_edges.sql")
 _DELETE_SNAPSHOTS_SQL = load_sql("delete_snapshots.sql")
 _DROP_SNAPSHOT_SQL = load_sql("drop_snapshot.sql")
+_EDGE_CHUNKS_SQL = load_sql("edge_chunks.sql")
 _INSERT_EDGES_SQL = load_sql("insert_edges.sql")
 _MARK_INDEXED_SQL = load_sql("mark_indexed.sql")
 _PRUNE_CHUNKS_SQL = load_sql("prune_chunks.sql")
 _PRUNE_EDGES_SQL = load_sql("prune_edges.sql")
 _SWEEP_ORPHAN_CHUNKS_SQL = load_sql("sweep_orphan_chunks.sql")
-_SWEEP_ORPHAN_EDGES_SQL = load_sql("sweep_orphan_edges.sql")
-_SWEEP_ORPHAN_SNAPSHOTS_SQL = load_sql("sweep_orphan_snapshots.sql")
 _UPDATE_EMBEDDINGS_SQL = load_sql("update_embeddings.sql")
 _UPSERT_CHUNKS_SQL = load_sql("upsert_chunks.sql")
 _UPSERT_SNAPSHOTS_SQL = load_sql("upsert_snapshots.sql")
+SNAPSHOTS_LISTING_BLOBS_SQL = load_sql("snapshots_listing_blobs.sql")
+SNAPSHOT_FILES_SQL = load_sql("snapshot_files.sql")
 
 log = structlog.get_logger(__name__)
 
 
-class WriteSession:
-    """One transaction on one project's file, writing for one of its repos.
+# A snapshot of the session's project: only a `ProjectSession` issues one,
+# so the type checker refuses another project's ref where edges are written.
+ProjectSnapshot = NewType("ProjectSnapshot", SnapshotRef)
+
+
+class ProjectSession:
+    """Writes to one project's file, for one of its repos, in one `WriteSession`.
 
     Use as a context manager via `Index.session(repo)`:
 
     ```python
     with index.session(repo) as ws:
-        ws.add_chunk(chunk)                        # buffered, content-addressed
-        ws.insert_edges(edges, snapshot_sha=sha)   # immediate, under the repo
-    # exit: flush buffer + commit + FTS rebuild; rollback on exception
+        ws.add_chunks(staged)                      # buffered, content-addressed
+        ws.replace_edges(edges, at=ws.snapshot(sha))   # immediate
+    # exit: flush buffer + FTS rebuild + commit; rollback on exception
     ```
 
     Every row a write adds belongs to the session's repo, so no method
-    takes one.  Chunks are the project's: its checkouts share them.  The
-    reads the transaction depends on (`blob_is_current`,
-    `get_snapshot_language`) run on the session's cursor, so they see
+    takes one, except edges: re-extracting a blob changes the chunks of
+    every snapshot that lists it, in any of the project's repos, so edges
+    are read and replaced at a snapshot (`at`), which may be another
+    checkout's.  Those snapshots are `ProjectSnapshot`s, which only
+    `snapshot` and `snapshots_listing` issue, so they are the project's.  Chunks are the project's: its checkouts share them.  The
+    reads the transaction depends on (`current_blobs`,
+    `snapshot_languages`) run on the session's cursor, so they see
     what it has written.
 
-    Every method raises `RuntimeError` outside the `with` block.  The
-    commit rolls back and raises `RuntimeError` when the session stored
-    chunks for a `(blob_sha, file_language)` that no `file_snapshots`
-    row in the file claims, so a snapshot's chunks and its rows are
-    written in one transaction.  ARCHITECTURE's "Garbage collection"
-    explains why.
+    Every method raises `RuntimeError` outside the `with` block.  Before
+    the commit it flushes buffered chunks and refuses, rolling back with
+    `RuntimeError`, chunks stored for a `(blob_sha, file_language)` that
+    no `file_snapshots` row in the file claims, so a snapshot's chunks and
+    its rows are written in one transaction (ARCHITECTURE's "Garbage
+    collection" explains why).  When it changed chunks it rebuilds the FTS
+    index in the same transaction, so a snapshot is never committed
+    without the index that searches it.
     """
 
-    def __init__(self, cursor: duckdb.DuckDBPyConnection, repo: Repo) -> None:
-        self._cursor = cursor
+    def __init__(self, session: WriteSession[Project], repo: Repo) -> None:
+        self._session = session
         self._repo = repo
-        self._active = False
         self._chunks_modified = False
         # One entry per (blob_sha, file_language) this session inserted
         # chunks for, checked against the claims at commit.
         self._inserted_blobs: set[tuple[str, str]] = set()
         # Chunks are content-addressed (keyed by id, no repo_id); the
         # buffer holds repo-independent content flushed via upsert.
-        self._chunk_buffer: list[TokenisedChunk] = []
+        self._chunk_buffer: list[dy.DataFrame[ChunkStagingRow]] = []
+        self._buffered = 0
 
-    def __enter__(self) -> WriteSession:
-        self._cursor.begin()
-        self._active = True
+    def __enter__(self) -> ProjectSession:
+        self._session.__enter__()
         return self
 
     def __exit__(
@@ -93,36 +107,27 @@ class WriteSession:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        if not self._active:
-            return
         if exc_type is not None:
-            self._cursor.rollback()
-            self._active = False
-        else:
-            self._commit()
-
-    def _commit(self) -> None:
-        """Flush pending chunks, commit, and rebuild FTS if chunks changed.
-
-        Rolls back and raises `RuntimeError` when the session inserted
-        chunks and wrote no `file_snapshots` row, rather than
-        committing chunks the next clean-up would delete.
-        """
-        self._require_active()
-        self._flush_chunks()
-        if (unclaimed := self._count_unclaimed_blobs()) > 0:
-            self._cursor.rollback()
-            self._active = False
+            self._session.__exit__(exc_type, exc_val, exc_tb)
+            return
+        try:
+            self._flush_chunks()
+            unclaimed = self._count_unclaimed_blobs()
+            if not unclaimed and self._chunks_modified:
+                build_fts(self._session)
+        except BaseException as error:
+            self._session.__exit__(type(error), error, error.__traceback__)
+            raise
+        if unclaimed > 0:
             msg = (
                 f"Session inserted chunks for {unclaimed} blob(s) with no "
                 "file_snapshots row: a chunk no repo claims is deleted by "
                 "the next clean-up."
             )
-            raise RuntimeError(msg)
-        self._cursor.commit()
-        if self._chunks_modified:
-            build_fts(self._cursor)
-        self._active = False
+            refused = RuntimeError(msg)
+            self._session.__exit__(RuntimeError, refused, None)
+            raise refused
+        self._session.__exit__(None, None, None)
 
     def _count_unclaimed_blobs(self) -> int:
         """How many inserted blobs no `file_snapshots` row claims."""
@@ -131,89 +136,50 @@ class WriteSession:
         pairs = pl.DataFrame(
             sorted(self._inserted_blobs), schema=["blob_sha", "file_language"], orient="row"
         )
-        with registered_views(self._cursor, _stg=pairs) as cur:
-            row = cur.execute(_COUNT_UNCLAIMED_BLOBS_SQL).fetchone()
-        return int(row[0]) if row else 0
-
-    def _require_active(self) -> None:
-        if not self._active:
-            msg = "No active transaction. Use 'with index.session(repo) as ws:'"
-            raise RuntimeError(msg)
+        with registered_views(self._session.cursor, _stg=pairs) as cur:
+            return int(cur.sql(_COUNT_UNCLAIMED_BLOBS_SQL).fetchall()[0][0])
 
     def _bulk_insert(self, sql: str, frame: pl.DataFrame) -> None:
-        """Execute *sql* against *frame*, bound as the view `_stg`.
-
-        Struct columns are encoded to JSON strings before
-        registration so DuckDB sees TEXT matching the schema.
-        """
-        self._require_active()
-        struct_cols = [
-            c
-            for c, d in zip(frame.columns, frame.dtypes, strict=True)
-            if d.base_type() == pl.Struct
-        ]
-        if struct_cols:
-            frame = frame.with_columns(pl.col(c).struct.json_encode() for c in struct_cols)
-        with registered_views(self._cursor, _stg=frame) as cur:
+        """Execute *sql* against *frame*, bound as the view `_stg`."""
+        self._session.require_active()
+        with registered_views(self._session.cursor, _stg=frame) as cur:
             cur.execute(sql)
 
-    def blob_is_current(self, blob_sha: str, language: str, serials: dict[str, int]) -> bool:
-        """Check whether *blob_sha* is up to date for host *language*.
+    def current_blobs(
+        self, blob_shas: Sequence[str], serials: dy.DataFrame[SerialMapRow]
+    ) -> set[tuple[str, str]]:
+        """The current `(blob_sha, file_language)` extractions of *blob_shas*.
 
-        This is the blob-dedup check: the build calls it before extracting
-        a file.  If True, the blob's chunks are current and valid — skip.
-        If False, the file needs (re-)extraction.  The check spans the
-        session's project (its chunks are content-addressed and shared by
-        its checkouts), so a blob already parsed by any of them is reused —
-        no re-parse when a linked worktree indexes it.  It runs on the
-        session's cursor, so it sees chunks this transaction deleted.
-
-        *language* is the file's currently detected host language;
-        *serials* maps language id → current extraction serial (the
-        full registry, plus `""` for plaintext).  The blob is up to
-        date iff it has ≥1 chunk in *language* **and** every chunk's
-        `(language, extraction_serial)` matches a row in
-        *serials*.  Either condition failing triggers re-extraction:
-
-        - Detected language changed — a blob indexed as plaintext
-          (`language=""`), then a plugin registered for the
-          extension → no chunk in the new language → re-extract.
-          (Every file leaves a host-language chunk, so this check
-          is reliable.)
-        - A language's extraction serial is bumped → chunks stored at
-          the old serial no longer match → re-extracted.
-        - A multi-language file (SFC) lists every embedded language
-          plus the host, so bumping *any* contributor (the svelte
-          host or the delegated typescript) re-extracts the file;
-          when none change, it is skipped like any other blob.
-
-        When `blob_is_current` returns False and old chunks exist for
-        the blob (language change), the caller must delete old
-        chunks before inserting new ones — the new extraction
-        may produce different chunk IDs that the upsert can't
-        reconcile.
+        Each returned pair has stored chunks and every chunk's language
+        and extraction serial matches *serials*, including embedded
+        languages. Results span the session's project and reflect
+        transaction-local deletions. An absent blob has no result.
         """
-        self._require_active()
-        with registered_views(self._cursor, _serial_map=serial_map_view(serials)) as cur:
-            row = cur.execute(
-                _BLOB_IS_CURRENT_SQL, {"blob_sha": blob_sha, "language": language}
-            ).fetchone()
-        return bool(row[0]) if row and row[0] is not None else False
+        if not blob_shas:
+            return set()
+        self._session.require_active()
+        with registered_views(
+            self._session.cursor, _serial_map=serials, _blob_shas=list(blob_shas)
+        ) as cur:
+            rows = cur.sql(CURRENT_BLOBS_SQL).fetchall()
+            return {(blob_sha, language) for blob_sha, language in rows}
 
-    def get_snapshot_language(self, file_path: str) -> str:
-        """Return the language *file_path* was detected as in any of the repo's snapshots.
+    def snapshot_languages(self, file_paths: Sequence[str]) -> dict[str, str]:
+        """Each of *file_paths*' language, as one of the repo's snapshots recorded it.
 
-        Returns `''` if the file has never been indexed or was
-        indexed as plaintext.
+        A path no snapshot of the repo holds is absent.
         """
-        self._require_active()
-        row = self._cursor.execute(
-            _GET_SNAPSHOT_LANGUAGE_SQL, {"repo_id": self._repo.repo_id, "file_path": file_path}
-        ).fetchone()
-        return str(row[0]) if row else ""
+        if not file_paths:
+            return {}
+        self._session.require_active()
+        with registered_views(self._session.cursor, _file_paths=list(file_paths)) as cur:
+            rows = cur.sql(
+                SNAPSHOT_LANGUAGES_SQL, params={"repo_id": self._repo.repo_id}
+            ).fetchall()
+        return dict(rows)
 
-    def add_chunk(self, chunk: TokenisedChunk) -> None:
-        """Buffer a content-addressed chunk for insertion.
+    def add_chunks(self, chunks: dy.DataFrame[ChunkStagingRow]) -> None:
+        """Buffer content-addressed chunks for insertion.
 
         Chunks are accumulated and flushed to DuckDB in batches —
         on commit/exit, when the buffer reaches
@@ -224,22 +190,42 @@ class WriteSession:
         a repo claims a chunk by inserting a `file_snapshots` row for
         its blob in the same transaction, which `_commit` requires.
         """
-        self._require_active()
-        self._chunk_buffer.append(chunk)
-        if len(self._chunk_buffer) >= config.insert_batch_size:
+        self._session.require_active()
+        self._chunk_buffer.append(chunks)
+        self._buffered += chunks.height
+        if self._buffered >= config.insert_batch_size:
             self._flush_chunks()
 
     def _flush_chunks(self) -> None:
         """Write buffered chunks to DuckDB in one batch."""
         if not self._chunk_buffer:
             return
-        self._bulk_insert(_UPSERT_CHUNKS_SQL, staged_chunks(self._chunk_buffer))
+        chunks = pl.concat(self._chunk_buffer)
+        self._bulk_insert(_UPSERT_CHUNKS_SQL, chunks)
         self._chunks_modified = True
-        self._inserted_blobs.update((c.blob_sha, c.file_language) for c in self._chunk_buffer)
+        self._inserted_blobs.update(chunks.select("blob_sha", "file_language").unique().rows())
         self._chunk_buffer.clear()
+        self._buffered = 0
 
-    def delete_chunks_for_blobs(self, blob_shas: set[str], file_language: str) -> None:
-        """Delete the given blobs' chunks extracted as *file_language*.
+    def replace_chunks(self, chunks: dy.DataFrame[ChunkStagingRow]) -> None:
+        """Buffer *chunks* in place of what is stored for their blobs, as their file languages.
+
+        A blob extracted again may give chunks with other ids than before
+        (its language may have changed), so the chunks stored for each
+        blob and file language in *chunks* that *chunks* does not hold are
+        deleted. A chunk it holds again keeps its embedding while its
+        name and content are unchanged (`upsert_chunks.sql`), which is
+        what the model reads.
+        """
+        blobs = chunks.group_by("file_language").agg(pl.col("blob_sha").unique(), pl.col("id"))
+        for file_language, blob_shas, ids in blobs.iter_rows():
+            self.delete_chunks_for_blobs(set(blob_shas), file_language, keep=set(ids))
+        self.add_chunks(chunks)
+
+    def delete_chunks_for_blobs(
+        self, blob_shas: set[str], file_language: str, *, keep: set[str] | None = None
+    ) -> None:
+        """Delete the given blobs' chunks extracted as *file_language*, except the ids in *keep*.
 
         Called before re-inserting chunks when a blob must be
         re-extracted. Chunks are content-addressed and shared across
@@ -252,136 +238,148 @@ class WriteSession:
         """
         if not blob_shas:
             return
-        self._require_active()
-        self._cursor.execute(
-            _DELETE_CHUNKS_FOR_BLOBS_SQL,
-            {"blob_shas": list(blob_shas), "file_language": file_language},
-        )
+        self._session.require_active()
+        with registered_views(
+            self._session.cursor,
+            _blob_shas=blob_shas,
+            _kept_ids=keep or set(),
+        ) as cur:
+            cur.execute(_DELETE_CHUNKS_FOR_BLOBS_SQL, {"file_language": file_language})
         self._chunks_modified = True
 
     def add_watched_refs(self, refs: list[str]) -> None:
         """Add *refs* to the repo's watch set (idempotent on the PK)."""
         if not refs:
             return
-        self._require_active()
-        self._cursor.execute(_ADD_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id, "refs": refs})
+        self._session.require_active()
+        with registered_views(self._session.cursor, _ref_names=refs) as cur:
+            cur.execute(_ADD_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id})
 
     def remove_watched_refs(self, refs: list[str]) -> None:
         """Remove *refs* from the repo's watch set."""
         if not refs:
             return
-        self._require_active()
-        self._cursor.execute(
-            _REMOVE_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id, "refs": refs}
-        )
-
-    def insert_snapshots(self, snapshots: list[FileSnapshot]) -> None:
-        """Batch insert snapshots."""
-        if not snapshots:
-            return
-        self._bulk_insert(
-            _UPSERT_SNAPSHOTS_SQL, staged_file_snapshots(snapshots, self._repo.repo_id)
-        )
+        self._session.require_active()
+        with registered_views(self._session.cursor, _ref_names=refs) as cur:
+            cur.execute(_REMOVE_WATCHED_REFS_SQL, {"repo_id": self._repo.repo_id})
 
     def replace_snapshots(self, snapshots: list[FileSnapshot], *, snapshot_sha: str) -> None:
         """Atomically replace all of the repo's snapshots at *snapshot_sha*."""
         self._flush_chunks()
-        self._require_active()
-        self._cursor.execute(
+        self._session.require_active()
+        self._session.cursor.execute(
             _DELETE_SNAPSHOTS_SQL, {"repo_id": self._repo.repo_id, "snapshot_sha": snapshot_sha}
         )
-        self.insert_snapshots(snapshots)
+        if snapshots:
+            self._bulk_insert(
+                _UPSERT_SNAPSHOTS_SQL, staged_file_snapshots(snapshots, self._repo.repo_id)
+            )
 
-    def insert_edges(self, edges: list[Edge], *, snapshot_sha: str) -> None:
-        """Batch insert edges of the repo's snapshot *snapshot_sha*."""
-        if not edges:
-            return
-        self._bulk_insert(_INSERT_EDGES_SQL, staged_edges(edges, at=self._repo.at(snapshot_sha)))
+    def snapshot(self, snapshot_sha: str) -> ProjectSnapshot:
+        """The session's repo at *snapshot_sha*."""
+        return ProjectSnapshot(self._repo.at(snapshot_sha))
 
-    def replace_edges(self, edges: list[Edge], *, snapshot_sha: str) -> None:
-        """Atomically replace all edges of the repo's snapshot *snapshot_sha*."""
-        self._require_active()
-        self._cursor.execute(
-            _DELETE_EDGES_SQL, {"repo_id": self._repo.repo_id, "snapshot_sha": snapshot_sha}
+    def snapshots_listing(
+        self, blobs: set[tuple[str, str]], *, repos: Sequence[Repo]
+    ) -> list[ProjectSnapshot]:
+        """The indexed snapshots of *repos* that list one of *blobs*, each a `(blob_sha, file_language)` extraction.
+
+        Any repo of the project, the session's included: these are the
+        snapshots whose chunks change when the blobs are extracted again.
+        """
+        if not blobs:
+            return []
+        self._session.require_active()
+        pairs = pl.DataFrame(sorted(blobs), schema=["blob_sha", "file_language"], orient="row")
+        with registered_views(self._session.cursor, _stg=pairs) as cur:
+            rows = cur.sql(SNAPSHOTS_LISTING_BLOBS_SQL).fetchall()
+        by_id = {repo.repo_id: repo for repo in repos}
+        return [
+            ProjectSnapshot(by_id[repo_id].at(sha)) for repo_id, sha in rows if repo_id in by_id
+        ]
+
+    def snapshot_files(self, *, at: ProjectSnapshot) -> dict[str, str]:
+        """Each file of the snapshot *at*, and the blob it holds."""
+        self._session.require_active()
+        rows = self._session.cursor.sql(
+            SNAPSHOT_FILES_SQL,
+            params={"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha},
+        ).fetchall()
+        return dict(rows)
+
+    def edge_chunks(self, *, at: ProjectSnapshot) -> dy.DataFrame[EdgeChunkRow]:
+        """Every located chunk of the snapshot *at*, as edge inference reads it.
+
+        Ordered by path and position, so a duplicated chunk appears once per
+        location and the first chunk of a file comes first.
+        """
+        self._session.require_active()
+        self._flush_chunks()
+        params = {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
+        return frame_of(self._session.cursor.sql(_EDGE_CHUNKS_SQL, params=params), EdgeChunkRow)
+
+    def replace_edges(self, edges: dy.DataFrame[InferredEdgeRow], *, at: ProjectSnapshot) -> None:
+        """Atomically replace all edges of the snapshot *at*."""
+        self._session.require_active()
+        self._session.cursor.execute(
+            _DELETE_EDGES_SQL, {"repo_id": at.repo.repo_id, "snapshot_sha": at.snapshot_sha}
         )
-        self.insert_edges(edges, snapshot_sha=snapshot_sha)
+        if not edges.is_empty():
+            self._bulk_insert(_INSERT_EDGES_SQL, staged_edges(edges, at=at))
 
-    def update_embeddings(
-        self,
-        ids: list[str],
-        embeddings: list[list[float]],
-        truncated: list[bool] | None = None,
-    ) -> None:
-        """Batch-update embedding vectors via a polars staging frame.
+    def update_embeddings(self, embeddings: dy.DataFrame[EmbeddingStagingRow]) -> None:
+        """Set each chunk's embedding and truncation flag from *embeddings*.
 
         Updates by chunk `id` globally — the embedding lives on the
         shared content-addressed chunk row.
         """
-        if not ids:
+        if embeddings.is_empty():
             return
-        self._require_active()
+        self._session.require_active()
         self._flush_chunks()
-        if truncated is None:
-            truncated = [False] * len(ids)
-        frame = staged_embeddings(ids, embeddings, truncated)
-        with registered_views(self._cursor, _emb_stg=frame) as cur:
+        with registered_views(self._session.cursor, _emb_stg=embeddings) as cur:
             cur.execute(_UPDATE_EMBEDDINGS_SQL)
 
     def mark_indexed(self, *, snapshot_sha: str) -> None:
         """Record the repo's snapshot *snapshot_sha* as fully indexed."""
-        self._require_active()
-        self._cursor.execute(
+        self._session.require_active()
+        self._session.cursor.execute(
             _MARK_INDEXED_SQL, {"repo_id": self._repo.repo_id, "snapshot_sha": snapshot_sha}
         )
 
     def drop_snapshot(self, *, snapshot_sha: str) -> GcCounts:
         """Remove all trace of the repo's snapshot *snapshot_sha*."""
-        self._require_active()
+        self._session.require_active()
         params = {"repo_id": self._repo.repo_id, "snapshot_sha": snapshot_sha}
-        commit_row = self._cursor.execute(_DROP_SNAPSHOT_SQL, params).fetchone()
-        snap_row = self._cursor.execute(_DELETE_SNAPSHOTS_SQL, params).fetchone()
-        edge_row = self._cursor.execute(_DELETE_EDGES_SQL, params).fetchone()
-        chunk_row = self._cursor.execute(_SWEEP_ORPHAN_CHUNKS_SQL).fetchone()
-        chunks_deleted = int(chunk_row[0]) if chunk_row else 0
+        commit_rows = self._session.cursor.execute(_DROP_SNAPSHOT_SQL, params).fetchall()
+        snap_rows = self._session.cursor.execute(_DELETE_SNAPSHOTS_SQL, params).fetchall()
+        edge_rows = self._session.cursor.execute(_DELETE_EDGES_SQL, params).fetchall()
+        chunk_rows = self._session.cursor.execute(_SWEEP_ORPHAN_CHUNKS_SQL).fetchall()
+        chunks_deleted = int(chunk_rows[0][0])
         if chunks_deleted > 0:
             self._chunks_modified = True
         return GcCounts(
-            snapshots=int(commit_row[0]) if commit_row else 0,
-            file_snapshots=int(snap_row[0]) if snap_row else 0,
-            edges=int(edge_row[0]) if edge_row else 0,
+            snapshots=int(commit_rows[0][0]),
+            file_snapshots=int(snap_rows[0][0]),
+            edges=int(edge_rows[0][0]),
             chunks=chunks_deleted,
         )
 
     def cleanup(self) -> GcCounts:
-        """Remove the session's repo's residue and what it leaves unclaimed.
+        """Remove what no snapshot claims: rows a snapshot's rebuild or drop leaves.
 
-        1. Delete file snapshots and edges of the repo's snapshots never
-           marked indexed: what a build that stopped part-way left.
-        2. Delete chunks no file snapshot in the project references.
-        3. Delete the repo's edges whose snapshot has no file snapshots.
+        1. Delete chunks no file snapshot in the project references.
+        2. Delete the repo's edges whose snapshot has no file snapshots.
 
         A build runs it once its snapshot is marked indexed.  Returns
         counts of rows removed.
         """
-        self._require_active()
-        snap_row = self._cursor.execute(
-            _SWEEP_ORPHAN_SNAPSHOTS_SQL, {"repo_id": self._repo.repo_id}
-        ).fetchone()
-        orphan_edge_row = self._cursor.execute(
-            _SWEEP_ORPHAN_EDGES_SQL, {"repo_id": self._repo.repo_id}
-        ).fetchone()
-        chunk_row = self._cursor.execute(_PRUNE_CHUNKS_SQL).fetchone()
-        stale_edge_row = self._cursor.execute(
+        self._session.require_active()
+        chunk_rows = self._session.cursor.execute(_PRUNE_CHUNKS_SQL).fetchall()
+        stale_edge_rows = self._session.cursor.execute(
             _PRUNE_EDGES_SQL, {"repo_id": self._repo.repo_id}
-        ).fetchone()
-        chunks_deleted = int(chunk_row[0]) if chunk_row else 0
+        ).fetchall()
+        chunks_deleted = int(chunk_rows[0][0])
         if chunks_deleted > 0:
             self._chunks_modified = True
-        return GcCounts(
-            file_snapshots=int(snap_row[0]) if snap_row else 0,
-            edges=(
-                (int(orphan_edge_row[0]) if orphan_edge_row else 0)
-                + (int(stale_edge_row[0]) if stale_edge_row else 0)
-            ),
-            chunks=chunks_deleted,
-        )
+        return GcCounts(edges=int(stale_edge_rows[0][0]), chunks=chunks_deleted)

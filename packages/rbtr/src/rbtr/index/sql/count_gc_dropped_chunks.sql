@@ -1,0 +1,41 @@
+-- sqlfluff:templater:placeholder:repo_id:1
+-- Count the chunks a GC drop set would free: those it references that no
+-- other indexed ref still references by (blob_sha, file_language).
+-- Read-only: it does not simulate the drop.
+--
+-- `candidates` are the chunks referenced by a snapshot in the drop set
+-- (`$repo_id`'s snapshots in `_drop_shas`).  A candidate is KEPT iff
+-- some snapshot OUTSIDE that set (another ref of this repo, or another
+-- checkout of its project) references the same (blob_sha,
+-- file_language) — including at a different path, since identical
+-- content at two paths is one chunk and dropping one path leaves the
+-- other reaching it.
+WITH candidates AS (
+  SELECT DISTINCT
+    c.id,
+    c.blob_sha,
+    c.file_language
+  FROM chunks AS c
+  INNER JOIN file_snapshots AS fs
+    ON
+      c.blob_sha = fs.blob_sha
+      AND c.file_language = fs.detected_language
+  WHERE
+    fs.repo_id = $repo_id
+    AND fs.snapshot_sha IN (SELECT d.value FROM _drop_shas AS d)
+),
+
+kept AS (
+  SELECT DISTINCT cand.id
+  FROM candidates AS cand
+  INNER JOIN file_snapshots AS keepfs
+    ON
+      cand.blob_sha = keepfs.blob_sha
+      AND cand.file_language = keepfs.detected_language
+  WHERE NOT (
+    keepfs.repo_id = $repo_id
+    AND keepfs.snapshot_sha IN (SELECT d.value FROM _drop_shas AS d)
+  )
+)
+
+SELECT (SELECT count(*) FROM candidates) - (SELECT count(*) FROM kept) AS n

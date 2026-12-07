@@ -31,11 +31,8 @@ def case_concept_query(
         [
             {
                 "slug": "test",
-                "file_path": "src/config.py",
-                "scope": "",
+                "id": "config",
                 "name": "load_config",
-                "line_start": 1,
-                "line_end": 1,
                 "symbol_kind": "function",
                 "language": "python",
                 "provenance": "docstring",
@@ -61,11 +58,8 @@ def case_identifier_query(
         [
             {
                 "slug": "test",
-                "file_path": "src/search.py",
-                "scope": "",
+                "id": "search",
                 "name": "fuse_scores",
-                "line_start": 10,
-                "line_end": 10,
                 "symbol_kind": "function",
                 "language": "python",
                 "provenance": "name",
@@ -87,11 +81,8 @@ def case_code_query(
         [
             {
                 "slug": "test",
-                "file_path": "src/store.py",
-                "scope": "",
+                "id": "store",
                 "name": "get_chunks",
-                "line_start": 20,
-                "line_end": 20,
                 "symbol_kind": "function",
                 "language": "python",
                 "provenance": "body",

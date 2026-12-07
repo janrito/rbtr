@@ -1,610 +1,476 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "config.ts",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "config.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "// Locale configuration for the greeter.",
     "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b0eec444d8e60c22"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "config.ts",
-    "kind": "variable",
     "name": "LOCALE",
+    "kind": "variable",
+    "file_path": "config.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "LOCALE = \"en\"",
     "line_start": 2,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "5f9edd7bad619288"
+    "line_end": 2
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "types.ts",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "orders.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "// Shared greeter types.",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "Saveable",
+    "kind": "class",
+    "file_path": "orders.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 3,
+    "line_end": 5
+  },
+  {
+    "name": "save",
+    "kind": "method",
+    "file_path": "orders.ts",
+    "scope": "Saveable",
+    "language": "typescript",
+    "line_start": 4,
+    "line_end": 4
+  },
+  {
+    "name": "Model",
+    "kind": "class",
+    "file_path": "orders.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 7,
+    "line_end": 15
+  },
+  {
+    "name": "save",
+    "kind": "method",
+    "file_path": "orders.ts",
+    "scope": "Model",
+    "language": "typescript",
+    "line_start": 8,
+    "line_end": 10
+  },
+  {
+    "name": "check",
+    "kind": "method",
+    "file_path": "orders.ts",
+    "scope": "Model",
+    "language": "typescript",
+    "line_start": 12,
+    "line_end": 14
+  },
+  {
+    "name": "Order",
+    "kind": "class",
+    "file_path": "orders.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 17,
+    "line_end": 21
+  },
+  {
+    "name": "save",
+    "kind": "method",
+    "file_path": "orders.ts",
+    "scope": "Order",
+    "language": "typescript",
+    "line_start": 18,
+    "line_end": 20
+  },
+  {
+    "name": "import { helper } from './b';",
+    "kind": "import",
+    "file_path": "src/a.ts",
+    "scope": "",
+    "language": "typescript",
     "line_start": 1,
     "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b0eec444d8e60c22"
+    "imports": [
+      {
+        "module": "./b",
+        "names": "helper",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "helper",
+            "local": "helper"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "types.ts",
-    "kind": "class",
-    "name": "Formatter",
+    "name": "helper",
+    "kind": "function",
+    "file_path": "src/b.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "type Formatter = (name: string) => string;",
-    "line_start": 2,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "2e0575e39be1d6e2"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "// Greeter — format greetings for named recipients.\n//\n// The TypeScript plugin extracts function declarations, arrow functions\n// bound to consts, classes, module variables, and imports, with\n// namespaces forming a scope. It also captures interfaces, enums, type\n// aliases, and abstract classes (all as classes), and class/interface\n// members as methods, including get/set accessors and abstract method\n// signatures.",
     "line_start": 1,
-    "line_end": 8,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f4410e2ed1c60de3"
+    "line_end": 3
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "import",
-    "name": "import { LOCALE } from \"./config\";",
+    "name": "",
+    "kind": "comment",
+    "file_path": "types.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "import { LOCALE } from \"./config\";",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "Formatter",
+    "kind": "class",
+    "file_path": "types.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 2,
+    "line_end": 2
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 1,
+    "line_end": 8
+  },
+  {
+    "name": "import { LOCALE } from \"./config\";",
+    "kind": "import",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
     "line_start": 10,
     "line_end": 10,
-    "metadata": {
-      "module": "config",
-      "names": "LOCALE",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "54ff9600b7fb43ce"
+    "imports": [
+      {
+        "module": "./config",
+        "names": "LOCALE",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "LOCALE",
+            "local": "LOCALE"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "import",
     "name": "import type { Formatter } from \"./types\";",
+    "kind": "import",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "import type { Formatter } from \"./types\";",
     "line_start": 11,
     "line_end": 11,
-    "metadata": {
-      "module": "types",
-      "names": "Formatter",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "41f2d22ae2e87ce4"
+    "imports": [
+      {
+        "module": "./types",
+        "names": "Formatter",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "Formatter",
+            "local": "Formatter"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "variable",
     "name": "DEFAULT_GREETING",
+    "kind": "variable",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "DEFAULT_GREETING: string = \"Hello\"",
     "line_start": 13,
-    "line_end": 13,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ff20304e43bdbfaa"
+    "line_end": 13
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "/** Tone of a greeting. */",
     "line_start": 15,
-    "line_end": 15,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f64407600d07d5d0"
+    "line_end": 15
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "class",
     "name": "Tone",
+    "kind": "class",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "enum Tone {\n  Formal,\n  Casual,\n}",
     "line_start": 16,
-    "line_end": 19,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8926ce2eefea6fdc"
+    "line_end": 19
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "variable",
     "name": "Formal",
-    "scope": "Tone",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "Formal",
-    "line_start": 17,
-    "line_end": 17,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ed03661cab8ecda0"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
     "kind": "variable",
-    "name": "Casual",
+    "file_path": "typescript.ts",
     "scope": "Tone",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "Casual",
+    "line_start": 17,
+    "line_end": 17
+  },
+  {
+    "name": "Casual",
+    "kind": "variable",
+    "file_path": "typescript.ts",
+    "scope": "Tone",
+    "language": "typescript",
     "line_start": 18,
-    "line_end": 18,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "61359ab45e8e5ea9"
+    "line_end": 18
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "/** A function that formats a greeting for a name. */",
     "line_start": 21,
-    "line_end": 21,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c8c5c45a50394706"
+    "line_end": 21
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "class",
     "name": "GreetingFn",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "type GreetingFn = (name: string) => string;",
-    "line_start": 22,
-    "line_end": 22,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "69b9646a1d8c1995"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "/** Format a greeting for a name. */",
-    "line_start": 24,
-    "line_end": 24,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "07ecb22e31eead78"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "function",
-    "name": "formatGreeting",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "function formatGreeting(name: string): string {\n  return `${DEFAULT_GREETING}, ${name} (${LOCALE})`;\n}",
-    "line_start": 25,
-    "line_end": 27,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f2b7b3c9f62d2f45"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "function",
-    "name": "cachedDefault",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "const cachedDefault = (): string => DEFAULT_GREETING;",
-    "line_start": 29,
-    "line_end": 29,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "7eef9204c8d20925"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "/** A greeting formatter contract. */",
-    "line_start": 31,
-    "line_end": 31,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "14b22aadb55ea7ac"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
     "kind": "class",
-    "name": "Greeting",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "interface Greeting {\n  text: string;\n  format: Formatter;\n  render(name: string): string;\n}",
-    "line_start": 32,
-    "line_end": 36,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d0e4a2c5140f9837"
+    "line_start": 22,
+    "line_end": 22
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "comment",
     "file_path": "typescript.ts",
-    "kind": "method",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 24,
+    "line_end": 24
+  },
+  {
+    "name": "formatGreeting",
+    "kind": "function",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 25,
+    "line_end": 27
+  },
+  {
+    "name": "cachedDefault",
+    "kind": "function",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 29,
+    "line_end": 29
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 31,
+    "line_end": 31
+  },
+  {
+    "name": "Greeting",
+    "kind": "class",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 32,
+    "line_end": 36
+  },
+  {
     "name": "render",
+    "kind": "method",
+    "file_path": "typescript.ts",
     "scope": "Greeting",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "render(name: string): string",
     "line_start": 35,
-    "line_end": 35,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d3d4f8403e85eb9c"
+    "line_end": 35
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "class",
     "name": "AbstractGreeter",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "/** Base greeter defining the prefix contract. */\nabstract class AbstractGreeter {\n  protected x: string = DEFAULT_GREETING;\n\n  abstract greet(name: string): string;\n\n  get prefix(): string {\n    return this.x;\n  }\n\n  set prefix(value: string) {\n    this.x = value;\n  }\n}",
-    "line_start": 38,
-    "line_end": 51,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "890fe4a27edf3d3c"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "method",
-    "name": "greet",
-    "scope": "AbstractGreeter",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "abstract greet(name: string): string",
-    "line_start": 42,
-    "line_end": 42,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "3b001730462bbae2"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "method",
-    "name": "prefix",
-    "scope": "AbstractGreeter",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "get prefix(): string {\n    return this.x;\n  }",
-    "line_start": 44,
-    "line_end": 46,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "81d338b5d444b69a"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "method",
-    "name": "prefix",
-    "scope": "AbstractGreeter",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "set prefix(value: string) {\n    this.x = value;\n  }",
-    "line_start": 48,
-    "line_end": 50,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "cef81622d6b2bc7f"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "/** Stateful greeter holding a prefix. */",
-    "line_start": 53,
-    "line_end": 53,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d644a19c79a741ec"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
     "kind": "class",
-    "name": "Greeter",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "class Greeter extends AbstractGreeter {\n  greet(name: string): string {\n    return `${this.x}, ${name}`;\n  }\n}",
-    "line_start": 54,
-    "line_end": 58,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "a87be9f79adf18c9"
+    "line_start": 38,
+    "line_end": 51
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "method",
     "name": "greet",
+    "kind": "method",
+    "file_path": "typescript.ts",
+    "scope": "AbstractGreeter",
+    "language": "typescript",
+    "line_start": 42,
+    "line_end": 42
+  },
+  {
+    "name": "prefix",
+    "kind": "method",
+    "file_path": "typescript.ts",
+    "scope": "AbstractGreeter",
+    "language": "typescript",
+    "line_start": 44,
+    "line_end": 46
+  },
+  {
+    "name": "prefix",
+    "kind": "method",
+    "file_path": "typescript.ts",
+    "scope": "AbstractGreeter",
+    "language": "typescript",
+    "line_start": 48,
+    "line_end": 50
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 53,
+    "line_end": 53
+  },
+  {
+    "name": "Greeter",
+    "kind": "class",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 54,
+    "line_end": 58
+  },
+  {
+    "name": "greet",
+    "kind": "method",
+    "file_path": "typescript.ts",
     "scope": "Greeter",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "greet(name: string): string {\n    return `${this.x}, ${name}`;\n  }",
     "line_start": 55,
-    "line_end": 57,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "7e513d6aa6306610"
+    "line_end": 57
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "class",
     "name": "util",
+    "kind": "class",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "namespace util {\n  export function trim(value: string): string {\n    return value.trim();\n  }\n}",
     "line_start": 60,
-    "line_end": 64,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "86b1469beecf8c96"
+    "line_end": 64
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "function",
     "name": "trim",
+    "kind": "function",
+    "file_path": "typescript.ts",
     "scope": "util",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "function trim(value: string): string {\n    return value.trim();\n  }",
     "line_start": 61,
-    "line_end": 63,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "bcab5fad63de22c9"
+    "line_end": 63
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "// Re-exported so a consumer reaches these without naming their file.",
     "line_start": 66,
-    "line_end": 66,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c74ac4631f65977e"
+    "line_end": 66
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "import",
     "name": "export { Locale } from \"./types\";",
+    "kind": "import",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "export { Locale } from \"./types\";",
     "line_start": 67,
     "line_end": 67,
-    "metadata": {
-      "module": "types",
-      "names": "",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "7086161a86e476e1"
+    "imports": [
+      {
+        "module": "./types",
+        "names": "Locale",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "Locale",
+            "local": "Locale"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "typescript.ts",
-    "kind": "import",
     "name": "export * from \"./config\";",
+    "kind": "import",
+    "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "export * from \"./config\";",
     "line_start": 68,
     "line_end": 68,
-    "metadata": {
-      "module": "config",
-      "names": "",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "fbf278e7135316e2"
+    "imports": [
+      {
+        "module": "./config",
+        "names": "*",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "vite.config.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "vite.config.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 2,
+    "line_end": 4
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "vite.config.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 6,
+    "line_end": 8
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "vite.config.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 10,
+    "line_end": 10
   }
 ]

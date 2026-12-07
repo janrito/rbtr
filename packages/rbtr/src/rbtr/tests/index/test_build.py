@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from collections.abc import Generator
 from dataclasses import replace
 from pathlib import Path
@@ -11,13 +12,24 @@ import pygit2
 import pytest
 from pytest_mock import MockerFixture
 
-from rbtr.domain.models import ChunkKind, EdgeKind, FileSnapshot, IndexResult
+from rbtr.domain.models import (
+    ChunkKind,
+    EdgeKind,
+    FileOutcome,
+    IndexResult,
+)
 from rbtr.errors import BuildStopped
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
 from rbtr.index.search import search
 from rbtr.languages.manager import get_manager
-from rbtr.languages.treesitter import _get_query
+from rbtr.languages.treesitter import compiled_query
+from rbtr_lang_c.plugin import c
+from rbtr_lang_cpp.plugin import cpp
+from rbtr_lang_markdown.plugin import markdown, markdown_inline
+from rbtr_lang_python.plugin import python
+
+from ..conftest import make_commit
 
 
 @pytest.fixture(scope="module")
@@ -32,11 +44,54 @@ def built_index(
     tmp = tmp_path_factory.mktemp("built")
     repo = pygit2.init_repository(str(tmp / "repo"), bare=False, initial_head="main")
     files = {
-        "src/models.py": b'"""Data models."""\n\nclass User:\n    pass\n\nclass Order:\n    pass\n',
-        "src/utils.py": b'"""Utility functions."""\n\ndef helper():\n    return 42\n\ndef format_name(name):\n    return name.strip()\n',
-        "src/main.py": b'"""Main module."""\n\nfrom src.models import User\nfrom src.utils import helper\n\ndef run():\n    u = User()\n    return helper()\n',
-        "tests/test_utils.py": b'"""Tests for utils."""\n\nfrom src.utils import helper, format_name\n\ndef test_helper():\n    assert helper() == 42\n\ndef test_format():\n    assert format_name("  hi  ") == "hi"\n',
-        "README.md": b"# My Project\n\nThis project uses `helper` and `User` for things.\n\n## Setup\n\nRun `format_name` to clean strings.\n",
+        "src/models.py": b'''\
+"""Data models."""
+
+class User:
+    pass
+
+class Order:
+    pass
+''',
+        "src/utils.py": b'''\
+"""Utility functions."""
+
+def helper():
+    return 42
+
+def format_name(name):
+    return name.strip()
+''',
+        "src/main.py": b'''\
+"""Main module."""
+
+from src.models import User
+from src.utils import helper
+
+def run():
+    u = User()
+    return helper()
+''',
+        "tests/test_utils.py": b'''\
+"""Tests for utils."""
+
+from src.utils import helper, format_name
+
+def test_helper():
+    assert helper() == 42
+
+def test_format():
+    assert format_name("  hi  ") == "hi"
+''',
+        "README.md": b"""\
+# My Project
+
+This project uses `helper` and `User` for things.
+
+## Setup
+
+Run `format_name` to clean strings.
+""",
     }
     repo_root = tmp / "repo"
     git_index = repo.index
@@ -101,21 +156,20 @@ def test_build_index_resolves_monorepo_absolute_import(
 ) -> None:
     """An absolute import across packages/*/src yields a retrievable edge.
 
-    Mirrors the path handle_find_refs walks: resolve the target chunk, then
+    Mirrors the path FindRefsHandler walks: resolve the target chunk, then
     query edges by target_id.
     """
     sha = str(monorepo_repo.head.target)
     build_index(monorepo_repo.workdir, sha, index)
     [repo] = index.repos()
-    widget = next(
-        c
-        for c in index.chunks(at=repo.at(sha))
-        if c.name == "Widget"
-        and c.kind == ChunkKind.CLASS
-        and c.file_path == "packages/core/src/core/models.py"
-    )
+    [widget_id] = index.chunks(
+        at=repo.at(sha),
+        file_path="packages/core/src/core/models.py",
+        kind=ChunkKind.CLASS,
+        name="Widget",
+    )["id"]
 
-    edges = index.edges(within=[repo.at(sha)], target_id=widget.id)
+    edges = index.edges(within=[repo.at(sha)], target_id=widget_id)
     assert EdgeKind.IMPORTS.value in edges["kind"].to_list(), (
         "absolute import across packages/*/src produced no inbound edge"
     )
@@ -170,7 +224,7 @@ def test_build_index_creates_snapshots(
     [repo] = index.repos()
     chunks = index.chunks(at=repo.at(sha))
     assert len(chunks) > 0
-    file_paths = {c.file_path for c in chunks}
+    file_paths = set(chunks["file_path"])
     assert "src/models.py" in file_paths
     assert "src/utils.py" in file_paths
 
@@ -181,7 +235,7 @@ def test_build_index_extracts_symbols(
     index, _result, sha = built_index
     [repo] = index.repos()
     chunks = index.chunks(at=repo.at(sha))
-    names = {c.name for c in chunks}
+    names = set(chunks["name"])
     assert "User" in names
     assert "Order" in names
     assert "helper" in names
@@ -205,7 +259,7 @@ def test_build_index_markdown_chunking(
     [repo] = index.repos()
     chunks = index.chunks(at=repo.at(sha), file_path="README.md")
     assert len(chunks) > 0
-    kinds = {c.kind for c in chunks}
+    kinds = set(chunks["kind"])
     assert ChunkKind.DOC_SECTION in kinds
 
 
@@ -264,8 +318,8 @@ def test_build_dedups_across_linked_worktrees(
     wt = build_index(linked_worktree.workdir, snapshot_sha, index)
 
     repo1, repo2 = index.repos()
-    ids_1 = sorted(c.id for c in index.chunks(at=repo1.at(snapshot_sha)))
-    ids_2 = sorted(c.id for c in index.chunks(at=repo2.at(snapshot_sha)))
+    ids_1 = sorted(index.chunks(at=repo1.at(snapshot_sha))["id"])
+    ids_2 = sorted(index.chunks(at=repo2.at(snapshot_sha))["id"])
     assert ids_1
     assert ids_1 == ids_2
 
@@ -281,6 +335,19 @@ def test_build_dedups_across_linked_worktrees(
     assert edges_1 == edges_2
 
 
+def test_identical_blobs_in_separate_projects_are_extracted(
+    git_repo: pygit2.Repository, snapshot_sha: str, tmp_path: Path, index: Index
+) -> None:
+    """A clone extracts its own chunks even when another project holds the same bytes."""
+    original = build_index(git_repo.workdir, snapshot_sha, index)
+    clone = pygit2.clone_repository(git_repo.path, str(tmp_path / "clone"))
+
+    result = build_index(clone.workdir, snapshot_sha, index)
+
+    assert original.stats.parsed_files > 0
+    assert result.stats.parsed_files == original.stats.parsed_files
+
+
 @pytest.fixture
 def divergent_sha(linked_worktree: pygit2.Repository) -> str:
     """Advance the linked worktree by one commit editing `src/utils.py`.
@@ -292,7 +359,12 @@ def divergent_sha(linked_worktree: pygit2.Repository) -> str:
     `linked_worktree` fixture.
     """
     utils = Path(linked_worktree.workdir) / "src" / "utils.py"
-    utils.write_bytes(b'"""Utility functions."""\n\ndef helper():\n    return 99\n')
+    utils.write_bytes(b'''\
+"""Utility functions."""
+
+def helper():
+    return 99
+''')
     linked_worktree.index.add("src/utils.py")
     linked_worktree.index.write()
     tree_oid = linked_worktree.index.write_tree()
@@ -323,18 +395,14 @@ def test_build_dedups_shared_files_across_divergent_worktrees(
 
     # Unchanged file: same chunk ids in both checkouts (deduped).
     repo1, repo2 = index.repos()
-    models_1 = sorted(
-        c.id for c in index.chunks(at=repo1.at(snapshot_sha), file_path="src/models.py")
-    )
-    models_2 = sorted(
-        c.id for c in index.chunks(at=repo2.at(divergent_sha), file_path="src/models.py")
-    )
+    models_1 = sorted(index.chunks(at=repo1.at(snapshot_sha), file_path="src/models.py")["id"])
+    models_2 = sorted(index.chunks(at=repo2.at(divergent_sha), file_path="src/models.py")["id"])
     assert models_1
     assert models_1 == models_2
 
     # Diverged file: disjoint chunk sets, neither repo sees the other's.
-    utils_1 = {c.id for c in index.chunks(at=repo1.at(snapshot_sha), file_path="src/utils.py")}
-    utils_2 = {c.id for c in index.chunks(at=repo2.at(divergent_sha), file_path="src/utils.py")}
+    utils_1 = set(index.chunks(at=repo1.at(snapshot_sha), file_path="src/utils.py")["id"])
+    utils_2 = set(index.chunks(at=repo2.at(divergent_sha), file_path="src/utils.py")["id"])
     assert utils_1
     assert utils_2
     assert utils_1.isdisjoint(utils_2)
@@ -366,7 +434,7 @@ def test_build_index_replaces_snapshots_for_same_ref(
     # First index pass includes src/main.py.
     build_index(git_repo.workdir, "review-head", index)
     [repo] = index.repos()
-    before_paths = {c.file_path for c in index.chunks(at=repo.at("review-head"))}
+    before_paths = set(index.chunks(at=repo.at("review-head"))["file_path"])
     assert "src/main.py" in before_paths
 
     # Delete src/main.py and commit on the same ref name.
@@ -383,7 +451,7 @@ def test_build_index_replaces_snapshots_for_same_ref(
 
     # Second pass at the same ref should not leak deleted-file chunks.
     build_index(git_repo.workdir, "review-head", index)
-    after_paths = {c.file_path for c in index.chunks(at=repo.at("review-head"))}
+    after_paths = set(index.chunks(at=repo.at("review-head"))["file_path"])
     assert "src/main.py" not in after_paths
     assert "src/utils.py" in after_paths
 
@@ -391,16 +459,16 @@ def test_build_index_replaces_snapshots_for_same_ref(
 def test_build_index_metadata_round_trip(
     git_repo: pygit2.Repository, index: Index, snapshot_sha: str
 ) -> None:
-    """Import metadata should survive store round-trip."""
+    """The imports chunks make survive a store round-trip."""
     build_index(git_repo.workdir, snapshot_sha, index)
 
     [repo] = index.repos()
     chunks = index.chunks(at=repo.at(snapshot_sha), file_path="src/main.py")
-    imports = [c for c in chunks if c.kind == ChunkKind.IMPORT]
+    imports = [imp for meta in chunks["metadata"].to_list() for imp in meta["imports"]]
     assert len(imports) > 0
 
     # At least one import should have structural metadata.
-    has_metadata = any(c.metadata.module or c.metadata.names for c in imports)
+    has_metadata = any(meta["module"] or meta["names"] for meta in imports)
     assert has_metadata
 
 
@@ -412,29 +480,6 @@ def test_build_index_marks_commit_indexed(
     assert index.has_indexed(at=repo.at(snapshot_sha)) is False
     build_index(git_repo.workdir, snapshot_sha, index)
     assert index.has_indexed(at=repo.at(snapshot_sha)) is True
-
-
-def test_build_index_sweeps_residue_from_crashed_builds(
-    git_repo: pygit2.Repository, repo_path: str, index: Index, snapshot_sha: str
-) -> None:
-    """A successful build cleans up dangling snapshots/edges from prior crashes."""
-    # Simulate residue: a snapshot for a commit that never finished.
-    repo = index.register(repo_path)
-    with index.session(repo) as ws:
-        ws.insert_snapshots(
-            [
-                FileSnapshot(
-                    snapshot_sha="crashed_sha", file_path="leftover.py", blob_sha="leftover_blob"
-                )
-            ],
-        )
-    assert index.has_indexed(at=repo.at("crashed_sha")) is False
-
-    build_index(git_repo.workdir, snapshot_sha, index)
-
-    # The legit commit is indexed; the crashed residue is gone.
-    assert index.has_indexed(at=repo.at(snapshot_sha)) is True
-    assert index.chunks(at=repo.at("crashed_sha")) == []
 
 
 def test_a_stopped_build_leaves_its_snapshot_for_the_next_build(
@@ -450,7 +495,7 @@ def test_a_stopped_build_leaves_its_snapshot_for_the_next_build(
     [repo] = index.repos()
     at = repo.at(snapshot_sha)
     assert not index.has_indexed(at=at)
-    assert index.chunks(at=at) == []
+    assert index.chunks(at=at).is_empty()
 
     build_index(git_repo.workdir, snapshot_sha, index)
 
@@ -458,71 +503,6 @@ def test_a_stopped_build_leaves_its_snapshot_for_the_next_build(
     build_index(git_repo.workdir, snapshot_sha, uninterrupted)
     assert index.has_indexed(at=at)
     assert len(index.chunks(at=at)) == len(uninterrupted.chunks(at=at))
-
-
-@pytest.mark.parametrize("built_before", [True, False], ids=["later_build", "first_build"])
-def test_a_build_that_failed_after_extracting_is_rebuilt_in_full(
-    git_repo: pygit2.Repository,
-    index: Index,
-    two_commits: tuple[str, str],
-    mocker: MockerFixture,
-    built_before: bool,
-) -> None:
-    """A build that dies after its chunks commit leaves them claimed only by
-    an unfinished snapshot.  The next build reuses them, replaces the
-    snapshot's rows and marks it indexed, whether or not the repo was
-    built before, and ends as a build that never failed."""
-    base_sha, head_sha = two_commits
-    shas = [base_sha, head_sha] if built_before else [head_sha]
-    for sha in shas[:-1]:
-        build_index(git_repo.workdir, sha, index)
-    crash = mocker.patch(
-        "rbtr.index.build._infer_and_store_edges", side_effect=RuntimeError("crash")
-    )
-    with pytest.raises(RuntimeError, match="crash"):
-        build_index(git_repo.workdir, head_sha, index)
-    mocker.stop(crash)
-
-    build_index(git_repo.workdir, head_sha, index)
-
-    uninterrupted = Index(writable=True)
-    for sha in shas:
-        build_index(git_repo.workdir, sha, uninterrupted)
-    [repo] = index.repos()
-    at = repo.at(head_sha)
-    assert {c.name for c in index.chunks(at=at)} == {c.name for c in uninterrupted.chunks(at=at)}
-
-
-def test_a_checkouts_failed_build_leaves_its_sibling_whole(
-    git_repo: pygit2.Repository,
-    linked_worktree: pygit2.Repository,
-    index: Index,
-    snapshot_sha: str,
-    mocker: MockerFixture,
-) -> None:
-    """A build's clean-up clears only its own repo's residue.  A sibling
-    checkout built meanwhile reuses the failed build's chunks and is whole;
-    the failed checkout is whole once it builds again."""
-    crash = mocker.patch(
-        "rbtr.index.build._infer_and_store_edges", side_effect=RuntimeError("crash")
-    )
-    with pytest.raises(RuntimeError, match="crash"):
-        build_index(git_repo.workdir, snapshot_sha, index)
-    mocker.stop(crash)
-
-    build_index(linked_worktree.workdir, snapshot_sha, index)
-    main, worktree = index.repos()
-    assert index.count_file_snapshots(at=main.at(snapshot_sha)) > 0, "the residue stays"
-    build_index(git_repo.workdir, snapshot_sha, index)
-
-    uninterrupted = Index(writable=True)
-    build_index(git_repo.workdir, snapshot_sha, uninterrupted)
-    [alone] = uninterrupted.repos()
-    expected = {c.name for c in uninterrupted.chunks(at=alone.at(snapshot_sha))}
-    for repo in (main, worktree):
-        assert index.has_indexed(at=repo.at(snapshot_sha))
-        assert {c.name for c in index.chunks(at=repo.at(snapshot_sha))} == expected
-    assert index.count_orphan_chunks() == 0
 
 
 def test_build_index_empty_repo(tmp_path: Path, index: Index) -> None:
@@ -546,7 +526,7 @@ def test_build_index_empty_repo(tmp_path: Path, index: Index) -> None:
 def test_query_cache_produces_identical_chunks(tmp_path: Path) -> None:
     """Cached tree-sitter queries must produce the same chunks as fresh ones.
 
-    `_get_query()` caches compiled `Query` objects per language.
+    `compiled_query()` caches compiled `Query` objects per language.
     This test creates many same-language files, builds twice (cold cache
     vs warm cache), and asserts identical extraction results.
     """
@@ -556,7 +536,10 @@ def test_query_cache_produces_identical_chunks(tmp_path: Path) -> None:
     for i in range(10):
         path = tmp_path / "cache_test" / f"mod_{i}.py"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"def unique_func_{i}():\n    return {i}\n")
+        path.write_text(f"""\
+def unique_func_{i}():
+    return {i}
+""")
 
     git_index = repo.index
     for i in range(10):
@@ -570,20 +553,20 @@ def test_query_cache_produces_identical_chunks(tmp_path: Path) -> None:
 
     # Clear the query cache to ensure a cold start.
 
-    _get_query.cache_clear()
+    compiled_query.cache_clear()
 
     index1 = Index(writable=True)
     index2 = Index(writable=True)
     try:
         build_index(repo.workdir, sha, index1)
         [cold] = index1.repos()
-        chunks1 = {c.name for c in index1.chunks(at=cold.at(sha))}
+        chunks1 = set(index1.chunks(at=cold.at(sha))["name"])
 
         # Second build — queries are now cached.
-        _get_query.cache_clear()
+        compiled_query.cache_clear()
         build_index(repo.workdir, sha, index2)
         [warm] = index2.repos()
-        chunks2 = {c.name for c in index2.chunks(at=warm.at(sha))}
+        chunks2 = set(index2.chunks(at=warm.at(sha))["name"])
 
         # All 10 functions must be present in both.
         for i in range(10):
@@ -631,7 +614,7 @@ line3
     [registered] = index.repos()
     chunks = index.chunks(at=registered.at(sha))
     assert len(chunks) > 0
-    assert all(c.kind == ChunkKind.RAW_CHUNK for c in chunks)
+    assert (chunks["kind"] == ChunkKind.RAW_CHUNK).all()
 
 
 def test_build_index_prose_txt_detected(tmp_path: Path, index: Index) -> None:
@@ -660,12 +643,12 @@ Initial release.
     [registered] = index.repos()
     chunks = index.chunks(at=registered.at(sha))
     assert len(chunks) > 0
-    assert any(c.language == "rst" for c in chunks)
-    assert any(c.kind == ChunkKind.DOC_SECTION for c in chunks)
+    assert (chunks["language"] == "rst").any()
+    assert (chunks["kind"] == ChunkKind.DOC_SECTION).any()
 
 
 def test_build_index_prose_blob_dedup(tmp_path: Path, index: Index) -> None:
-    """Prose-detected blobs are deduped on rebuild (blob_is_current prose fallback)."""
+    """Prose-detected blobs are deduped on rebuild (the blob check under the stored language)."""
     repo = pygit2.init_repository(str(tmp_path / "prose_dedup"), bare=False, initial_head="main")
 
     (tmp_path / "prose_dedup" / "README").write_text("""\
@@ -694,7 +677,11 @@ def test_build_index_serial_gated_reextraction(
     """Bumping `extraction_serial` forces re-extraction."""
     repo = pygit2.init_repository(str(tmp_path / "ver"), bare=False, initial_head="main")
 
-    (tmp_path / "ver" / "doc.md").write_text("# Hello\n\nWorld.\n")
+    (tmp_path / "ver" / "doc.md").write_text("""\
+# Hello
+
+World.
+""")
     git_index = repo.index
     git_index.add("doc.md")
     git_index.write()
@@ -711,8 +698,11 @@ def test_build_index_serial_gated_reextraction(
     orig_reg = mgr.get_registration("markdown")
     assert orig_reg is not None
     bumped = replace(orig_reg, extraction_serial=99)
+    registration = mgr.get_registration
     mocker.patch.object(
-        mgr, "get_registration", side_effect=lambda lid: bumped if lid == "markdown" else orig_reg
+        mgr,
+        "get_registration",
+        side_effect=lambda lid: bumped if lid == "markdown" else registration(lid),
     )
 
     r2 = build_index(repo.workdir, sha, index)
@@ -727,14 +717,16 @@ def multilang_repo(tmp_path: Path) -> pygit2.Repository:
     the orchestrator's per-language serial-map gating using only default
     plugins — no optional plugin required.
     """
-    content = (
-        "# API\n\n"
-        "The handler entry point:\n\n"
-        "```python\n"
-        "def handle(request):\n"
-        "    return 200\n"
-        "```\n"
-    )
+    content = """\
+# API
+
+The handler entry point:
+
+```python
+def handle(request):
+    return 200
+```
+"""
     repo = pygit2.init_repository(str(tmp_path / "docs"), bare=False, initial_head="main")
     (tmp_path / "docs" / "api.md").write_text(content)
     git_index = repo.index
@@ -786,11 +778,110 @@ def test_build_index_reextracts_on_contributor_bump(
     assert rebuild.stats.parsed_files >= 1
 
 
+def test_a_file_whose_language_is_no_longer_installed_is_extracted_again(
+    fake_repo: str, index: Index
+) -> None:
+    """A Python file built while Python was installed is extracted again, as plaintext, once it is not.
+
+    Its stored language names no installed plugin, so the file is read as
+    no language claims it, and the blob has no current extraction so read.
+    """
+    repo = pygit2.Repository(fake_repo)
+    sha = str(
+        make_commit(
+            repo,
+            {
+                "a.py": b"""\
+def f():
+    pass
+"""
+            },
+            parents=[repo.head.peel(pygit2.Commit).id],
+        )
+    )
+    with get_manager().limited_to(python):
+        build_index(fake_repo, sha, index)
+    with get_manager().limited_to():
+        rebuild = build_index(fake_repo, sha, index)
+
+    assert rebuild.stats.outcomes == Counter({FileOutcome.PARSED: 1})
+    chunks = index.chunks(at=index.repo(fake_repo).at(sha))
+    assert chunks.select("kind", "file_language").rows() == [("raw_chunk", "plaintext")]
+
+
+def test_a_header_stored_as_c_is_read_as_cpp_once_cpp_claims_it(
+    fake_repo: str, index: Index
+) -> None:
+    """A `.h` built while only C claimed it is read again by its content once C++ claims it too."""
+    repo = pygit2.Repository(fake_repo)
+    sha = str(
+        make_commit(
+            repo,
+            {
+                "store.h": b"""\
+class Store {
+ public:
+  int load() { return 1; }
+};
+"""
+            },
+            parents=[repo.head.peel(pygit2.Commit).id],
+        )
+    )
+    with get_manager().limited_to(c):
+        build_index(fake_repo, sha, index)
+    with get_manager().limited_to(c, cpp):
+        build_index(fake_repo, sha, index)
+
+    chunks = index.chunks(at=index.repo(fake_repo).at(sha))
+    assert set(chunks["file_language"]) == {"cpp"}
+
+
+def test_a_plaintext_file_is_reused_on_rebuild(fake_repo: str, index: Index) -> None:
+    """A file no language reads keeps its plaintext extraction across builds."""
+    repo = pygit2.Repository(fake_repo)
+    sha = str(
+        make_commit(
+            repo,
+            {"NOTES": b"Remember the milk.\n"},
+            parents=[repo.head.peel(pygit2.Commit).id],
+        )
+    )
+    build_index(fake_repo, sha, index)
+    rebuild = build_index(fake_repo, sha, index)
+
+    assert rebuild.stats.outcomes == Counter({FileOutcome.SKIPPED_CURRENT: 1})
+
+
+def test_bumping_one_reading_of_shared_bytes_extracts_only_that_reading(
+    fake_repo: str, index: Index
+) -> None:
+    """The same bytes read as Python and as Markdown are two extractions, each current on its own.
+
+    Raising Markdown's serial re-extracts the Markdown file; the Python
+    file, the same blob, stays current.
+    """
+    repo = pygit2.Repository(fake_repo)
+    text = b"x = 1\n"
+    sha = str(
+        make_commit(repo, {"a.py": text, "a.md": text}, parents=[repo.head.peel(pygit2.Commit).id])
+    )
+    with get_manager().limited_to(python, markdown, markdown_inline):
+        build_index(fake_repo, sha, index)
+    bumped = replace(markdown, extraction_serial=markdown.extraction_serial + 1)
+    with get_manager().limited_to(python, bumped, markdown_inline):
+        rebuild = build_index(fake_repo, sha, index)
+
+    assert rebuild.stats.outcomes == Counter(
+        {FileOutcome.PARSED: 1, FileOutcome.SKIPPED_CURRENT: 1}
+    )
+
+
 def test_build_index_dedups_empty_file(tmp_path: Path, index: Index) -> None:
     """An empty file is skipped on rebuild, not re-parsed every time.
 
     An empty `__init__.py` produces no definition chunks; the host-presence
-    chunk records its language so `blob_is_current` hits on the second build.
+    chunk records its language so `current_blobs` finds it on the second build.
     """
     repo = pygit2.init_repository(str(tmp_path / "empty"), bare=False, initial_head="main")
     (tmp_path / "empty" / "pkg").mkdir(parents=True)
@@ -841,7 +932,7 @@ def test_empty_files_of_two_languages_each_keep_a_presence_chunk(
     build_index(repo.workdir, shas[1], index, base_sha=shas[0])
 
     [registered] = index.repos()
-    paths = {c.file_path for c in index.chunks(at=registered.at(shas[1]))}
+    paths = set(index.chunks(at=registered.at(shas[1]))["file_path"])
     assert paths == {"pkg/__init__.py", "web/blank.html"}
 
 
@@ -870,11 +961,11 @@ def test_build_index_chunk_ids_stable(
     """Build twice, compare chunk ID sets — no phantom inserts or deletes."""
     build_index(git_repo.workdir, snapshot_sha, index)
     [repo] = index.repos()
-    ids_1 = {c.id for c in index.chunks(at=repo.at(snapshot_sha))}
+    ids_1 = set(index.chunks(at=repo.at(snapshot_sha))["id"])
     assert len(ids_1) > 0
 
     build_index(git_repo.workdir, snapshot_sha, index)
-    ids_2 = {c.id for c in index.chunks(at=repo.at(snapshot_sha))}
+    ids_2 = set(index.chunks(at=repo.at(snapshot_sha))["id"])
 
     assert ids_1 == ids_2
 
@@ -888,11 +979,13 @@ def test_unparseable_file_is_still_navigable(
     without a chunk the file is listed as indexed yet cannot be reached
     by any read — and the next build re-parses and re-fails it.
     """
-    mocker.patch("rbtr.index.build.extract_file", side_effect=RuntimeError("no parser today"))
+    mocker.patch(
+        "rbtr.languages.extract.extract_batch", side_effect=RuntimeError("no parser today")
+    )
 
     result = build_index(git_repo.workdir, snapshot_sha, index)
 
     assert result.errors, "extraction failure must be reported"
     [repo] = index.repos()
     chunks = index.chunks(at=repo.at(snapshot_sha), file_path="src/utils.py")
-    assert [c.kind for c in chunks] == [ChunkKind.RAW_CHUNK]
+    assert chunks["kind"].to_list() == [ChunkKind.RAW_CHUNK]

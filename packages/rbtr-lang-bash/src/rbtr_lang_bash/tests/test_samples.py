@@ -1,4 +1,4 @@
-"""Bash sample extraction: the `samples/bash/` project through the real pipeline.
+"""Bash sample extraction: the `samples/bash/` project, built as rbtr builds a repository and read as an agent reads it.
 
 The snapshots are the golden record of what bash extraction produces;
 regenerate with `pytest --snapshot-update` after an intended change.
@@ -11,72 +11,26 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pytest
-from tree_sitter import Parser
-
-from rbtr.domain.models import Chunk, ChunkKind, Edge
-from rbtr.git import FileEntry
-from rbtr.languages.edges import build_resolution_map, infer_import_edges
-from rbtr.languages.extract import extract_file
-from rbtr.languages.manager import get_manager
-from rbtr.testing import render_edges
+from rbtr.testing import Indexed
+from rbtr.testing.assertions import assert_reached
+from rbtr.testing.reads import outline
 
 if TYPE_CHECKING:
     from syrupy.assertion import SnapshotAssertion
 
 
-@pytest.fixture
-def project() -> list[tuple[str, str]]:
-    """The `(relative path, text)` files of the `samples/bash/` project."""
-    root = Path(__file__).parent / "samples" / "bash"
-    return [
-        (str(p.relative_to(root)), p.read_text()) for p in sorted(root.rglob("*")) if p.is_file()
-    ]
+def test_extraction_matches_snapshot(indexed: Indexed, snapshot_json: SnapshotAssertion) -> None:
+    with indexed(Path(__file__).parent / "samples" / "bash") as build:
+        symbols = outline(build)
+    assert symbols == snapshot_json
 
 
-@pytest.fixture
-def chunks(project: list[tuple[str, str]]) -> list[Chunk]:
-    """Chunks from every project file, each via the real `extract_file`."""
-    manager = get_manager()
-    out: list[Chunk] = []
-    for path, text in project:
-        lang = manager.detect_language(path) or "bash"
-        out.extend(extract_file(FileEntry(path, "sha1", text.encode()), lang))
-    return out
-
-
-@pytest.fixture
-def edges(project: list[tuple[str, str]], chunks: list[Chunk]) -> list[Edge]:
-    """Import edges inferred across the project's files."""
-    manager = get_manager()
-    return infer_import_edges(chunks, {p for p, _ in project}, build_resolution_map(manager))
-
-
-def test_emits_expected_kinds(chunks: list[Chunk]) -> None:
-    """The sample exercises bash's function, variable, and import chunks."""
-    kinds = {c.kind for c in chunks}
-    assert {
-        ChunkKind.FUNCTION,
-        ChunkKind.VARIABLE,
-        ChunkKind.IMPORT,
-        ChunkKind.COMMENT,
-    } <= kinds
-
-
-def test_parses_cleanly(project: list[tuple[str, str]]) -> None:
-    """Every project file is valid source — no tree-sitter ERROR/MISSING nodes."""
-    manager = get_manager()
-    for path, text in project:
-        grammar = manager.grammar(manager.detect_language(path) or "bash")
-        assert grammar is not None
-        assert not Parser(grammar).parse(text.encode()).root_node.has_error, path
-
-
-def test_extraction_matches_snapshot(chunks: list[Chunk], snapshot_json: SnapshotAssertion) -> None:
-    assert chunks == snapshot_json
-
-
-def test_edges_match_snapshot(
-    chunks: list[Chunk], edges: list[Edge], snapshot_json: SnapshotAssertion
-) -> None:
-    assert render_edges(edges, chunks) == snapshot_json
+def test_every_edge_reaches_what_it_names(indexed: Indexed) -> None:
+    """Each target the sample's edges reach is reached by exactly the chunks named, by any edge."""
+    reached = {
+        ("bin/b.sh", "helper"): {("bin/a.sh", "source ./b.sh", "imports")},
+        ("lib/colours.sh", "RED"): {("bash.sh", "source ./lib/colours.sh", "imports")},
+        ("lib/colours.sh", "RESET"): {("bash.sh", "source ./lib/colours.sh", "imports")},
+    }
+    with indexed(Path(__file__).parent / "samples" / "bash") as build:
+        assert_reached(build, reached)

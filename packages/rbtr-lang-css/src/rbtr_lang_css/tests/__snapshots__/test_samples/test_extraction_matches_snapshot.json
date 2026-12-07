@@ -1,382 +1,214 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
+    "name": "",
     "kind": "comment",
-    "name": "",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "/* Greeter styles.\n *\n * The CSS plugin extracts rule sets, @media, @charset, and @keyframes\n * as doc sections, and @import statements as imports. */",
     "line_start": 1,
-    "line_end": 4,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9a0889317229f181"
+    "line_end": 4
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "config_key",
     "name": "",
+    "kind": "config_key",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "@charset \"UTF-8\";",
     "line_start": 6,
-    "line_end": 6,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "201b42fa975466e2"
+    "line_end": 6
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "import",
     "name": "@import url(\"reset.css\");",
+    "kind": "import",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "@import url(\"reset.css\");",
     "line_start": 8,
     "line_end": 8,
-    "metadata": {
-      "module": "reset.css",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "cbf97254020d81bd"
+    "imports": [
+      {
+        "module": "reset.css",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "import",
     "name": "@import \"theme.css\";",
+    "kind": "import",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "@import \"theme.css\";",
     "line_start": 9,
     "line_end": 9,
-    "metadata": {
-      "module": "theme.css",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "832cecbb8b3403fe"
+    "imports": [
+      {
+        "module": "theme.css",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "class",
     "name": ":root",
+    "kind": "class",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": ":root {\n  --greeting-color: #333;\n}",
     "line_start": 11,
-    "line_end": 13,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "e62985770721d590"
+    "line_end": 13
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "variable",
     "name": "--greeting-color",
+    "kind": "variable",
+    "file_path": "css.css",
     "scope": ":root",
     "language": "css",
-    "file_language": "css",
-    "content": "--greeting-color: #333;",
     "line_start": 12,
-    "line_end": 12,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b90cc82662414f51"
+    "line_end": 12
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "class",
     "name": ".greeter",
+    "kind": "class",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": ".greeter {\n  color: var(--greeting-color);\n  font-weight: bold;\n  .greeting-label {\n    text-transform: uppercase;\n  }\n}",
     "line_start": 15,
-    "line_end": 21,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "0e53178978ed3263"
+    "line_end": 21
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "class",
     "name": ".greeting-label",
+    "kind": "class",
+    "file_path": "css.css",
     "scope": ".greeter",
     "language": "css",
-    "file_language": "css",
-    "content": ".greeting-label {\n    text-transform: uppercase;\n  }",
     "line_start": 18,
-    "line_end": 20,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "32e37f98d1abb442"
+    "line_end": 20
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "class",
     "name": "",
+    "kind": "class",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "@media (max-width: 600px) {\n  .greeter {\n    font-size: 14px;\n  }\n}",
     "line_start": 23,
-    "line_end": 27,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "139fd08b20e2104e"
+    "line_end": 27
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
-    "kind": "class",
     "name": ".greeter",
-    "scope": "",
-    "language": "css",
-    "file_language": "css",
-    "content": ".greeter {\n    font-size: 14px;\n  }",
-    "line_start": 24,
-    "line_end": 26,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "bc40befb59eb6693"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "css.css",
     "kind": "class",
-    "name": "greeting-fade",
+    "file_path": "css.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "@keyframes greeting-fade {\n  from {\n    opacity: 0;\n  }\n  to {\n    opacity: 1;\n  }\n}",
-    "line_start": 29,
-    "line_end": 36,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ac5a0c0be7138359"
+    "line_start": 24,
+    "line_end": 26
   },
   {
-    "blob_sha": "sha1",
+    "name": "greeting-fade",
+    "kind": "class",
     "file_path": "css.css",
-    "kind": "import",
-    "name": "@import \"partials/dark.css\";",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "@import \"partials/dark.css\";",
+    "line_start": 29,
+    "line_end": 36
+  },
+  {
+    "name": "@import \"partials/dark.css\";",
+    "kind": "import",
+    "file_path": "css.css",
+    "scope": "",
+    "language": "css",
     "line_start": 38,
     "line_end": 38,
-    "metadata": {
-      "module": "partials/dark.css",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8b2906e0d46c28e6"
+    "imports": [
+      {
+        "module": "partials/dark.css",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "partials/dark.css",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "partials/dark.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "/* Imported by css.css. Imports its own sibling by bare name, which only\n   resolves relative to this directory. */",
     "line_start": 1,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "30e3b78720e6932b"
+    "line_end": 2
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "partials/dark.css",
-    "kind": "import",
     "name": "@import \"palette.css\";",
-    "scope": "",
-    "language": "css",
-    "file_language": "css",
-    "content": "@import \"palette.css\";",
-    "line_start": 3,
-    "line_end": 3,
-    "metadata": {
-      "module": "palette.css",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "11011a8ec682e572"
-  },
-  {
-    "blob_sha": "sha1",
+    "kind": "import",
     "file_path": "partials/dark.css",
-    "kind": "class",
-    "name": ".greeting--dark",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": ".greeting--dark {\n  color: var(--ink);\n}",
-    "line_start": 5,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "7beceb826171befc"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "partials/palette.css",
-    "kind": "class",
-    "name": ":root",
-    "scope": "",
-    "language": "css",
-    "file_language": "css",
-    "content": "/* Imported by partials/dark.css as a bare sibling. */\n:root {\n  --ink: #eeeeee;\n}",
-    "line_start": 1,
-    "line_end": 4,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "acdf532d0945bb9d"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "partials/palette.css",
-    "kind": "variable",
-    "name": "--ink",
-    "scope": ":root",
-    "language": "css",
-    "file_language": "css",
-    "content": "--ink: #eeeeee;",
     "line_start": 3,
     "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ec54218724ce0cb6"
+    "imports": [
+      {
+        "module": "palette.css",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "reset.css",
+    "name": ".greeting--dark",
     "kind": "class",
-    "name": "*",
+    "file_path": "partials/dark.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": "* {\n  margin: 0;\n}",
-    "line_start": 1,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f3d13f9312e11df2"
+    "line_start": 5,
+    "line_end": 7
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "theme.css",
-    "kind": "class",
     "name": ":root",
+    "kind": "class",
+    "file_path": "partials/palette.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": ":root {\n  --greeting-color: #333;\n}",
     "line_start": 1,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "53ac44be42ab8233"
+    "line_end": 4
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "theme.css",
+    "name": "--ink",
     "kind": "variable",
-    "name": "--greeting-color",
+    "file_path": "partials/palette.css",
     "scope": ":root",
     "language": "css",
-    "file_language": "css",
-    "content": "--greeting-color: #333;",
+    "line_start": 3,
+    "line_end": 3
+  },
+  {
+    "name": "*",
+    "kind": "class",
+    "file_path": "reset.css",
+    "scope": "",
+    "language": "css",
+    "line_start": 1,
+    "line_end": 3
+  },
+  {
+    "name": ":root",
+    "kind": "class",
+    "file_path": "theme.css",
+    "scope": "",
+    "language": "css",
+    "line_start": 1,
+    "line_end": 3
+  },
+  {
+    "name": "--greeting-color",
+    "kind": "variable",
+    "file_path": "theme.css",
+    "scope": ":root",
+    "language": "css",
     "line_start": 2,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "dfc190708e8af07c"
+    "line_end": 2
   }
 ]

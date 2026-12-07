@@ -16,8 +16,14 @@ SELECT
   c.content,
   c.line_start,
   c.line_end,
+  c.start_byte,
+  c.end_byte,
   c.metadata,
-  c.embedding IS NOT NULL AS has_embedding
+  CASE
+    WHEN c.embedding IS NULL THEN 'none'
+    WHEN c.embedding_truncated THEN 'truncated'
+    ELSE 'full'
+  END AS embedding_state
 FROM chunks AS c
 INNER JOIN file_snapshots AS fs
   ON
@@ -29,4 +35,4 @@ WHERE
   AND ($file_path IS NULL OR fs.file_path = $file_path)
   AND ($kind IS NULL OR c.kind = $kind)
   AND ($name IS NULL OR c.name = $name)
-ORDER BY fs.file_path, c.line_start
+ORDER BY fs.file_path, c.line_start, c.line_end, c.kind, c.name, c.id

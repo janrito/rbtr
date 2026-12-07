@@ -14,13 +14,14 @@ from __future__ import annotations
 import os
 from enum import StrEnum
 from pathlib import PurePath
-from typing import Annotated, Any, Literal, Protocol, runtime_checkable
+from typing import Annotated, Literal, Protocol, runtime_checkable
 
 from pydantic import (
     AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
     JsonValue,
     StringConstraints,
@@ -33,6 +34,7 @@ from pydantic_core import from_json
 
 from rbtr.config import WeightTriple, config
 from rbtr.daemon.dto import (
+    OpinionOut,
     PluginInfo,
     RefOut,
     ResolvedRef,
@@ -43,13 +45,22 @@ from rbtr.daemon.dto import (
 from rbtr.daemon.status import DaemonStatusReport
 from rbtr.domain.models import (
     ChangeKind,
+    ChunkKind,
     EveryRepoGcMode,
     GcMode,
     IndexStats,
     QueryKind,
     RefsByRepo,
+    Work,
+)
+from rbtr.domain.opinion import (
+    Example,
+    OpinionState,
+    Origin,
+    Statement,
 )
 from rbtr.index.progress import EmbedOutcome
+from rbtr.languages.manager import get_manager
 
 
 class ErrorCode(StrEnum):
@@ -76,7 +87,7 @@ class HasRepoPath(Protocol):
     repo_path: str
 
 
-def _decode_json_array(text: str) -> Any:
+def _decode_json_array(text: str) -> JsonValue:
     """Return *text* JSON-decoded if it is a JSON array, else *text* itself.
 
     Uses pydantic-core's JSON parser (the same one pydantic uses for
@@ -86,12 +97,13 @@ def _decode_json_array(text: str) -> Any:
     if not text.strip().startswith("["):
         return text
     try:
-        return from_json(text)
+        decoded: JsonValue = from_json(text)
     except ValueError:
         return text
+    return decoded
 
 
-def _unwrap_json_list(value: Any) -> Any:
+def _unwrap_json_list(value: JsonValue) -> JsonValue:
     """Decode a list argument delivered as a JSON-encoded string.
 
     Some tool-call providers send a `list[str]` argument as a JSON
@@ -113,17 +125,18 @@ def _unwrap_json_list(value: Any) -> Any:
 
 # A list-of-strings request field that tolerates a JSON-encoded-string
 # delivery (see `_unwrap_json_list`).
-OptStrList = Annotated[list[str] | None, BeforeValidator(_unwrap_json_list)]
+type OptStrList = Annotated[list[str] | None, BeforeValidator(_unwrap_json_list)]
 
 # A git ref is a single non-empty token with no whitespace (git's
 # ref-format rules forbid it); full syntax is checked by git when the
 # ref is resolved. Applied per element so a list of refs is validated
 # item-by-item, while still tolerating the JSON-encoded-string delivery.
-Ref = Annotated[str, StringConstraints(pattern=r"^\S+$")]
-RefList = Annotated[list[Ref], BeforeValidator(_unwrap_json_list)]
+type Ref = Annotated[str, StringConstraints(pattern=r"^\S+$")]
+type RefList = Annotated[list[Ref], BeforeValidator(_unwrap_json_list)]
+type NonEmptyRefList = Annotated[list[Ref], BeforeValidator(_unwrap_json_list), Field(min_length=1)]
 
 
-def _repo_relative(path: str, info: ValidationInfo) -> str:
+def _repo_relative(path: str, info: ValidationInfo[None]) -> str:
     """Normalise a path to repo-root-relative POSIX form.
 
     Chunk `file_path`s are stored repo-root-relative with POSIX
@@ -139,7 +152,7 @@ def _repo_relative(path: str, info: ValidationInfo) -> str:
     return PurePath(os.path.relpath(path, repo_path) if os.path.isabs(path) else path).as_posix()
 
 
-def _to_repo_relative(value: list[str] | None, info: ValidationInfo) -> list[str] | None:
+def _to_repo_relative(value: list[str] | None, info: ValidationInfo[None]) -> list[str] | None:
     """Normalise each scoping path; `None` or an empty list passes through."""
     if not value:
         return value
@@ -149,8 +162,8 @@ def _to_repo_relative(value: list[str] | None, info: ValidationInfo) -> list[str
 # A path, and scoping paths, normalised to repo-root-relative POSIX form
 # at validation time so handlers can match them against stored chunk
 # paths directly.
-RepoRelativePath = Annotated[str, AfterValidator(_repo_relative)]
-RepoRelativePaths = Annotated[
+type RepoRelativePath = Annotated[str, AfterValidator(_repo_relative)]
+type RepoRelativePaths = Annotated[
     list[str] | None, BeforeValidator(_unwrap_json_list), AfterValidator(_to_repo_relative)
 ]
 
@@ -183,13 +196,26 @@ class SearchQuery(BaseModel):
 
     model_config = _STRICT
     query: str
-    limit: int = 10
+    limit: int = Field(
+        default=10,
+        ge=1,
+        description="How many results come back. The candidates a search gathers do not \
+depend on it; the reranker scores at least this many.",
+    )
     weights: WeightTriple | None = None
     reranker_pool: int | None = None
     reranker_blend_weight: float | None = None
     keywords: OptStrList = None
     variants: OptStrList = None
     explain: bool = False
+    preview_lines: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Lines of each hit's body to preview; a longer body is clipped and says so. "
+            "None uses `search_preview_lines` from the config."
+        ),
+    )
     query_kind: str | None = Field(
         default=None,
         description=(
@@ -245,12 +271,40 @@ class ReadSymbolRequest(BaseModel):
     file_paths: RepoRelativePaths = None
 
 
+class IncludeKinds(BaseModel):
+    """Keep only symbols of these kinds."""
+
+    model_config = _STRICT
+    include: list[ChunkKind] = Field(min_length=1)
+
+    def admits(self, kind: ChunkKind) -> bool:
+        return kind in self.include
+
+
+class ExcludeKinds(BaseModel):
+    """Drop symbols of these kinds, and keep the rest."""
+
+    model_config = _STRICT
+    exclude: list[ChunkKind] = Field(min_length=1)
+
+    def admits(self, kind: ChunkKind) -> bool:
+        return kind not in self.exclude
+
+
+type KindFilter = IncludeKinds | ExcludeKinds
+"""Which kinds of symbol a read returns: one list, kept or dropped.
+
+Two shapes rather than two optional lists, so a request cannot ask to
+include and exclude at once."""
+
+
 class ListSymbolsRequest(BaseModel):
     model_config = _STRICT
     kind: Literal["list_symbols"] = "list_symbols"
     repo_path: str
     file_path: RepoRelativePath
     ref: str | None = None
+    kinds: KindFilter | None = None
 
 
 class FindRefsRequest(BaseModel):
@@ -289,7 +343,7 @@ class StatusAllRequest(BaseModel):
 class DaemonConfigRequest(BaseModel):
     """Ask the daemon for its live config and loaded plugins.
 
-    Global, not repo-scoped — carries no `repo_path`, so `_dispatch`
+    Global, not repo-scoped — carries no `repo_path`, so `_respond`
     skips repo normalisation.
     """
 
@@ -337,7 +391,7 @@ class UnwatchRequest(BaseModel):
     model_config = _STRICT
     kind: Literal["unwatch"] = "unwatch"
     repo_path: str
-    refs: Annotated[RefList, Field(min_length=1)]
+    refs: NonEmptyRefList
     dry_run: bool = False
 
 
@@ -392,7 +446,52 @@ class ForgetStaleRequest(BaseModel):
     dry_run: bool = False
 
 
-Request = Annotated[
+def _registered_language(language: str) -> str:
+    """*language* if a plugin this rbtr loaded reads it; `ValueError` otherwise."""
+    if get_manager().get_registration(language) is None:
+        known = ", ".join(sorted(get_manager().all_language_ids()))
+        msg = f"no loaded plugin reads {language!r}; the languages are: {known}"
+        raise ValueError(msg)
+    return language
+
+
+class OpinionRecordRequest(BaseModel):
+    """Record an opinion about code in one `language`, and a diff showing it.
+
+    `example`'s `-` lines show the code objected to, its `+` lines the
+    code preferred.  Each id in `supersedes` names a live opinion of
+    the same language that the new one replaces.  A request about no
+    repo: opinions are the user's, across every repo.
+    """
+
+    model_config = _STRICT
+    kind: Literal["opinion_record"] = "opinion_record"
+    language: Annotated[str, AfterValidator(_registered_language)]
+    statement: Statement
+    example: Example
+    origin: Origin = Origin.STATED
+    repo_path: str | None = None
+    supersedes: list[str] = []
+
+
+class OpinionRetractRequest(BaseModel):
+    """Withdraw the opinions with these `ids`, live or superseded."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_retract"] = "opinion_retract"
+    ids: Annotated[list[str], BeforeValidator(_unwrap_json_list), Field(min_length=1)]
+
+
+class OpinionListRequest(BaseModel):
+    """List the opinions in one of `states`, of `language` when given, oldest first."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_list"] = "opinion_list"
+    states: Annotated[list[OpinionState], Field(min_length=1)] = [OpinionState.LIVE]
+    language: str | None = None
+
+
+type Request = Annotated[
     ShutdownRequest
     | WatchRequest
     | SearchRequest
@@ -410,8 +509,11 @@ Request = Annotated[
     | UnwatchStaleRequest
     | UnwatchStaleAllRequest
     | ForgetRequest
-    | ForgetStaleRequest,
-    Field(discriminator="kind"),
+    | ForgetStaleRequest
+    | OpinionRecordRequest
+    | OpinionRetractRequest
+    | OpinionListRequest,
+    Discriminator("kind"),
 ]
 
 request_adapter: TypeAdapter[Request] = TypeAdapter(Request)
@@ -500,6 +602,9 @@ class ChangedSymbol(BaseModel):
     change: ChangeKind
 
 
+ChangedSymbols = TypeAdapter(list[ChangedSymbol])
+
+
 class ChangedSymbolsResponse(BaseModel):
     """The symbol-level diff, with the commits compared and the paths scoped to.
 
@@ -516,23 +621,17 @@ class ChangedSymbolsResponse(BaseModel):
 
 
 class ActiveJob(BaseModel):
-    """A build or embed job currently running in the daemon.
+    """A piece of background work running in the daemon.
 
-    Used for both `active_build` and `active_embed` on
-    `StatusResponse` — the field name distinguishes them.
-
-    `ref` is the resolved SHA under build/embed.  `phase`
-    is the current stage (`"starting"`, `"parsing"`, or
-    `"embedding"`).  `current` / `total` come from the
-    orchestrator's progress callbacks; both are 0 until the
-    first callback fires.  `elapsed_seconds` is computed by
-    the daemon at snapshot time so the CLI doesn't need to
-    reason about clock boundaries.
+    `phase` is its current stage (`"starting"`, `"parsing"`,
+    `"embedding"`, `"collecting"`).  `current` / `total` come from the
+    work's progress callbacks; both are 0 until the first callback
+    fires.  `elapsed_seconds` is computed when the status is read, so the
+    CLI doesn't need to reason about clock boundaries.
     """
 
     model_config = _STRICT
-    repo_path: str
-    ref: str
+    work: Work
     phase: str
     current: int
     total: int
@@ -578,12 +677,16 @@ class IndexState(StrEnum):
                          fall back to the latest indexed commit
                          (`RefSource.LATEST_INDEXED`).
     `INDEXED`          — reads find the snapshot they ask for.
+    `MIGRATING`        — the daemon is migrating the index's files, and
+                         reads that need them reply `index_in_progress`
+                         until it ends.
     """
 
     NO_INDEX = "no_index"
     REPO_NOT_INDEXED = "repo_not_indexed"
     REF_NOT_INDEXED = "ref_not_indexed"
     INDEXED = "indexed"
+    MIGRATING = "migrating"
 
 
 class StatusResponse(BaseModel):
@@ -607,8 +710,9 @@ class StatusResponse(BaseModel):
     # Repo path -> untracked files, for repos over `max_untracked_files`,
     # whose untracked files the working-tree index leaves out.
     untracked_not_indexed: dict[str, int] = {}
-    active_build: ActiveJob | None = None
-    active_embed: ActiveJob | None = None
+    # Work running now: the repository's own, and work that concerns
+    # every repository.
+    active: list[ActiveJob] = []
 
 
 class DaemonConfigResponse(BaseModel):
@@ -680,7 +784,32 @@ class ForgetResponse(BaseModel):
     dry_run: bool = False
 
 
-Response = Annotated[
+class OpinionRecordResponse(BaseModel):
+    """The opinion a record request stored, and the ids it superseded."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_record"] = "opinion_record"
+    opinion: OpinionOut
+    superseded: list[str] = []
+
+
+class OpinionRetractResponse(BaseModel):
+    """The ids a retract request withdrew."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_retract"] = "opinion_retract"
+    retracted: list[str]
+
+
+class OpinionListResponse(BaseModel):
+    """The opinions a list request asked for, oldest first."""
+
+    model_config = _STRICT
+    kind: Literal["opinion_list"] = "opinion_list"
+    opinions: list[OpinionOut]
+
+
+type Response = Annotated[
     ErrorResponse
     | OkResponse
     | WatchResponse
@@ -694,17 +823,22 @@ Response = Annotated[
     | DaemonConfigResponse
     | GcResponse
     | UnwatchResponse
-    | ForgetResponse,
-    Field(discriminator="kind"),
+    | ForgetResponse
+    | OpinionRecordResponse
+    | OpinionRetractResponse
+    | OpinionListResponse,
+    Discriminator("kind"),
 ]
 
 response_adapter: TypeAdapter[Response] = TypeAdapter(Response)
 
 
 class ProgressNotification(BaseModel):
+    """Background work has reached *current* of *total* in its *phase*."""
+
     model_config = _STRICT
     kind: Literal["progress"] = "progress"
-    repo_path: str
+    work: Work
     phase: str
     current: int
     total: int
@@ -752,22 +886,6 @@ class IndexErrorNotification(BaseModel):
     message: str
 
 
-class GcStartedNotification(BaseModel):
-    """gc started."""
-
-    model_config = _STRICT
-    kind: Literal["gc_started"] = "gc_started"
-
-
-class GcProgressNotification(BaseModel):
-    """gc has collected *current* of the *total* repos it covers."""
-
-    model_config = _STRICT
-    kind: Literal["gc_progress"] = "gc_progress"
-    current: int
-    total: int
-
-
 class GcEndedNotification(BaseModel):
     """gc ended, however it ended."""
 
@@ -775,16 +893,22 @@ class GcEndedNotification(BaseModel):
     kind: Literal["gc_ended"] = "gc_ended"
 
 
-Notification = Annotated[
+class MigrationEndedNotification(BaseModel):
+    """Migrating the index's files ended, however it ended."""
+
+    model_config = _STRICT
+    kind: Literal["migration_ended"] = "migration_ended"
+
+
+type Notification = Annotated[
     ProgressNotification
     | ReadyNotification
     | EmbedEndedNotification
     | AutoRebuildNotification
     | IndexErrorNotification
-    | GcStartedNotification
-    | GcProgressNotification
-    | GcEndedNotification,
-    Field(discriminator="kind"),
+    | GcEndedNotification
+    | MigrationEndedNotification,
+    Discriminator("kind"),
 ]
 
 notification_adapter: TypeAdapter[Notification] = TypeAdapter(Notification)

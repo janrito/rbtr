@@ -21,9 +21,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from rbtr.domain.models import ImportMeta
 from rbtr.languages.registration import (
-    ImportResolver,
     LanguageRegistration,
     NameResolver,
     QueryExtraction,
@@ -75,7 +73,7 @@ html = LanguageRegistration(
     ),
     injection_query=load_query(__package__, "injections"),
     import_targets=frozenset({"javascript", "typescript", "css"}),
-    extraction_serial=3,
+    extraction_serial=7,
 )
 
 
@@ -83,9 +81,10 @@ html = LanguageRegistration(
 def _element_name(
     resolver: NameResolver, capture_name: str, node: Node, captures: dict[str, list[Node]]
 ) -> str:
-    """Name a semantic element by its `id`, else its tag; others by default."""
-    if capture_name != "doc_section":
-        return resolver(capture_name, node, captures)
+    """Name an element by the `id` or `name` the query captured, else its `id`, else its tag."""
+    captured = resolver(capture_name, node, captures)
+    if capture_name != "doc_section" or captured:
+        return captured
     start_tag = next((c for c in node.children if c.type == "start_tag"), None)
     if start_tag is not None:
         elem_id = _get_attr(start_tag, "id")
@@ -95,13 +94,3 @@ def _element_name(
     if tag_nodes and tag_nodes[0].text:
         return tag_nodes[0].text.decode()
     return ""
-
-
-@html.import_extractor
-def _import_meta(
-    resolver: ImportResolver, node: Node, captures: dict[str, list[Node]]
-) -> ImportMeta:
-    """Import metadata with a language hint from the element kind."""
-    meta = resolver(node, captures)
-    meta.language_hint = "javascript" if node.type == "script_element" else "css"
-    return meta

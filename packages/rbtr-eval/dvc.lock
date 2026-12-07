@@ -5,18 +5,18 @@ stages:
     outs:
     - path: data/repos/rbtr__rbtr
       hash: md5
-      md5: 9f1a17320fef5f7b400af5387181cdf1.dir
-      size: 1930216
-      nfiles: 239
+      md5: f7cb2453fdda7082b7c3ea4f71a7d754.dir
+      size: 1367807
+      nfiles: 159
   clone@1:
     cmd: git clone --depth 1 git@github.com:django/django.git 
       data/repos/django__django
     outs:
     - path: data/repos/django__django
       hash: md5
-      md5: 649e13baa4044048993d2d8b91e99585.dir
-      size: 46478942
-      nfiles: 7052
+      md5: 0c63d76bb32db22bdf0967f8f3820349.dir
+      size: 31799252
+      nfiles: 4489
   clone@2:
     cmd: git clone --depth 1 git@github.com:badlogic/pi-mono.git 
       data/repos/badlogic__pi-mono
@@ -32,213 +32,202 @@ stages:
     outs:
     - path: data/repos/astral-sh__uv
       hash: md5
-      md5: 0f7048cdc03ff4573c7989eaec8da91e.dir
-      size: 27972227
-      nfiles: 1315
+      md5: 541e3b76a207c7142263bdb96a8e299a.dir
+      size: 16810832
+      nfiles: 1224
   extract@0:
-    cmd: python -m rbtr_eval extract --slug rbtr__rbtr --data-dir data/index 
-      --out-dir data/per-repo --headers-dir data/headers --seed 0 
-      --queries-per-cell 10
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval extract --slug rbtr__rbtr --out-dir data/per-repo --headers-dir 
+      data/headers --seed 0 --queries-per-cell 10
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: src/rbtr_eval/extract.py
       hash: md5
-      md5: 8810022b1ca0ca9d891322b20123c692
-      size: 10294
+      md5: ef1de58c641e1bc2f11a0053bb27f498
+      size: 7652
     - path: src/rbtr_eval/kinds.py
       hash: md5
       md5: 1ddf031072f4df1152e1ccef72a7dab3
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/headers/rbtr__rbtr.parquet
       hash: md5
-      md5: 8fd40888da4e871502afaa251dbf2869
-      size: 3451
+      md5: a2bf3c0ad59af343f850d74688acace2
+      size: 3523
     - path: data/per-repo/rbtr__rbtr.parquet
       hash: md5
-      md5: 4fece2c2242717cb89ff95c9d9315eef
-      size: 18816
+      md5: 1bca939d399b18b0ba262eef992008bd
+      size: 20086
   extract@1:
-    cmd: python -m rbtr_eval extract --slug django__django --data-dir data/index
-      --out-dir data/per-repo --headers-dir data/headers --seed 0 
-      --queries-per-cell 10
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval extract --slug django__django --out-dir data/per-repo 
+      --headers-dir data/headers --seed 0 --queries-per-cell 10
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: src/rbtr_eval/extract.py
       hash: md5
-      md5: 8810022b1ca0ca9d891322b20123c692
-      size: 10294
+      md5: ef1de58c641e1bc2f11a0053bb27f498
+      size: 7652
     - path: src/rbtr_eval/kinds.py
       hash: md5
       md5: 1ddf031072f4df1152e1ccef72a7dab3
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/headers/django__django.parquet
       hash: md5
-      md5: 85c116d93b6f8354165be54d82e37d8e
-      size: 3416
+      md5: 4c3ae707a7cb62d5c3e9839ac3a8af72
+      size: 3488
     - path: data/per-repo/django__django.parquet
       hash: md5
-      md5: a3c7571f54dc1b350ef7f31152895d36
-      size: 26837
+      md5: f3cf32592b87ab8f991c840746354857
+      size: 28285
   extract@2:
-    cmd: python -m rbtr_eval extract --slug badlogic__pi-mono --data-dir 
-      data/index --out-dir data/per-repo --headers-dir data/headers --seed 0 
-      --queries-per-cell 10
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval extract --slug badlogic__pi-mono --out-dir data/per-repo 
+      --headers-dir data/headers --seed 0 --queries-per-cell 10
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: src/rbtr_eval/extract.py
       hash: md5
-      md5: 8810022b1ca0ca9d891322b20123c692
-      size: 10294
+      md5: ef1de58c641e1bc2f11a0053bb27f498
+      size: 7652
     - path: src/rbtr_eval/kinds.py
       hash: md5
       md5: 1ddf031072f4df1152e1ccef72a7dab3
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/headers/badlogic__pi-mono.parquet
       hash: md5
-      md5: eea746290169958522b1682993e3896d
-      size: 3491
+      md5: 933f9bc1bf9f66aea8f8dbfe6556a131
+      size: 3560
     - path: data/per-repo/badlogic__pi-mono.parquet
       hash: md5
-      md5: 3e1b34a7fa2e86b43f5985459823991e
-      size: 20872
+      md5: 3fc2bcf35076d021c5d30e70b5986b44
+      size: 24960
   extract@3:
-    cmd: python -m rbtr_eval extract --slug astral-sh__uv --data-dir data/index 
-      --out-dir data/per-repo --headers-dir data/headers --seed 0 
-      --queries-per-cell 10
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval extract --slug astral-sh__uv --out-dir data/per-repo 
+      --headers-dir data/headers --seed 0 --queries-per-cell 10
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: src/rbtr_eval/extract.py
       hash: md5
-      md5: 8810022b1ca0ca9d891322b20123c692
-      size: 10294
+      md5: ef1de58c641e1bc2f11a0053bb27f498
+      size: 7652
     - path: src/rbtr_eval/kinds.py
       hash: md5
       md5: 1ddf031072f4df1152e1ccef72a7dab3
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/headers/astral-sh__uv.parquet
       hash: md5
-      md5: 7686a6ba02ebe6dd3acca36ae525dd77
-      size: 3439
+      md5: 1ec82974b084d77c713ce3a615ed463c
+      size: 3511
     - path: data/per-repo/astral-sh__uv.parquet
       hash: md5
-      md5: bc294e412fcafc11f1a7ac216a789434
-      size: 29234
+      md5: 77e6cb1325f5e94c09f2a2ae45771ba0
+      size: 30084
   index:
-    cmd: python -m rbtr_eval index --no-embed --data-dir data/index --config-dir
-      data/config --log-dir data/logs --repos-dir data/repos --sentinel 
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 RBTR_EMBED=false
+      python -m rbtr_eval index --repos-dir data/repos --sentinel 
       data/.chunks-ready --report data/INDEX.md && uv run rumdl fmt 
       data/INDEX.md
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/rendered_config.json
       hash: md5
-      md5: 0fbcb6dae2e5b63982c4139a4baca47f
-      size: 5459
+      md5: 513d97b498493f7c7f90c69d65129bba
+      size: 6263
     - path: data/repos
       hash: md5
-      md5: bad16c16e181219667e39e39393fd95e.dir
-      size: 100765470
-      nfiles: 9798
+      md5: dbf60271532706880428acbbf963fbfe.dir
+      size: 74361976
+      nfiles: 7064
     - path: src/rbtr_eval/index_stage.py
       hash: md5
-      md5: 4d87ba0429d6366fcb851166ddb1f037
-      size: 10225
+      md5: 0f4c2dd9e79b1745f18a900f9168119d
+      size: 16247
     - path: src/rbtr_eval/rbtr_cli.py
       hash: md5
-      md5: 9fe3d37ce1993ac78a6633f63982f037
-      size: 3745
-    - path: src/rbtr_eval/sql/index_kinds.sql
-      hash: md5
-      md5: 771550b966cb3ccca4ce220d8b36698a
-      size: 1125
-    - path: src/rbtr_eval/sql/index_languages.sql
-      hash: md5
-      md5: a16f422380df3ee4a5d95fbffd90613c
-      size: 1173
-    - path: src/rbtr_eval/sql/index_repos.sql
-      hash: md5
-      md5: efb27d427aa6ce805f57f6be40880597
-      size: 858
-    - path: src/rbtr_eval/sql/index_totals.sql
-      hash: md5
-      md5: 998b7b2394a97d6118318eb2a0de9426
-      size: 833
+      md5: 6a327181da95744b8e3b6a4ed5248a07
+      size: 2805
     - path: src/rbtr_eval/templates/index.md.j2
       hash: md5
-      md5: a46b22142cfa33c7cd7b590cfb25dd64
-      size: 258
+      md5: 7a7357b354c595c2e670bccb7707a757
+      size: 565
     outs:
     - path: data/.chunks-ready
       hash: md5
@@ -246,56 +235,57 @@ stages:
       size: 64
     - path: data/INDEX.md
       hash: md5
-      md5: 823885839784245cfe77c86c1e3bfd75
-      size: 2321
+      md5: fa468c65cc9ea780acd413c056f8f8ba
+      size: 9668
   measure:
-    cmd: python -m rbtr_eval measure --per-repo-dir data/per-repo --concept-dir 
-      data/concept --headers-dir data/headers --repos-dir data/repos --data-dir 
-      data/index --config-dir data/config --log-dir data/logs --report 
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval measure --per-repo-dir data/per-repo --concept-dir data/concept 
+      --headers-dir data/headers --repos-dir data/repos --report 
       data/BENCHMARKS.md --metrics data/metrics.json --expansion-dir 
       data/expansion && uv run rumdl fmt data/BENCHMARKS.md
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.embed-ready
       hash: md5
       md5: 2e530ac3a45a02513ef2c5ce0bcc6e87
       size: 64
     - path: data/concept
       hash: md5
-      md5: 38ef03caa08580b7e5cd21d4f1cf69ee.dir
-      size: 98421
+      md5: 5198490e11621783df645dfadd75bbe8.dir
+      size: 106892
       nfiles: 5
     - path: data/expansion
       hash: md5
-      md5: 703f87ebaa6c5c9c90e772ddb0f1078b.dir
-      size: 309141
+      md5: e54fff9a1c521b30793f3165ac49bfaa.dir
+      size: 364457
       nfiles: 2
     - path: data/headers
       hash: md5
-      md5: 72f37de0795c7eeacb670d48749cde7d.dir
-      size: 17293
+      md5: 9642a6800350713cbfbd16d602a8bd73.dir
+      size: 17503
       nfiles: 5
     - path: data/per-repo
       hash: md5
-      md5: c587deccc158de5ec899baa44c7c7ece.dir
-      size: 117416
+      md5: 08e3ab9c99cec2e18ae9c3acbd70f03e.dir
+      size: 134097
       nfiles: 5
     - path: data/rendered_config.json
       hash: md5
-      md5: 0fbcb6dae2e5b63982c4139a4baca47f
-      size: 5459
+      md5: 513d97b498493f7c7f90c69d65129bba
+      size: 6263
     - path: src/rbtr_eval/agg.py
       hash: md5
-      md5: ae3381d15d88e242d107daa40359b0bf
-      size: 1088
+      md5: d35ec89feb0c2b4bab6cfe1277f4cde1
+      size: 2166
     - path: src/rbtr_eval/charts.py
       hash: md5
-      md5: cc8d778eaa395059b5396a6e2727a54e
-      size: 413
+      md5: 1fa2aa86f5e2df3d9544960c90da5733
+      size: 834
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -306,98 +296,95 @@ stages:
       size: 702
     - path: src/rbtr_eval/measure.py
       hash: md5
-      md5: 6818fca5bb7f311d18c73d5f5fe17301
-      size: 36336
+      md5: d326a453ebf9a2e3b832431804eac07a
+      size: 23121
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/rbtr_cli.py
       hash: md5
-      md5: 9fe3d37ce1993ac78a6633f63982f037
-      size: 3745
+      md5: 6a327181da95744b8e3b6a4ed5248a07
+      size: 2805
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
-    - path: src/rbtr_eval/sql/truncated_chunks.sql
-      hash: md5
-      md5: f475e7c32569040ca1bd227990051912
-      size: 426
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     - path: src/rbtr_eval/templates/benchmarks.md.j2
       hash: md5
       md5: e08e166b18aacdc5c98d702fa2f58364
       size: 1516
-    - path: src/rbtr_eval/templates/mrr_by_kind.vl.json
+    - path: src/rbtr_eval/templates/mrr_by_kind.vl.json.j2
       hash: md5
-      md5: 985ea8d42118efed56a00f7a4f0d9d49
-      size: 632
-    - path: src/rbtr_eval/templates/mrr_by_provenance.vl.json
+      md5: 30f6a90fc485cd25a8e3a1aa0f7a74e2
+      size: 651
+    - path: src/rbtr_eval/templates/mrr_by_provenance.vl.json.j2
       hash: md5
-      md5: 848503bf20f6c93328370d6c1b38f4b6
-      size: 627
-    - path: src/rbtr_eval/templates/mrr_by_repo.vl.json
+      md5: d0543434b0118f33af711acca1bd2bb1
+      size: 646
+    - path: src/rbtr_eval/templates/mrr_by_repo.vl.json.j2
       hash: md5
-      md5: 1f4d9bc41af8d10594dec1c94344c3f8
-      size: 603
+      md5: e4de5992252db3c1a7169dff6078cdbf
+      size: 622
     outs:
     - path: data/BENCHMARKS.md
       hash: md5
-      md5: 0e497e7904d951ec81cc987603fc0094
-      size: 7707
+      md5: a4e682c259102f90a2fe79c7c74cb9eb
+      size: 8438
     - path: data/metrics.json
       hash: md5
-      md5: 384edc08f2d1007771eab58fc7c7dc44
-      size: 584402
+      md5: bab55691e33c854cc05439006b468d36
+      size: 7138
     - path: data/mrr_by_kind.png
       hash: md5
-      md5: ecc1a66977d45133391e0ab504582242
-      size: 93997
+      md5: af05ddcb7e77128db99f036b30a388c9
+      size: 123556
     - path: data/mrr_by_provenance.png
       hash: md5
-      md5: adc0bb4647a6830035d4349b1bd0bbec
-      size: 71438
+      md5: c7cb2d9a64ee5841d49690f25a00caca
+      size: 70160
     - path: data/mrr_by_repo.png
       hash: md5
-      md5: b4f133420d1d65929c56b170e3f610b8
-      size: 81253
+      md5: fbcdf7e4e3fc735e1180bf98c814cce0
+      size: 79340
   tune:
-    cmd: python -m rbtr_eval tune --per-repo-dir data/per-repo --concept-dir 
-      data/concept --repos-dir data/repos --data-dir data/index --config-dir 
-      data/config --log-dir data/logs --n-trials 50 --tune-queries-per-cell 10 
-      --seed 0 --report data/TUNING.md && uv run rumdl fmt data/TUNING.md
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval tune --per-repo-dir data/per-repo --concept-dir data/concept 
+      --repos-dir data/repos --n-trials 50 --tune-queries-per-cell 10 --seed 0 
+      --report data/TUNING.md && uv run rumdl fmt data/TUNING.md
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.embed-ready
       hash: md5
       md5: 2e530ac3a45a02513ef2c5ce0bcc6e87
       size: 64
     - path: data/concept
       hash: md5
-      md5: 38ef03caa08580b7e5cd21d4f1cf69ee.dir
-      size: 98421
+      md5: 5198490e11621783df645dfadd75bbe8.dir
+      size: 106892
       nfiles: 5
     - path: data/per-repo
       hash: md5
-      md5: c587deccc158de5ec899baa44c7c7ece.dir
-      size: 117416
+      md5: 08e3ab9c99cec2e18ae9c3acbd70f03e.dir
+      size: 134097
       nfiles: 5
     - path: data/rendered_config.json
       hash: md5
-      md5: 0fbcb6dae2e5b63982c4139a4baca47f
-      size: 5459
+      md5: 513d97b498493f7c7f90c69d65129bba
+      size: 6263
     - path: src/rbtr_eval/agg.py
       hash: md5
-      md5: ae3381d15d88e242d107daa40359b0bf
-      size: 1088
+      md5: d35ec89feb0c2b4bab6cfe1277f4cde1
+      size: 2166
     - path: src/rbtr_eval/charts.py
       hash: md5
-      md5: cc8d778eaa395059b5396a6e2727a54e
-      size: 413
+      md5: 1fa2aa86f5e2df3d9544960c90da5733
+      size: 834
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -408,64 +395,66 @@ stages:
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/rbtr_cli.py
       hash: md5
-      md5: 9fe3d37ce1993ac78a6633f63982f037
-      size: 3745
+      md5: 6a327181da95744b8e3b6a4ed5248a07
+      size: 2805
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
-    - path: src/rbtr_eval/templates/convergence.vl.json
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
+    - path: src/rbtr_eval/templates/convergence.vl.json.j2
       hash: md5
-      md5: 4584399caa1631aac606aa32e4fef9d9
-      size: 1294
-    - path: src/rbtr_eval/templates/simplex.vl.json
+      md5: 5c6c2bb1b65180e48d74df7ef83d8bfc
+      size: 1313
+    - path: src/rbtr_eval/templates/simplex.vl.json.j2
       hash: md5
-      md5: a12f9387c50c53ff43711309381086f6
-      size: 1663
+      md5: f4902ceba85b9f1ea581202970d40f91
+      size: 1682
     - path: src/rbtr_eval/templates/tuning.md.j2
       hash: md5
-      md5: 590bb7dbbbad1cf5f3baa53a290c4f32
-      size: 2295
+      md5: b759ef50b8ed026aaac8c97d1230609a
+      size: 2309
     - path: src/rbtr_eval/tune.py
       hash: md5
-      md5: da2dcd005569f8ac296497ff227436af
-      size: 32499
+      md5: 61fc3c58663e71f3a8092256154a8858
+      size: 29015
     outs:
     - path: data/TUNING.md
       hash: md5
-      md5: 869db7d9adc1dd72b4c047825f2756fd
-      size: 16254
+      md5: 7e70ad771c421a28332a4142d23060d2
+      size: 17455
     - path: data/convergence.png
       hash: md5
-      md5: 655b61afd043dde0c8aa19f1fb55b235
-      size: 384114
+      md5: 85e9e98405729780f4f219f57261dd62
+      size: 393479
     - path: data/simplex.png
       hash: md5
-      md5: a3d487cb57b75bdd9b5a3f066ab3f638
-      size: 210603
+      md5: 38bfe20c0df80c31dece22925eb9e8b3
+      size: 212428
   paraphrase@0:
-    cmd: python -m rbtr_eval paraphrase --slug rbtr__rbtr --symbols 
-      data/per-repo/rbtr__rbtr.parquet --repo-path data/repos/rbtr__rbtr 
-      --data-dir data/index --out data/concept/rbtr__rbtr.parquet --model 
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval paraphrase --slug rbtr__rbtr --symbols 
+      data/per-repo/rbtr__rbtr.parquet --repo-path data/repos/rbtr__rbtr --out 
+      data/concept/rbtr__rbtr.parquet --model 
       openai-chat:deepseek/deepseek-v4-flash-0731 --concurrency 20
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: data/per-repo/rbtr__rbtr.parquet
       hash: md5
-      md5: 4fece2c2242717cb89ff95c9d9315eef
-      size: 18816
+      md5: 1bca939d399b18b0ba262eef992008bd
+      size: 20086
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -476,36 +465,38 @@ stages:
       size: 702
     - path: src/rbtr_eval/paraphrase.py
       hash: md5
-      md5: db17a2a4275783a46f2c1f8db53a4605
-      size: 17743
+      md5: cb5bddd654ae8f5df36391399028ef21
+      size: 16041
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/concept/rbtr__rbtr.parquet
       hash: md5
-      md5: 30a682c10b469010e87d3973c2358566
-      size: 16315
+      md5: ce37fd4b2cb626c5952987d916050551
+      size: 16356
   paraphrase@1:
-    cmd: python -m rbtr_eval paraphrase --slug django__django --symbols 
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval paraphrase --slug django__django --symbols 
       data/per-repo/django__django.parquet --repo-path data/repos/django__django
-      --data-dir data/index --out data/concept/django__django.parquet --model 
+      --out data/concept/django__django.parquet --model 
       openai-chat:deepseek/deepseek-v4-flash-0731 --concurrency 20
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: data/per-repo/django__django.parquet
       hash: md5
-      md5: a3c7571f54dc1b350ef7f31152895d36
-      size: 26837
+      md5: f3cf32592b87ab8f991c840746354857
+      size: 28285
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -516,37 +507,38 @@ stages:
       size: 702
     - path: src/rbtr_eval/paraphrase.py
       hash: md5
-      md5: db17a2a4275783a46f2c1f8db53a4605
-      size: 17743
+      md5: cb5bddd654ae8f5df36391399028ef21
+      size: 16041
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/concept/django__django.parquet
       hash: md5
-      md5: fedc5af3be813715c9602948953dbfbe
-      size: 22114
+      md5: c410a04001d6bf5a49bed18dd64e64c9
+      size: 22808
   paraphrase@2:
-    cmd: python -m rbtr_eval paraphrase --slug badlogic__pi-mono --symbols 
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval paraphrase --slug badlogic__pi-mono --symbols 
       data/per-repo/badlogic__pi-mono.parquet --repo-path 
-      data/repos/badlogic__pi-mono --data-dir data/index --out 
-      data/concept/badlogic__pi-mono.parquet --model 
-      openai-chat:deepseek/deepseek-v4-flash-0731 --concurrency 20
+      data/repos/badlogic__pi-mono --out data/concept/badlogic__pi-mono.parquet 
+      --model openai-chat:deepseek/deepseek-v4-flash-0731 --concurrency 20
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: data/per-repo/badlogic__pi-mono.parquet
       hash: md5
-      md5: 3e1b34a7fa2e86b43f5985459823991e
-      size: 20872
+      md5: 3fc2bcf35076d021c5d30e70b5986b44
+      size: 24960
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -557,36 +549,38 @@ stages:
       size: 702
     - path: src/rbtr_eval/paraphrase.py
       hash: md5
-      md5: db17a2a4275783a46f2c1f8db53a4605
-      size: 17743
+      md5: cb5bddd654ae8f5df36391399028ef21
+      size: 16041
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/concept/badlogic__pi-mono.parquet
       hash: md5
-      md5: bc0e0d2897f08438dda7fc646b3ac2fc
-      size: 17371
+      md5: ecdbb953ff96b2072abd7d8dce6150f8
+      size: 19585
   paraphrase@3:
-    cmd: python -m rbtr_eval paraphrase --slug astral-sh__uv --symbols 
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval paraphrase --slug astral-sh__uv --symbols 
       data/per-repo/astral-sh__uv.parquet --repo-path data/repos/astral-sh__uv 
-      --data-dir data/index --out data/concept/astral-sh__uv.parquet --model 
+      --out data/concept/astral-sh__uv.parquet --model 
       openai-chat:deepseek/deepseek-v4-flash-0731 --concurrency 20
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: data/per-repo/astral-sh__uv.parquet
       hash: md5
-      md5: bc294e412fcafc11f1a7ac216a789434
-      size: 29234
+      md5: 77e6cb1325f5e94c09f2a2ae45771ba0
+      size: 30084
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -597,17 +591,17 @@ stages:
       size: 702
     - path: src/rbtr_eval/paraphrase.py
       hash: md5
-      md5: db17a2a4275783a46f2c1f8db53a4605
-      size: 17743
+      md5: cb5bddd654ae8f5df36391399028ef21
+      size: 16041
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/concept/astral-sh__uv.parquet
       hash: md5
-      md5: 1c078fdc015b8a613b22f42219e19ac0
-      size: 24147
+      md5: 1a65008c2eb8c2056fbe3b8b641fb351
+      size: 23939
   clone@4:
     cmd: git clone --depth 1 https://github.com/anthropics/skills 
       data/repos/anthropics__skills
@@ -618,64 +612,67 @@ stages:
       size: 10247153
       nfiles: 390
   extract@4:
-    cmd: python -m rbtr_eval extract --slug anthropics__skills --data-dir 
-      data/index --out-dir data/per-repo --headers-dir data/headers --seed 0 
-      --queries-per-cell 10
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval extract --slug anthropics__skills --out-dir data/per-repo 
+      --headers-dir data/headers --seed 0 --queries-per-cell 10
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: src/rbtr_eval/extract.py
       hash: md5
-      md5: 8810022b1ca0ca9d891322b20123c692
-      size: 10294
+      md5: ef1de58c641e1bc2f11a0053bb27f498
+      size: 7652
     - path: src/rbtr_eval/kinds.py
       hash: md5
       md5: 1ddf031072f4df1152e1ccef72a7dab3
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/headers/anthropics__skills.parquet
       hash: md5
-      md5: cc1971035b4c4c6b81ea0419be7251c1
-      size: 3496
+      md5: dd1c2bc15c22051b177c62ee99ad1bd5
+      size: 3421
     - path: data/per-repo/anthropics__skills.parquet
       hash: md5
-      md5: 28e2bf561ed8b8445ffc54810a6bcb9f
-      size: 21657
+      md5: 83d77b55ae026ffc67732a3f73480f09
+      size: 30682
   paraphrase@4:
-    cmd: python -m rbtr_eval paraphrase --slug anthropics__skills --symbols 
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval paraphrase --slug anthropics__skills --symbols 
       data/per-repo/anthropics__skills.parquet --repo-path 
-      data/repos/anthropics__skills --data-dir data/index --out 
+      data/repos/anthropics__skills --out 
       data/concept/anthropics__skills.parquet --model 
       openai-chat:deepseek/deepseek-v4-flash-0731 --concurrency 20
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: data/per-repo/anthropics__skills.parquet
       hash: md5
-      md5: 28e2bf561ed8b8445ffc54810a6bcb9f
-      size: 21657
+      md5: 83d77b55ae026ffc67732a3f73480f09
+      size: 30682
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -686,35 +683,37 @@ stages:
       size: 702
     - path: src/rbtr_eval/paraphrase.py
       hash: md5
-      md5: db17a2a4275783a46f2c1f8db53a4605
-      size: 17743
+      md5: cb5bddd654ae8f5df36391399028ef21
+      size: 16041
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     outs:
     - path: data/concept/anthropics__skills.parquet
       hash: md5
-      md5: d09ea8563e3278f85a030e50dce767a9
-      size: 18474
+      md5: a449b230dd09a8c204f76fc1b851c815
+      size: 24204
   paraphrase-report:
-    cmd: python -m rbtr_eval paraphrase-report --concept-dir data/concept 
-      --data-dir data/index --model openai-chat:deepseek/deepseek-v4-flash-0731 
-      --report data/PARAPHRASE.md && uv run rumdl fmt data/PARAPHRASE.md
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval paraphrase-report --concept-dir data/concept --model 
+      openai-chat:deepseek/deepseek-v4-flash-0731 --report data/PARAPHRASE.md &&
+      uv run rumdl fmt data/PARAPHRASE.md
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: data/concept
       hash: md5
-      md5: 38ef03caa08580b7e5cd21d4f1cf69ee.dir
-      size: 98421
+      md5: 5198490e11621783df645dfadd75bbe8.dir
+      size: 106892
       nfiles: 5
     - path: src/rbtr_eval/formatting.py
       hash: md5
@@ -726,12 +725,12 @@ stages:
       size: 702
     - path: src/rbtr_eval/paraphrase.py
       hash: md5
-      md5: db17a2a4275783a46f2c1f8db53a4605
-      size: 17743
+      md5: cb5bddd654ae8f5df36391399028ef21
+      size: 16041
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     - path: src/rbtr_eval/templates/paraphrase.md.j2
       hash: md5
       md5: 42cd2fd88c33fff672fa35baa14bf5d8
@@ -739,43 +738,35 @@ stages:
     outs:
     - path: data/PARAPHRASE.md
       hash: md5
-      md5: 331c73e9229faf405ac4999b333374a6
-      size: 16586
+      md5: 243d61abeb4a41666283c57fcbda4abd
+      size: 8115
   embed:
-    cmd: python -m rbtr_eval index --data-dir data/index --config-dir 
-      data/config --log-dir data/logs --repos-dir data/repos --sentinel 
-      data/.embed-ready --report data/EMBEDDING.md && uv run rumdl fmt 
-      data/EMBEDDING.md
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval index --repos-dir data/repos --sentinel data/.embed-ready 
+      --report data/EMBEDDING.md && uv run rumdl fmt data/EMBEDDING.md
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.chunks-ready
       hash: md5
       md5: 7d198f0b2d76d09061120389d6a42c47
       size: 64
     - path: data/rendered_config.json
       hash: md5
-      md5: 0fbcb6dae2e5b63982c4139a4baca47f
-      size: 5459
+      md5: 513d97b498493f7c7f90c69d65129bba
+      size: 6263
     - path: src/rbtr_eval/index_stage.py
       hash: md5
-      md5: 4d87ba0429d6366fcb851166ddb1f037
-      size: 10225
+      md5: 0f4c2dd9e79b1745f18a900f9168119d
+      size: 16247
     - path: src/rbtr_eval/rbtr_cli.py
       hash: md5
-      md5: 9fe3d37ce1993ac78a6633f63982f037
-      size: 3745
-    - path: src/rbtr_eval/sql/embedding_repos.sql
-      hash: md5
-      md5: c963ace7a8e81dd617941982f2ea6f9f
-      size: 715
-    - path: src/rbtr_eval/sql/embedding_totals.sql
-      hash: md5
-      md5: 20e5db3d2f1638f42dee52da2f86e5b3
-      size: 539
+      md5: 6a327181da95744b8e3b6a4ed5248a07
+      size: 2805
     - path: src/rbtr_eval/templates/embedding.md.j2
       hash: md5
       md5: 602e26ff7e238094cc643f50db26ce1b
@@ -787,43 +778,44 @@ stages:
       size: 64
     - path: data/EMBEDDING.md
       hash: md5
-      md5: 7871bafff0f2b6ef1a039c86494597d9
+      md5: 4c6d3892776524577cae76c7da6e212a
       size: 537
   tune-reranker:
-    cmd: python -m rbtr_eval tune-reranker --per-repo-dir data/per-repo 
-      --concept-dir data/concept --repos-dir data/repos --data-dir data/index 
-      --config-dir data/config --log-dir data/logs --queries-per-cell 5 
-      --pool-min 20 --pool-max 80 --pool-step 30 --blend-min 0.0 --blend-max 1.0
-      --blend-steps 5 --seed 0 --report data/RERANKER_TUNING.md && uv run rumdl 
-      fmt data/RERANKER_TUNING.md
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m 
+      rbtr_eval tune-reranker --per-repo-dir data/per-repo --concept-dir 
+      data/concept --repos-dir data/repos --queries-per-cell 5 --pool-min 20 
+      --pool-max 80 --pool-step 30 --blend-min 0.0 --blend-max 1.0 --blend-steps
+      5 --seed 0 --report data/RERANKER_TUNING.md && uv run rumdl fmt 
+      data/RERANKER_TUNING.md
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/.embed-ready
       hash: md5
       md5: 2e530ac3a45a02513ef2c5ce0bcc6e87
       size: 64
     - path: data/concept
       hash: md5
-      md5: 38ef03caa08580b7e5cd21d4f1cf69ee.dir
-      size: 98421
+      md5: 5198490e11621783df645dfadd75bbe8.dir
+      size: 106892
       nfiles: 5
     - path: data/per-repo
       hash: md5
-      md5: c587deccc158de5ec899baa44c7c7ece.dir
-      size: 117416
+      md5: 08e3ab9c99cec2e18ae9c3acbd70f03e.dir
+      size: 134097
       nfiles: 5
     - path: data/rendered_config.json
       hash: md5
-      md5: 0fbcb6dae2e5b63982c4139a4baca47f
-      size: 5459
+      md5: 513d97b498493f7c7f90c69d65129bba
+      size: 6263
     - path: src/rbtr_eval/agg.py
       hash: md5
-      md5: ae3381d15d88e242d107daa40359b0bf
-      size: 1088
+      md5: d35ec89feb0c2b4bab6cfe1277f4cde1
+      size: 2166
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -834,29 +826,29 @@ stages:
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/rbtr_cli.py
       hash: md5
-      md5: 9fe3d37ce1993ac78a6633f63982f037
-      size: 3745
+      md5: 6a327181da95744b8e3b6a4ed5248a07
+      size: 2805
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     - path: src/rbtr_eval/templates/reranker_tuning.md.j2
       hash: md5
       md5: 4d9ebcfd44c575833a4f79684b98ef86
       size: 1186
     - path: src/rbtr_eval/tune_reranker.py
       hash: md5
-      md5: 5c871bf212f6838a70626b54a6d43384
-      size: 19328
+      md5: 84ed9bbd904bde355b34a5ec612ebc55
+      size: 17061
     outs:
     - path: data/RERANKER_TUNING.md
       hash: md5
-      md5: e61293eeb1c766efb9211bcd45358a38
-      size: 23852
+      md5: 980da337fbfe20c298969095026e6b50
+      size: 25392
   expand:
     cmd: python -m rbtr_eval expand --per-repo-dir data/per-repo --concept-dir 
       data/concept --out data/expansion/expansions.parquet --model 
@@ -865,23 +857,23 @@ stages:
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/concept
       hash: md5
-      md5: 38ef03caa08580b7e5cd21d4f1cf69ee.dir
-      size: 98421
+      md5: 5198490e11621783df645dfadd75bbe8.dir
+      size: 106892
       nfiles: 5
     - path: data/per-repo
       hash: md5
-      md5: c587deccc158de5ec899baa44c7c7ece.dir
-      size: 117416
+      md5: 08e3ab9c99cec2e18ae9c3acbd70f03e.dir
+      size: 134097
       nfiles: 5
     - path: src/rbtr_eval/expand.py
       hash: md5
-      md5: 75074a2f7f5f13610a570930357f380b
-      size: 17501
+      md5: dfe45eb14ccfd8cf4e68fdf8388ed052
+      size: 17580
     - path: src/rbtr_eval/formatting.py
       hash: md5
       md5: fadd5e5c3147d3d8c02c26364bc71bde
@@ -892,12 +884,12 @@ stages:
       size: 702
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     - path: src/rbtr_eval/templates/expansion.md.j2
       hash: md5
       md5: 8e9c835771e2e109eea59abe30c4ecb4
@@ -905,22 +897,22 @@ stages:
     outs:
     - path: data/EXPANSION.md
       hash: md5
-      md5: addff03efaa16f2e43a4107f39d9b65a
-      size: 6825
+      md5: 9784b0365134aeb3e79cf177b2943900
+      size: 6876
     - path: data/expansion/expansions.parquet
       hash: md5
-      md5: 109f3388487ceb447b8b8bb1d4ea347d
-      size: 309121
+      md5: 26302cae07e37c5ddbbf88721ba8e2c3
+      size: 364437
   config:
-    cmd: python -m rbtr --json --data-dir data/index --config-dir data/config 
-      --log-dir data/logs config | jq 'del(.config.runtime_dir, 
-      .config.daemon_rpc, .config.daemon_pub, .config.cache_dir)' > 
-      data/rendered_config.json
+    cmd: RBTR_DATA_DIR=data/index RBTR_LOG_DIR=data/logs 
+      RBTR_CONFIG_DIR=data/config RBTR_DAEMON_WAIT_BUDGET_S=600 python -m rbtr 
+      --json config | jq 'del(.config.runtime_dir, .config.daemon_rpc, 
+      .config.daemon_pub, .config.cache_dir)' > data/rendered_config.json
     outs:
     - path: data/rendered_config.json
       hash: md5
-      md5: 0fbcb6dae2e5b63982c4139a4baca47f
-      size: 5459
+      md5: 513d97b498493f7c7f90c69d65129bba
+      size: 6263
   profile:
     cmd: python -m rbtr_eval profile --per-repo-dir data/per-repo --concept-dir 
       data/concept --headers-dir data/headers --seed 0 --report data/DATASET.md 
@@ -928,23 +920,23 @@ stages:
     deps:
     - path: ../rbtr/src/rbtr
       hash: md5
-      md5: 90364de809307dfa9de77bd877576dce.dir
-      size: 4232017
-      nfiles: 420
+      md5: 32ed7e6c686f79147eedc1f2122adb01.dir
+      size: 780462
+      nfiles: 144
     - path: data/concept
       hash: md5
-      md5: 38ef03caa08580b7e5cd21d4f1cf69ee.dir
-      size: 98421
+      md5: 5198490e11621783df645dfadd75bbe8.dir
+      size: 106892
       nfiles: 5
     - path: data/headers
       hash: md5
-      md5: 72f37de0795c7eeacb670d48749cde7d.dir
-      size: 17293
+      md5: 9642a6800350713cbfbd16d602a8bd73.dir
+      size: 17503
       nfiles: 5
     - path: data/per-repo
       hash: md5
-      md5: c587deccc158de5ec899baa44c7c7ece.dir
-      size: 117416
+      md5: 08e3ab9c99cec2e18ae9c3acbd70f03e.dir
+      size: 134097
       nfiles: 5
     - path: src/rbtr_eval/formatting.py
       hash: md5
@@ -956,16 +948,16 @@ stages:
       size: 702
     - path: src/rbtr_eval/profile.py
       hash: md5
-      md5: 6bf89637ae3351838f4ba05d4885b2ee
-      size: 8251
+      md5: ead0262da174f492db0ac2421b8bc6b8
+      size: 8893
     - path: src/rbtr_eval/queries.py
       hash: md5
-      md5: 3e0d22c597c0956361cb3ccd1e10af69
-      size: 3669
+      md5: 0e2c30d3507792de0551bab6183a5b1e
+      size: 3682
     - path: src/rbtr_eval/shared_schemas.py
       hash: md5
-      md5: fa60cd81226501f8f9db555c90b9505d
-      size: 4921
+      md5: 139255f30d33871b771e2ee91e9efd5e
+      size: 3502
     - path: src/rbtr_eval/templates/dataset.md.j2
       hash: md5
       md5: e2bcf68636be57ad810e9ea2e3d8946a
@@ -973,5 +965,5 @@ stages:
     outs:
     - path: data/DATASET.md
       hash: md5
-      md5: 6bf76b1d34e6443469ddca8ac05d508d
-      size: 6461
+      md5: 4d3aa5f6ad907c7f10c82d8ced7ffb87
+      size: 6749

@@ -30,15 +30,21 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import PurePosixPath
 
+import dataframely as dy
 import structlog
 from tree_sitter import Language
 
+from rbtr.config import config
+from rbtr.domain.edge_frames import LanguageResolutionRow
 from rbtr.errors import MissingLanguagePluginsError, RbtrError
+from rbtr.languages.plaintext import plaintext
 from rbtr.languages.registration import LanguageRegistration
+from rbtr.languages.resolution import language_resolutions
 
 log = structlog.get_logger(__name__)
 
@@ -64,13 +70,15 @@ class LanguageManager:
 
     def __init__(self) -> None:
         self._registrations: dict[str, LanguageRegistration] = {}
-        self._ext_map: dict[str, str] = {}
+        # Each extension's claimants, in sort order.
+        self._ext_map: dict[str, tuple[str, ...]] = {}
         self._filename_map: dict[str, str] = {}
         self._grammar_cache: dict[str, Language | None] = {}
         self._distributions: dict[str, tuple[str, str]] = {}
-        self._collect()
+        self._resolutions: dy.DataFrame[LanguageResolutionRow] | None = None
+        self.collect_registrations()
 
-    def _collect(self) -> None:
+    def collect_registrations(self) -> None:
         """Discover registrations from the `rbtr.languages` entry-point group.
 
         Each entry point resolves to a `LanguageRegistration` value. A
@@ -84,23 +92,61 @@ class LanguageManager:
             except Exception:  # a broken plugin must not sink the rest
                 log.warning("language_plugin_load_failed", entry_point=ep.name, exc_info=True)
                 continue
-            if reg.id in self._registrations:
-                msg = f"duplicate language id {reg.id!r} (entry point {ep.name!r})"
-                raise RbtrError(msg)
-            self._registrations[reg.id] = reg
-            for ext in reg.extensions:
-                self._ext_map[ext] = reg.id
-            for name in reg.filenames:
-                self._filename_map[name] = reg.id
+            self.add(reg)
             dist = getattr(ep, "dist", None)
             if dist is not None:
                 self._distributions[reg.id] = (dist.name, dist.version)
+
+    def add(self, registration: LanguageRegistration) -> None:
+        """Hold *registration* beside the others: its id, extensions and file names reach it.
+
+        A second registration of one id is a conflict and raises `RbtrError`.
+        """
+        if registration.id in self._registrations:
+            msg = f"duplicate language id {registration.id!r}"
+            raise RbtrError(msg)
+        self._registrations[registration.id] = registration
+        self._resolutions = None
+        for ext in registration.extensions:
+            self._ext_map[ext] = tuple(sorted({*self._ext_map.get(ext, ()), registration.id}))
+        for name in registration.filenames:
+            self._filename_map[name] = registration.id
+
+    @contextmanager
+    def limited_to(self, *registrations: LanguageRegistration) -> Iterator[None]:
+        """Hold *registrations* and plaintext for the `with` block, as a test loads only the languages it names.
+
+        Plaintext is held as installed builds always hold it, unless
+        *registrations* names its own: it claims no file, and a file no
+        other language claims is read as plaintext.
+
+        On exit the manager is as it was: every installed language, the
+        extensions and file names each claims, and the grammars it had
+        loaded.
+        """
+        held = (
+            self._registrations,
+            self._ext_map,
+            self._filename_map,
+            self._grammar_cache,
+        )
+        self._registrations, self._ext_map, self._filename_map, self._grammar_cache = {}, {}, {}, {}
+        try:
+            named = {registration.id for registration in registrations}
+            fallback = () if plaintext.id in named else (plaintext,)
+            for registration in (*fallback, *registrations):
+                self.add(registration)
+            yield
+        finally:
+            self._registrations, self._ext_map, self._filename_map, self._grammar_cache = held
+            self._resolutions = None
 
     def detect_language(self, file_path: str) -> str | None:
         """Detect the language of a file from its extension or filename.
 
         Tries filename first (for files like `.bashrc`), then
-        falls back to extension.
+        falls back to extension.  An extension several languages claim
+        (`claimants`) names none: content decides.
 
         Examples:
 
@@ -112,7 +158,34 @@ class LanguageManager:
         p = PurePosixPath(file_path)
         if p.name in self._filename_map:
             return self._filename_map[p.name]
-        return self._ext_map.get(p.suffix)
+        match self._ext_map.get(p.suffix, ()):
+            case (language_id,):
+                return language_id
+            case _:
+                return None
+
+    def claimants(self, file_path: str) -> tuple[str, ...]:
+        """The languages that claim *file_path*'s extension, in sort order; empty for none."""
+        return self._ext_map.get(PurePosixPath(file_path).suffix, ())
+
+    def detect_language_by_content(
+        self, text: str, among: Collection[str] | None = None
+    ) -> str | None:
+        """The language whose `content_signals` match the start of *text* most often.
+
+        For a file whose path names no language; the first
+        `config.content_sniff_chars` characters are read.  *among*, when
+        given, are the only languages considered.  A tie is won by the
+        language id first in sort order; `None` when no signal matches.
+        """
+        sample = text[: config.content_sniff_chars]
+        counts = {
+            language_id: sum(len(signal.findall(sample)) for signal in reg.content_signals)
+            for language_id, reg in sorted(self._registrations.items())
+            if among is None or language_id in among
+        }
+        best = max(counts, key=counts.__getitem__, default=None)
+        return best if best is not None and counts[best] > 0 else None
 
     def get_registration(self, language_id: str) -> LanguageRegistration | None:
         """Return the registration for *language_id*, or `None`."""
@@ -124,7 +197,7 @@ class LanguageManager:
         `None` if:
 
         - No registration exists for *language_id*.
-        - The registration has no `grammar_module`.
+        - The registration has neither `grammar_module` nor `grammar_factory`.
         - The grammar package is not installed.
 
         Results are cached — repeated calls return the same object.
@@ -132,7 +205,7 @@ class LanguageManager:
         Examples:
 
             `grammar("python")` → `Language` (if installed)
-            `grammar("markdown")` → `None` (no grammar)
+            `grammar("plaintext")` → `None` (no grammar)
         """
         if language_id in self._grammar_cache:
             return self._grammar_cache[language_id]
@@ -156,23 +229,15 @@ class LanguageManager:
 
         return self._grammar_cache[language_id]
 
-    def missing_grammar(self, language_id: str) -> bool:
-        """Check whether a language *expects* a grammar but it's not installed.
+    def registrations(self) -> list[LanguageRegistration]:
+        """Every installed language's registration."""
+        return list(self._registrations.values())
 
-        Returns `True` only when the registration specifies a
-        `grammar_module` but loading it fails.  Languages that
-        intentionally have no grammar (e.g. Markdown with a custom
-        chunker) return `False`.
-
-        Examples:
-
-            `missing_grammar("python")` → `False` (installed)
-            `missing_grammar("markdown")` → `False` (custom chunker, no grammar needed)
-        """
-        reg = self._registrations.get(language_id)
-        if reg is None or reg.grammar_module is None:
-            return False
-        return self.grammar(language_id) is None
+    def resolutions(self) -> dy.DataFrame[LanguageResolutionRow]:
+        """Every held language's resolution, without manifests; built once until the languages change."""
+        if self._resolutions is None:
+            self._resolutions = language_resolutions(self.registrations())
+        return self._resolutions
 
     def all_language_ids(self) -> list[str]:
         """Return all registered language IDs."""
@@ -211,15 +276,6 @@ class LanguageManager:
 def get_manager() -> LanguageManager:
     """Return the cached singleton `LanguageManager`.
 
-    Created on first call and reused thereafter. Call `reset_manager` to force
-    re-creation (testing only).
+    Created on first call and reused thereafter.
     """
     return LanguageManager()
-
-
-def reset_manager() -> None:
-    """Clear the cached singleton so the next `get_manager` creates a fresh
-    `LanguageManager`. For tests that register custom plugins or need a clean
-    slate.
-    """
-    get_manager.cache_clear()

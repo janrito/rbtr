@@ -1,60 +1,38 @@
 """The shapes the index write path puts into DuckDB.
 
-`TokenisedChunk` is the storage row: a `Chunk` plus the columns the
-`chunks` table needs — the FTS tokenisations and the extraction serial
-— which are facts about the table, so they live with the write path
-that fills them.
-
-Each `staged_*` builder converts a list of domain objects (`Chunk`, `Edge`,
-or `FileSnapshot`) into a typed polars frame whose column names match the
-corresponding SQL staging view (`_stg`).  Registering a frame as a virtual
-view and running `INSERT INTO ... SELECT` against it is orders of magnitude
-faster than `executemany` for large batches; `duckdb.register` accepts polars
-frames natively (shared Arrow memory, zero-copy).  Validation via dataframely
-catches schema drift at the function boundary.
+Each `staged_*` builder turns what its producer makes into a typed polars
+frame whose column names match the corresponding SQL staging view (`_stg`).
+Extraction hands over a batch's chunks as `ChunkRow`s, which staging gives
+their ids, search tokens and serials; edge inference returns its edges as
+an `InferredEdgeRow` frame, which staging only scopes to a snapshot; the
+embed loop builds an `EmbeddingStagingRow` frame from each batch; a
+snapshot's files arrive as `FileSnapshot`s. Registering a frame as a
+virtual view and running `INSERT INTO ... SELECT` against it is orders of
+magnitude faster than `executemany` for large batches; `duckdb.register`
+accepts polars frames natively (shared Arrow memory, zero-copy).
+Validation via dataframely catches schema drift at the function boundary.
 
 These are pure functions -- they never touch DuckDB directly.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import dataframely as dy
 import polars as pl
-from pydantic import TypeAdapter
 
+from rbtr.domain.edge_frames import InferredEdgeRow
+from rbtr.domain.identity import chunk_id
 from rbtr.domain.models import (
-    Chunk,
     ChunkKind,
-    Edge,
     EdgeKind,
-    Edges,
     FileSnapshot,
     FileSnapshots,
     SnapshotRef,
 )
-
-
-class TokenisedChunk(Chunk, frozen=True):
-    """Chunk with the extra columns the `chunks` table needs.
-
-    Written during extraction, stored in DB, consumed by FTS.
-    No code outside the extraction loop reads these fields
-    from the model — they exist only to flow into DuckDB.
-    The added fields split by role: `content_tokens` and
-    `name_tokens` are the code-aware tokenisations BM25/FTS
-    queries against; `extraction_serial` is a storage
-    column, not part of chunk identity, which is derived from
-    file/blob/name/line only.  Chunks carry no `repo_id` — the
-    store is content-addressed and repo attribution lives in
-    `file_snapshots`.
-    """
-
-    content_tokens: str = ""
-    name_tokens: str = ""
-    extraction_serial: int = 1
-
-
-TokenisedChunks = TypeAdapter(list[TokenisedChunk])
+from rbtr.domain.rules import ChunkRow
+from rbtr.domain.tokenise import search_tokens
 
 
 class ChunkStagingRow(dy.Schema):
@@ -64,10 +42,11 @@ class ChunkStagingRow(dy.Schema):
     content-addressed and shared across checkouts and paths (both live in
     `file_snapshots`, joined on blob_sha + file_language).
     No `embedding` column: embeddings are always NULL on
-    initial insert and set later via `update_embedding(s)`.
+    initial insert and set later via `update_embeddings`.
     """
 
-    id = dy.String(nullable=False)
+    # One row per id: two in a batch are a merge bug or a hash collision.
+    id = dy.String(primary_key=True)
     blob_sha = dy.String(nullable=False)
     kind = dy.Enum(k.value for k in ChunkKind)
     name = dy.String(nullable=False)
@@ -77,16 +56,13 @@ class ChunkStagingRow(dy.Schema):
     content = dy.String(nullable=False)
     content_tokens = dy.String(nullable=False)
     name_tokens = dy.String(nullable=False)
+    start_byte = dy.Int64(nullable=False)
+    end_byte = dy.Int64(nullable=False)
     line_start = dy.Int32(nullable=False)
     line_end = dy.Int32(nullable=False)
-    metadata = dy.Struct(
-        {
-            "module": dy.String(nullable=False),
-            "names": dy.String(nullable=False),
-            "dots": dy.String(nullable=False),
-        },
-        nullable=False,
-    )
+    # What the role carries beyond kind and name: the union of the role
+    # payloads' fields, null where a role has none.
+    metadata = ChunkRow.metadata
     extraction_serial = dy.Int32(nullable=False)
 
 
@@ -117,7 +93,10 @@ class FileSnapshotStagingRow(dy.Schema):
 
 
 class EmbeddingStagingRow(dy.Schema):
-    """Matches the `_emb_stg` view columns consumed by `update_embeddings.sql`.
+    """Chunk ids with their embeddings, as `update_embeddings.sql` reads them from `_emb_stg`.
+
+    The embed loop builds it whole from a batch and the model's results,
+    so a vector cannot be paired with the wrong chunk.
 
     `embedding` is a variable-length `List[Float32]`, matching the
     `chunks.embedding FLOAT[]` column.  Its dimension is a runtime
@@ -137,35 +116,51 @@ class EmbeddingStagingRow(dy.Schema):
         return lengths == lengths.first()
 
 
-def staged_chunks(chunks: list[TokenisedChunk]) -> dy.DataFrame[ChunkStagingRow]:
-    """Build a staging frame of tokenised chunks for `_bulk_insert`.
+def staged_chunks(
+    chunks: dy.DataFrame[ChunkRow], serials: Mapping[str, int]
+) -> dy.DataFrame[ChunkStagingRow]:
+    """*chunks* as the store's rows: each with its id, its search tokens, and its serial.
 
-    Chunks are content-addressed (keyed by `id`) and shared across
-    repos; the batch carries no `repo_id`.
+    Chunks are content-addressed (keyed by `id`) and shared across repos;
+    the batch carries no `repo_id`. A chunk's serial is its own language's
+    in *serials* (the embedded language of a block it was read from), else
+    its file's, else 1. Ids are computed in one Python pass over their
+    columns: polars has no sha256, and its own hash is not stable across
+    versions. A blob at two paths of one batch gives its chunks twice, the
+    same rows, kept once; two different rows of one id are refused.
     """
-    if not chunks:
-        return ChunkStagingRow.create_empty()
-    return pl.DataFrame(TokenisedChunks.dump_python(chunks, mode="json")).pipe(
-        ChunkStagingRow.validate, cast=True
+    identities = chunks.select("blob_sha", "file_language", "start_byte", "end_byte").iter_rows()
+    return (
+        chunks.with_columns(
+            id=pl.Series([chunk_id(*identity) for identity in identities], dtype=pl.String),
+            content_tokens=search_tokens(pl.col("content")),
+            name_tokens=search_tokens(pl.col("name")),
+            extraction_serial=pl.col("language").replace_strict(
+                serials,
+                default=pl.col("file_language").replace_strict(
+                    serials, default=1, return_dtype=pl.Int32
+                ),
+                return_dtype=pl.Int32,
+            ),
+        )
+        .select(ChunkStagingRow.column_names())
+        .unique(maintain_order=True)
+        .pipe(ChunkStagingRow.validate, cast=True)
     )
 
 
-def staged_edges(edges: list[Edge], *, at: SnapshotRef) -> dy.DataFrame[EdgeStagingRow]:
+def staged_edges(
+    edges: dy.DataFrame[InferredEdgeRow], *, at: SnapshotRef
+) -> dy.DataFrame[EdgeStagingRow]:
     """Build a staging frame of edges scoped to *at*.
 
     Every row in the batch shares *at*, so `repo_id` and `snapshot_sha`
     are broadcast here rather than repeated per edge in SQL.
     """
-    if not edges:
-        return EdgeStagingRow.create_empty()
-    return (
-        pl.DataFrame(Edges.dump_python(edges, mode="json"))
-        .with_columns(
-            repo_id=pl.lit(at.repo.repo_id, dtype=pl.Int32),
-            snapshot_sha=pl.lit(at.snapshot_sha),
-        )
-        .pipe(EdgeStagingRow.validate, cast=True)
-    )
+    return edges.with_columns(
+        repo_id=pl.lit(at.repo.repo_id, dtype=pl.Int32),
+        snapshot_sha=pl.lit(at.snapshot_sha),
+    ).pipe(EdgeStagingRow.validate, cast=True)
 
 
 def staged_file_snapshots(
@@ -181,27 +176,10 @@ def staged_file_snapshots(
     )
 
 
-def staged_embeddings(
-    ids: list[str],
-    embeddings: list[list[float]],
-    truncated: list[bool],
-) -> dy.DataFrame[EmbeddingStagingRow]:
-    """Build a staging frame for `update_embeddings.sql`.
-
-    Paired lists (one embedding per id) -- callers maintain
-    correspondence.  All lists must have equal length.
-    """
-    if not ids:
-        return EmbeddingStagingRow.create_empty()
-    return pl.DataFrame(
-        {"id": ids, "embedding": embeddings, "embedding_truncated": truncated}
-    ).pipe(EmbeddingStagingRow.validate, cast=True)
-
-
 class SerialMapRow(dy.Schema):
     """Backs the cursor-registered `_serial_map` join view.
 
-    Not an insert target: `blob_is_current` left-joins a blob's chunks against
+    Not an insert target: `current_blobs` left-joins blobs' chunks against
     this view to check every chunk is at its language's current
     extraction serial. Maps language id -> current serial (the full
     registry, plus `""` for plaintext). `extraction_serial` is `Int32` to

@@ -1,116 +1,56 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "sql_postgres.sql",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "sql_postgres.sql",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "-- PostgreSQL dialect sample — SERIAL, JSONB, arrays, ENUM type, plpgsql.",
     "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "0202263c4558210b"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "sql_postgres.sql",
-    "kind": "variable",
     "name": "\"uuid-ossp\"",
-    "scope": "",
-    "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"",
-    "line_start": 3,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ea569708fd9107dd"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "sql_postgres.sql",
-    "kind": "class",
-    "name": "mood",
-    "scope": "",
-    "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')",
-    "line_start": 5,
-    "line_end": 5,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8935d150afcbbe2f"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "sql_postgres.sql",
-    "kind": "class",
-    "name": "users",
-    "scope": "",
-    "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE TABLE users (\n    id SERIAL PRIMARY KEY,\n    email TEXT UNIQUE NOT NULL,\n    profile JSONB DEFAULT '{}'::jsonb,\n    tags TEXT[],\n    created_at TIMESTAMPTZ DEFAULT now()\n)",
-    "line_start": 7,
-    "line_end": 13,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c959eda6cfcc840d"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "sql_postgres.sql",
-    "kind": "function",
-    "name": "greet",
-    "scope": "",
-    "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE FUNCTION greet(name TEXT) RETURNS TEXT\nLANGUAGE sql AS $$ SELECT 'Hello, ' || name $$",
-    "line_start": 15,
-    "line_end": 16,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "494263cbd1532edd"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "sql_postgres.sql",
     "kind": "variable",
-    "name": "idx_users_email",
+    "file_path": "sql_postgres.sql",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE INDEX idx_users_email ON users (email)",
+    "line_start": 3,
+    "line_end": 3
+  },
+  {
+    "name": "mood",
+    "kind": "class",
+    "file_path": "sql_postgres.sql",
+    "scope": "",
+    "language": "sql",
+    "line_start": 5,
+    "line_end": 5
+  },
+  {
+    "name": "users",
+    "kind": "class",
+    "file_path": "sql_postgres.sql",
+    "scope": "",
+    "language": "sql",
+    "line_start": 7,
+    "line_end": 13
+  },
+  {
+    "name": "greet",
+    "kind": "function",
+    "file_path": "sql_postgres.sql",
+    "scope": "",
+    "language": "sql",
+    "line_start": 15,
+    "line_end": 16
+  },
+  {
+    "name": "idx_users_email",
+    "kind": "variable",
+    "file_path": "sql_postgres.sql",
+    "scope": "",
+    "language": "sql",
     "line_start": 18,
-    "line_end": 18,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "64c23d29e5209b80"
+    "line_end": 18
   }
 ]

@@ -22,28 +22,6 @@ import dataframely as dy
 from rbtr.domain.models import ChunkKind
 from rbtr_eval.kinds import EXCLUDED_KINDS
 
-IDENTITY_COLUMNS: tuple[str, ...] = (
-    "file_path",
-    "scope",
-    "name",
-    "line_start",
-    "line_end",
-    "symbol_kind",
-)
-"""Identifies one target chunk. Two chunks can start on one line, so
-the span needs both ends and the kind."""
-
-MATCH_COLUMNS: tuple[str, ...] = tuple(c for c in IDENTITY_COLUMNS if c != "file_path")
-"""`IDENTITY_COLUMNS` without `file_path`, for joining a search result to
-the query whose target it is.
-
-A result carries every path its content sits at, so the target's path is
-matched by membership against `file_paths` rather than by equality. The
-rest of the identity still has to match column for column: derived from
-`IDENTITY_COLUMNS` so a column added there cannot be missed here, which
-would widen the join and let a sibling chunk score as the target.
-"""
-
 
 class QueryRow(dy.Schema):
     """One row per sampled query, emitted by `extract`.
@@ -51,26 +29,21 @@ class QueryRow(dy.Schema):
     The per-repo `<slug>.parquet` file is the
     persisted form of this schema.  `measure` and `tune`
     read those files via `pl.read_parquet` + `QueryRow.validate`.
-    `symbol_kind` spans the whole `ChunkKind` domain, so a target frame
-    joins one read from the index store; a `check` restricts the values
-    to the kinds the eval measures — every kind except `EXCLUDED_KINDS`.
+    A `check` restricts `symbol_kind` to the kinds the eval measures —
+    every kind except `EXCLUDED_KINDS`.
 
-    The key is `IDENTITY_COLUMNS` within a `slug`, plus the
-    `provenance` that generated the text: one target yields at most one
-    name, one body and one docstring query.
+    The target is the chunk `id` within a `slug`, the one a search hit
+    carries; the key adds the `provenance` that generated the text: one
+    target yields at most one name, one body and one docstring query.
     """
 
     slug = dy.String(primary_key=True)
-    file_path = dy.String(primary_key=True)
-    scope = dy.String(primary_key=True)
-    name = dy.String(primary_key=True)
-    line_start = dy.UInt32(primary_key=True)
-    line_end = dy.UInt32(primary_key=True)
+    id = dy.String(primary_key=True)
     symbol_kind = dy.Enum(
         (k.value for k in ChunkKind),
-        primary_key=True,
         check=lambda kind: ~kind.is_in(tuple(k.value for k in EXCLUDED_KINDS)),
     )
+    name = dy.String()
     language = dy.String()
     provenance = dy.String(primary_key=True)
     text = dy.String()
@@ -84,12 +57,7 @@ class ExpansionRow(dy.Schema):
     """
 
     slug = dy.String(primary_key=True)
-    file_path = dy.String(primary_key=True)
-    scope = dy.String(primary_key=True)
-    name = dy.String(primary_key=True)
-    line_start = dy.UInt32(primary_key=True)
-    line_end = dy.UInt32(primary_key=True)
-    symbol_kind = dy.Enum((k.value for k in ChunkKind), primary_key=True)
+    id = dy.String(primary_key=True)
     provenance = dy.String(primary_key=True)
     query_kind = dy.String()
     keywords = dy.List(dy.String())
@@ -117,7 +85,7 @@ class RepoHeader(dy.Schema):
 
 
 class QueryMeta(dy.Schema):
-    """Query identity columns, indexed by `query_idx`.
+    """Each query's target `id` and the columns it is broken down by, indexed by `query_idx`.
 
     Produced alongside the scored-candidate frame by
     `tune._collect_scored_candidates` and
@@ -131,9 +99,4 @@ class QueryMeta(dy.Schema):
     language = dy.String()
     provenance = dy.String()
     query_kind = dy.String()
-    file_path = dy.String()
-    scope = dy.String()
-    name = dy.String()
-    line_start = dy.UInt32()
-    line_end = dy.UInt32()
-    symbol_kind = dy.Enum(k.value for k in ChunkKind)
+    id = dy.String()

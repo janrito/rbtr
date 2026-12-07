@@ -1,4 +1,5 @@
 SELECT
+  repo_id,
   snapshot_sha,
   indexed_at
 FROM indexed_snapshots

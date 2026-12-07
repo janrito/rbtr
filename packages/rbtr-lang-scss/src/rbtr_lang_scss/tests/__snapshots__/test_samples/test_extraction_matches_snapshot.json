@@ -1,496 +1,276 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "config.scss",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "config.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "// Imported by scss.scss via `@use \"config\"`.",
     "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "10b9e0c7ef48dbc6"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "config.scss",
-    "kind": "variable",
     "name": "$brand",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "$brand: #00aa77;",
-    "line_start": 3,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "52e340a0eb1936f5"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "partials/dark.scss",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "// Used by scss.scss. Uses its own sibling by bare name, which only\n// resolves relative to this directory.",
-    "line_start": 1,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c6843977ca6a1f31"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "partials/dark.scss",
-    "kind": "import",
-    "name": "@use \"tokens\";",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "@use \"tokens\";",
-    "line_start": 3,
-    "line_end": 3,
-    "metadata": {
-      "module": "tokens",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "fb5ca20e552f6628"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "partials/dark.scss",
-    "kind": "class",
-    "name": ".greeting--dark",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": ".greeting--dark {\n  color: tokens.$ink;\n}",
-    "line_start": 5,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "1f9af74673427ce0"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "partials/tokens.scss",
     "kind": "variable",
-    "name": "$ink",
+    "file_path": "config.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "// Used by partials/dark.scss as a bare sibling.\n$ink: #eeeeee;",
-    "line_start": 1,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "6422526823945bc5"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "reset.scss",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "// Imported by scss.scss via `@import \"reset\"`.",
-    "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "10b9e0c7ef48dbc6"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "reset.scss",
-    "kind": "class",
-    "name": "*",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "* {\n  margin: 0;\n  padding: 0;\n}",
     "line_start": 3,
-    "line_end": 6,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "719eb53fd28a4226"
+    "line_end": 3
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
+    "name": "",
     "kind": "comment",
-    "name": "",
+    "file_path": "partials/dark.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "// Greeter theme (SCSS).\n//\n// The SCSS plugin extracts $-variables, @mixin and @function definitions,\n// rule sets (including %placeholders and nested rules), @media/@charset/\n// @keyframes as doc sections, and @use/@forward/@import as imports.",
     "line_start": 1,
-    "line_end": 5,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "cff1e9ff754e1d2d"
+    "line_end": 2
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "config_key",
-    "name": "",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "@charset \"UTF-8\";",
-    "line_start": 7,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "1acf400ee24cb6b3"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
+    "name": "@use \"tokens\";",
     "kind": "import",
-    "name": "@use \"config\";",
+    "file_path": "partials/dark.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "@use \"config\";",
+    "line_start": 3,
+    "line_end": 3,
+    "imports": [
+      {
+        "module": "tokens",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": ".greeting--dark",
+    "kind": "class",
+    "file_path": "partials/dark.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 5,
+    "line_end": 7
+  },
+  {
+    "name": "$ink",
+    "kind": "variable",
+    "file_path": "partials/tokens.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 1,
+    "line_end": 2
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "reset.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "*",
+    "kind": "class",
+    "file_path": "reset.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 3,
+    "line_end": 6
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "scss.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 1,
+    "line_end": 5
+  },
+  {
+    "name": "",
+    "kind": "config_key",
+    "file_path": "scss.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 7,
+    "line_end": 7
+  },
+  {
+    "name": "@use \"config\";",
+    "kind": "import",
+    "file_path": "scss.scss",
+    "scope": "",
+    "language": "scss",
     "line_start": 9,
     "line_end": 9,
-    "metadata": {
-      "module": "config",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "5b65dc8850d3d6d5"
+    "imports": [
+      {
+        "module": "config",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "import",
     "name": "@forward \"theme\";",
+    "kind": "import",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "@forward \"theme\";",
     "line_start": 10,
     "line_end": 10,
-    "metadata": {
-      "module": "theme",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d5fd0a10aa078b1b"
+    "imports": [
+      {
+        "module": "theme",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "import",
     "name": "@import \"reset\";",
+    "kind": "import",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "@import \"reset\";",
     "line_start": 11,
     "line_end": 11,
-    "metadata": {
-      "module": "reset",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b8bb8586a8f0b2f3"
+    "imports": [
+      {
+        "module": "reset",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "variable",
     "name": "$primary",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "$primary: #333;",
-    "line_start": 13,
-    "line_end": 13,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "eb470061d1a7b0d7"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
     "kind": "variable",
+    "file_path": "scss.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 13,
+    "line_end": 13
+  },
+  {
     "name": "$spacing",
+    "kind": "variable",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "$spacing: 8px;",
     "line_start": 14,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f2f236eb0be1b193"
+    "line_end": 14
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "function",
     "name": "flex-center",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": "@mixin flex-center($direction: row) {\n  display: flex;\n  flex-direction: $direction;\n  align-items: center;\n}",
-    "line_start": 16,
-    "line_end": 20,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "e0552982f0d82fec"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
     "kind": "function",
+    "file_path": "scss.scss",
+    "scope": "",
+    "language": "scss",
+    "line_start": 16,
+    "line_end": 20
+  },
+  {
     "name": "rem",
+    "kind": "function",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "@function rem($px) {\n  @return $px * 1rem;\n}",
     "line_start": 22,
-    "line_end": 24,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d473ca15da3fdc5f"
+    "line_end": 24
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "class",
     "name": "%card-base",
+    "kind": "class",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "%card-base {\n  border-radius: 4px;\n  padding: $spacing;\n}",
     "line_start": 26,
-    "line_end": 29,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8f095b47d2535eb6"
+    "line_end": 29
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "class",
     "name": ".greeter",
+    "kind": "class",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": ".greeter {\n  color: $primary;\n  @include flex-center(column);\n\n  &:hover {\n    color: blue;\n  }\n}",
     "line_start": 31,
-    "line_end": 38,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "a2cb287a9ded83d2"
+    "line_end": 38
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "class",
     "name": "&:hover",
+    "kind": "class",
+    "file_path": "scss.scss",
     "scope": ".greeter",
     "language": "scss",
-    "file_language": "scss",
-    "content": "&:hover {\n    color: blue;\n  }",
     "line_start": 35,
-    "line_end": 37,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c80bf42a8e0a332e"
+    "line_end": 37
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "class",
     "name": "",
+    "kind": "class",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "@media (max-width: 600px) {\n  .greeter {\n    font-size: rem(14);\n  }\n}",
     "line_start": 40,
-    "line_end": 44,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "458eced79f685c08"
+    "line_end": 44
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
-    "kind": "class",
     "name": ".greeter",
-    "scope": "",
-    "language": "scss",
-    "file_language": "scss",
-    "content": ".greeter {\n    font-size: rem(14);\n  }",
-    "line_start": 41,
-    "line_end": 43,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "065098f107e87ec7"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "scss.scss",
     "kind": "class",
-    "name": "greeting-fade",
+    "file_path": "scss.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "@keyframes greeting-fade {\n  from {\n    opacity: 0;\n  }\n  to {\n    opacity: 1;\n  }\n}",
-    "line_start": 46,
-    "line_end": 53,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "a56c5673f0ac04b8"
+    "line_start": 41,
+    "line_end": 43
   },
   {
-    "blob_sha": "sha1",
+    "name": "greeting-fade",
+    "kind": "class",
     "file_path": "scss.scss",
-    "kind": "import",
-    "name": "@use \"partials/dark\";",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "@use \"partials/dark\";",
+    "line_start": 46,
+    "line_end": 53
+  },
+  {
+    "name": "@use \"partials/dark\";",
+    "kind": "import",
+    "file_path": "scss.scss",
+    "scope": "",
+    "language": "scss",
     "line_start": 55,
     "line_end": 55,
-    "metadata": {
-      "module": "partials/dark",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f356c78c2fc2927d"
+    "imports": [
+      {
+        "module": "partials/dark",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "theme.scss",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "theme.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "// Re-exported by scss.scss via `@forward \"theme\"`.",
     "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "10b9e0c7ef48dbc6"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "theme.scss",
-    "kind": "variable",
     "name": "$radius",
+    "kind": "variable",
+    "file_path": "theme.scss",
     "scope": "",
     "language": "scss",
-    "file_language": "scss",
-    "content": "$radius: 6px;",
     "line_start": 3,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "1780202d18786446"
+    "line_end": 3
   }
 ]

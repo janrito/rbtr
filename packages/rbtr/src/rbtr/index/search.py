@@ -17,21 +17,20 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import dataframely as dy
-import duckdb
 import polars as pl
 import structlog
 
 from rbtr.config import WeightTriple, config
-from rbtr.domain.models import ChunkKind, QueryKind, ScoredChunk, ScoredChunks
-from rbtr.domain.tokenise import tokenise_code
+from rbtr.domain.models import ChunkKind, NameTier, QueryKind, ScoredChunk, ScoredChunks
+from rbtr.domain.tokenise import search_tokens
 from rbtr.index.classify import classify_query
 from rbtr.index.results import (
     ChunkPathResultRow,
-    ChunkResultRow,
     EdgeResultRow,
     FusedRow,
     FusionInputRow,
-    ScoredChunkResultRow,
+    best_name_match,
+    reply_imports,
 )
 
 if TYPE_CHECKING:
@@ -42,64 +41,22 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# Import and doc_section chunks produce misleadingly high cosine
-# scores due to short, keyword-dense content.  Filtering them
-# from the semantic pool lets real definitions surface.
-_SEMANTIC_EXCLUDE = frozenset({ChunkKind.IMPORT, ChunkKind.DOC_SECTION})
 
+def _name_score_expr() -> pl.Expr:
+    """A chunk's name signal, by how well the request names it (`name_tier`).
 
-def _filter_semantic(
-    frame: pl.DataFrame,
-    pool_size: int,
-) -> dy.DataFrame[ScoredChunkResultRow]:
-    """Remove excluded chunk kinds and limit to `pool_size`."""
-    return ScoredChunkResultRow.cast(
-        frame.filter(
-            ~pl.col("kind").cast(pl.String).is_in([k.value for k in _SEMANTIC_EXCLUDE])
-        ).head(pool_size)
-    )
-
-
-def _name_score_expr(query: str) -> pl.Expr:
-    """Score how well *query* matches each chunk name.
-
-    Operates on the `name` column, case-insensitive.  Checks
-    whole-query matching first (exact > prefix > substring),
-    then falls back to token-level matching: if every token in
-    the query appears in the name, scores 0.4.  This handles
-    multi-word concept queries like `"import edge"` matching
-    `"infer_import_edges"`.
-
-    Returns:
-        1.0  exact match,
-        0.8  prefix match,
-        0.5  substring match,
-        0.4  all query tokens found in name,
-        0.0  no match.
+    1.0 for an exact name, case aside; 0.8 a prefix; 0.5 a substring;
+    0.4 every word of the request in the name.
     """
-    query_lower = query.lower()
-    if not query_lower:
-        return pl.lit(0.0)
-
-    name_lower = pl.col("name").str.to_lowercase()
-
-    # Token-level: every query token must appear in name.
-    tokens = query_lower.split()
-    if len(tokens) > 1:
-        all_tokens_found = name_lower.str.contains(tokens[0], literal=True)
-        for token in tokens[1:]:
-            all_tokens_found = all_tokens_found & name_lower.str.contains(token, literal=True)
-    else:
-        all_tokens_found = pl.lit(False)
-
+    tier = pl.col("name_tier")
     return (
-        pl.when(name_lower == pl.lit(query_lower))
+        pl.when(tier <= NameTier.CASELESS)
         .then(1.0)
-        .when(name_lower.str.starts_with(query_lower))
+        .when(tier == NameTier.PREFIX)
         .then(0.8)
-        .when(name_lower.str.contains(query_lower, literal=True))
+        .when(tier == NameTier.SUBSTRING)
         .then(0.5)
-        .when(all_tokens_found)
+        .when(tier == NameTier.EVERY_WORD)
         .then(0.4)
         .otherwise(0.0)
     )
@@ -133,6 +90,10 @@ def _kind_boost_expr() -> pl.Expr:
         .when(kind == ChunkKind.COMMENT)
         .then(0.5)
         .when(kind == ChunkKind.RAW_CHUNK)
+        .then(0.5)
+        .when(kind == ChunkKind.FRAGMENT)
+        .then(0.5)
+        .when(kind == ChunkKind.STATEMENT)
         .then(0.5)
         .when(kind == ChunkKind.MIGRATION)
         .then(0.4)
@@ -207,6 +168,19 @@ def _file_category_penalty_expr() -> pl.Expr:
     )
 
 
+def edge_weight() -> pl.Expr:
+    """The configured weight of each row's edge `kind` (`config.edge_weights`); 1 when unlisted."""
+    return (
+        pl.col("kind")
+        .cast(pl.String)
+        .replace_strict(
+            {kind.value: weight for kind, weight in config.edge_weights.items()},
+            default=1.0,
+            return_dtype=pl.Float64,
+        )
+    )
+
+
 def _importance_expr() -> pl.Expr:
     """Ranking boost from inbound edge count.
 
@@ -239,9 +213,10 @@ def compute_proximity(
     adding one column to an ad-hoc scored frame.
 
     Candidates in a changed file get 1.5.  Candidates with an
-    edge (import, call, etc.) to a chunk in a changed file get
-    1.2.  Candidates in the same directory as a changed file
-    get 1.1.  All others get 1.0 (neutral).
+    edge to a chunk in a changed file get 1 + 0.2 times the
+    largest such edge's kind weight (`edge_weight`): 1.2 at the
+    default weight.  Candidates in the same directory as a
+    changed file get 1.1.  All others get 1.0 (neutral).
 
     Args:
         scored:        Candidate frame with at least `id` and
@@ -255,42 +230,46 @@ def compute_proximity(
     """
     candidate_id_list = scored["id"].to_list()
 
-    has_edge_list: list[str] = []
+    lifts = pl.DataFrame(schema={"id": pl.String, "lift": pl.Float64})
     if not edges.is_empty():
         pairs = pl.concat(
             [
                 edges.select(
-                    candidate_id=pl.col("source_id"), neighbour_id=pl.col("target_id")
+                    "kind", candidate_id=pl.col("source_id"), neighbour_id=pl.col("target_id")
                 ).filter(pl.col("candidate_id").is_in(candidate_id_list)),
                 edges.select(
-                    candidate_id=pl.col("target_id"), neighbour_id=pl.col("source_id")
+                    "kind", candidate_id=pl.col("target_id"), neighbour_id=pl.col("source_id")
                 ).filter(pl.col("candidate_id").is_in(candidate_id_list)),
             ]
         )
-        has_edge_list = (
+        lifts = (
             pairs.join(
                 chunk_paths.rename({"file_path": "nb_path"}),
                 left_on="neighbour_id",
                 right_on="id",
             )
             .filter(pl.col("nb_path").is_in(list(changed_files)))
-            .select("candidate_id")
-            .unique()
-            .to_series()
-            .to_list()
+            .group_by("candidate_id")
+            .agg(lift=(0.2 * edge_weight()).max())
+            .filter(pl.col("lift") > 0)
+            .select(id="candidate_id", lift="lift")
         )
 
     changed_dirs = sorted(cf.rsplit("/", 1)[0] for cf in changed_files if "/" in cf)
 
-    return scored.with_columns(
-        pl.when(pl.col("file_path").is_in(list(changed_files)))
-        .then(1.5)
-        .when(pl.col("id").is_in(has_edge_list))
-        .then(1.2)
-        .when(pl.col("file_path").str.replace(r"/[^/]+$", "").is_in(changed_dirs))
-        .then(1.1)
-        .otherwise(1.0)
-        .alias("proximity"),
+    return (
+        scored.join(lifts, on="id", how="left")
+        .with_columns(
+            pl.when(pl.col("file_path").is_in(list(changed_files)))
+            .then(1.5)
+            .when(pl.col("lift").is_not_null())
+            .then(1.0 + pl.col("lift"))
+            .when(pl.col("file_path").str.replace(r"/[^/]+$", "").is_in(changed_dirs))
+            .then(1.1)
+            .otherwise(1.0)
+            .alias("proximity"),
+        )
+        .drop("lift")
     )
 
 
@@ -306,7 +285,6 @@ def _normalise_col(col: str) -> pl.Expr:
 
 def fuse_scores(
     scored: dy.DataFrame[FusionInputRow],
-    query: str,
     *,
     alpha: float,
     beta: float,
@@ -315,9 +293,11 @@ def fuse_scores(
 ) -> dy.DataFrame[FusedRow]:
     """Fuse three signal channels into a ranked result frame.
 
-    Receives a `FusionInputRow` frame.  Computes name match
-    scores, normalises all channels, applies kind boost and
-    file penalty, and returns the top-k `FusedRow` frame.
+    Receives a `FusionInputRow` frame, one row per chunk and path.
+    Normalises all three channels, applies kind boost and file
+    penalty, then keeps one row per chunk per repo (its best-scoring
+    path's, with every path in `file_paths`) and returns the top-k
+    `FusedRow` frame.
     """
     if scored.is_empty():
         return FusedRow.create_empty()
@@ -325,11 +305,6 @@ def fuse_scores(
     # From here on, `scored` gains computed columns beyond
     # FusionInputRow.  Work with pl.DataFrame internally.
     frame: pl.DataFrame = scored
-
-    # Name score
-    frame = frame.with_columns(
-        _name_score_expr(query).alias("name_match"),
-    )
 
     # Normalise all three channels at once
     frame = frame.with_columns(
@@ -355,9 +330,15 @@ def fuse_scores(
         ).alias("score"),
     )
 
-    # Top-k
+    # One row per chunk per repo, before the cut, so the cut counts distinct
+    # chunks: the row of its best-scoring path, and every path it was found at.
     return (
         frame.sort("score", "id", descending=[True, False])
+        .group_by("id", "repo_id", maintain_order=True)
+        .agg(
+            pl.col("file_path").unique().sort().alias("file_paths"),
+            pl.all().exclude("id", "repo_id").first(),
+        )
         .head(top_k)
         .with_columns(
             pl.col("score").alias("fusion"),
@@ -390,7 +371,7 @@ def match_preview_exprs(tokens: Sequence[str]) -> tuple[pl.Expr, pl.Expr]:
     caller order, or `[]` when none.
 
     *tokens* must already be lowercased (the caller tokenises the
-    query with `tokenise_code`). Matching is case-insensitive literal
+    query with `search_tokens`). Matching is case-insensitive literal
     substring containment, so a tokenised fragment like `deps` matches
     inside a compound identifier such as `AgentDeps` — the behaviour
     that drives sub-span highlighting.
@@ -436,33 +417,20 @@ def materialise_scored(
     tokenised the same way BM25 saw the query. When `None`, those
     fields keep their `ScoredChunk` defaults.
 
-    Candidates arrive as `(chunk, path)` pairs — the join emits a row
-    per location, so location-sensitive signals like `file_penalty`
-    apply per path. They are collapsed here, after ranking: one result
-    per chunk *per repo*, carrying every path it was found at there and
-    keeping the row of its best-scoring location.
+    *frame* holds one row per chunk per repo, in rank order.
     """
     if frame.is_empty():
         return []
     preview_cols: list[pl.Expr] = []
     if lex_query is not None:
-        offset_expr, terms_expr = match_preview_exprs(tokenise_code(lex_query).split())
+        offset_expr, terms_expr = match_preview_exprs(
+            pl.select(search_tokens(pl.lit(lex_query))).item().split()
+        )
         preview_cols = [
             offset_expr.alias("match_line_offset"),
             terms_expr.alias("matched_terms"),
         ]
-    collapsed = (
-        frame.with_columns(preview_cols)
-        .sort("score", "id", descending=[True, False])
-        # Keyed by repo as well as chunk: one repo's copy of shared
-        # content is a separate result, attributed to it.
-        .group_by("id", "repo_id", maintain_order=True)
-        .agg(
-            pl.col("file_path").unique().sort().alias("file_paths"),
-            pl.all().exclude("id", "repo_id", "file_path").first(),
-        )
-    )
-    rows = collapsed.to_dicts()
+    rows = frame.with_columns(*preview_cols, reply_imports()).to_dicts()
     for row in rows:
         row["query_kind"] = query_kind
         if repo_paths is not None:
@@ -547,69 +515,42 @@ def _retrieve(
     lex_query: str,
     query_vecs: list[list[float]],
     *,
-    top_k: int = 10,
     changed_files: set[str] | None = None,
 ) -> dy.DataFrame[FusionInputRow]:
-    """Three-channel retrieval + merge + importance + proximity.
+    """The candidates for *query* in the snapshots *refs* name, each scored on every channel.
 
-    *refs* is the list of `(repo_id, snapshot_sha)` snapshots to
-    search.  A single-repo search passes one ref; cross-repo
-    search passes one per indexed repo and the channels span all
-    of them in a single query each.
-
-    `lex_query` is the BM25 query (already augmented with
-    expansion keywords if applicable).  `query_vecs` are the
-    pre-embedded query vectors for the semantic channel (empty
-    to skip semantic).
+    A candidate is a chunk the name, keyword or meaning channel
+    gathered. Each carries its name score for *query*, its BM25 for
+    *lex_query* (the query with any expansion keywords) and its best
+    cosine against *query_vecs*, whichever channel gathered it; a score
+    is 0 only where the chunk lacks the signal. Each also carries its
+    importance, and its proximity to *changed_files* (1 without them).
+    An empty *query_vecs* searches without meaning.
     """
-    # Channel 1: BM25 lexical
-    pool_size = top_k * config.retrieval_multiplier_lexical
-    lex_frame = index.fulltext_matches(lex_query, within=refs, top_k=pool_size)
-
-    # Channel 2: semantic (embedding cosine)
-    sem_frame = ScoredChunkResultRow.create_empty()
-    if query_vecs:
-        try:
-            sem_fetch = top_k * config.retrieval_multiplier_semantic
-            raw_sem = index.similar_matches(query_vecs, within=refs, top_k=sem_fetch)
-            sem_frame = _filter_semantic(raw_sem, pool_size)
-        except duckdb.OutOfMemoryException:
-            raise
-        except duckdb.Error:
-            pass
-
-    # Channel 3: name match
-    name_frame = index.name_matches(query, within=refs)
-
-    # Merge candidates with scores via outer joins
-    chunk_cols = list(ChunkResultRow.columns())
-    scored = (
-        lex_frame.rename({"score": "lexical"})
-        .join(
-            sem_frame.rename({"score": "semantic"}),
-            on=chunk_cols,
-            how="full",
-            coalesce=True,
-        )
-        .join(name_frame, on=chunk_cols, how="full", coalesce=True)
-        .with_columns(
-            pl.col("lexical").fill_null(0.0),
-            pl.col("semantic").fill_null(0.0),
-        )
+    # The name channel's candidates are the chunks read-symbol would return.
+    tiers = index.name_tiers(query, within=refs)
+    named = tiers.filter(best_name_match())["id"].unique().to_list()
+    candidates = index.search_candidates(
+        lex_query,
+        query_vecs,
+        named,
+        within=refs,
+        lexical_n=config.retrieval_candidates_lexical,
+        semantic_n=config.retrieval_candidates_semantic,
+        edge_weights=config.edge_weights,
     )
-
-    # Importance (inbound-degree)
-    candidate_ids = scored["id"].to_list()
-    degree_frame = index.inbound_degrees(candidate_ids, within=refs)
-    if not degree_frame.is_empty():
-        imp = degree_frame.with_columns(
-            _importance_expr().alias("importance"),
-        ).select(pl.col("chunk_id").alias("id"), "importance")
-        scored = scored.join(imp, on="id", how="left").with_columns(
-            pl.col("importance").fill_null(1.0),
-        )
-    else:
-        scored = scored.with_columns(pl.lit(1.0).alias("importance"))
+    # Every candidate's name score, from its best tier at any path.
+    name_match = (
+        tiers.group_by("id")
+        .agg(pl.col("name_tier").min())
+        .select("id", name_match=_name_score_expr())
+    )
+    scored = candidates.join(name_match, on="id", how="left").with_columns(
+        pl.col("lexical").fill_null(0.0),
+        pl.col("semantic").fill_null(0.0),
+        pl.col("name_match").fill_null(0.0),
+        _importance_expr().alias("importance"),
+    )
 
     # Proximity (diff distance)
     if changed_files:
@@ -692,7 +633,6 @@ def search(
         query,
         lex_query,
         query_vecs,
-        top_k=top_k,
         changed_files=changed_files,
     )
 
@@ -710,7 +650,6 @@ def search(
     fuse_top_k = max(pool, top_k) if reranker is not None else top_k
     frame = fuse_scores(
         candidates,
-        query,
         alpha=alpha,
         beta=beta,
         gamma=gamma,

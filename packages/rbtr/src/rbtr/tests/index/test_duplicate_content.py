@@ -11,6 +11,7 @@ the index collapses the copies it fans out into.
 from __future__ import annotations
 
 import polars as pl
+import pytest
 
 from rbtr.domain.models import SnapshotRef
 from rbtr.index.index import Index
@@ -23,7 +24,7 @@ def test_identical_files_are_indexed_at_every_path(dup_index: Index, dup_ref: Sn
     `src/shared.py` and `lib/shared.py` are byte-identical, so they
     share one row; each path must still reach it.
     """
-    paths = {c.file_path for c in dup_index.chunks(at=dup_ref)}
+    paths = set(dup_index.chunks(at=dup_ref)["file_path"])
 
     assert "src/shared.py" in paths
     assert "lib/shared.py" in paths
@@ -35,13 +36,7 @@ def test_list_symbols_finds_the_duplicated_copy(dup_index: Index, dup_ref: Snaps
     The outline of a file cannot depend on whether an identical file
     was indexed first.
     """
-    names = [
-        c.name
-        for c in dup_index.chunks(
-            at=dup_ref,
-            file_path="lib/shared.py",
-        )
-    ]
+    names = dup_index.chunks(at=dup_ref, file_path="lib/shared.py")["name"].to_list()
 
     assert "parse_manifest" in names
 
@@ -57,27 +52,26 @@ def test_same_bytes_in_two_languages_keep_separate_chunks(
     the other's. Keyed on content alone, the second copy would re-extract
     and the delete would take the first's chunks with it.
     """
-    declarations = {
-        c.language
-        for c in dup_index.chunks(
+    declarations = set(
+        dup_index.chunks(
             at=dup_ref,
             file_path="types/api.d.ts",
-        )
-    }
-    bundle = {
-        c.language
-        for c in dup_index.chunks(
+        )["language"]
+    )
+    bundle = set(
+        dup_index.chunks(
             at=dup_ref,
             file_path="dist/api.js",
-        )
-    }
+        )["language"]
+    )
 
     assert declarations == {"typescript"}
     assert bundle == {"javascript"}
 
 
+@pytest.mark.parametrize("top_k", [10, 1])
 def test_a_copy_adds_a_location_without_demoting_the_source(
-    dup_index: Index, dup_ref: SnapshotRef
+    dup_index: Index, dup_ref: SnapshotRef, top_k: int
 ) -> None:
     """A copy adds a location without dragging the ranking down.
 
@@ -86,14 +80,24 @@ def test_a_copy_adds_a_location_without_demoting_the_source(
     separately — the join emits the row once per path, and the vendored
     copy scores 0.3 against the source's 1.0 — and the collapse keeps
     the better of the two. Copying a file into `node_modules` therefore
-    cannot demote the original.
+    cannot demote the original, and the copy is listed even when its own
+    row ranks below the cut.
     """
-    results = search(dup_index, "normalise_widget", within=[dup_ref], top_k=10)
+    results = search(dup_index, "normalise_widget", within=[dup_ref], top_k=top_k)
     hits = [r for r in results if "src/dup.py" in r.file_paths]
 
     assert len(hits) == 1, f"the copies did not collapse: {[r.file_paths for r in results]}"
     assert hits[0].file_paths == ["node_modules/dup.py", "src/dup.py"]
     assert hits[0].file_penalty == 1.0, "the vendored copy set the penalty"
+
+
+def test_copies_take_one_place_in_the_results_asked_for(
+    dup_index: Index, dup_ref: SnapshotRef
+) -> None:
+    """`parse_manifest` sits at two paths that rank alike; asking for two gives two chunks."""
+    results = search(dup_index, "parse_manifest", within=[dup_ref], top_k=2)
+
+    assert len({r.id for r in results}) == len(results) == 2
 
 
 def test_counting_collapses_the_copies(dup_index: Index, dup_ref: SnapshotRef) -> None:
@@ -103,7 +107,7 @@ def test_counting_collapses_the_copies(dup_index: Index, dup_ref: SnapshotRef) -
     fanned out would set the progress total above the work there is to do.
     """
     located = dup_index.chunks(at=dup_ref)
-    chunks = {c.id for c in located}
+    chunks = set(located["id"])
     assert len(located) > len(chunks), "nothing was duplicated"
 
     counts = dup_index.chunk_counts_for_snapshot(at=dup_ref)
@@ -129,3 +133,9 @@ def test_an_import_records_which_copy_it_came_from(dup_index: Index, dup_ref: Sn
         f"no edge from the caller: {sorted(edges['source_path'].unique().to_list())}"
     )
     assert set(from_caller["target_path"].to_list()) <= {"src/dup.py", "node_modules/dup.py"}
+    relatives = edges.filter(pl.col("source_path").is_in(["src/referrer.py", "lib/referrer.py"]))
+    assert relatives["source_id"].n_unique() == 1
+    assert relatives.select("source_path", "target_path").sort("source_path").rows() == [
+        ("lib/referrer.py", "lib/shared.py"),
+        ("src/referrer.py", "src/shared.py"),
+    ]

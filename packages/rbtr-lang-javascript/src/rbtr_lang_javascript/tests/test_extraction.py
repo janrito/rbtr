@@ -8,63 +8,74 @@ from __future__ import annotations
 
 from pytest_cases import parametrize_with_cases
 
-from rbtr.domain.models import ChunkKind, ImportMeta
-from rbtr.git import FileEntry
-from rbtr.languages.extract import extract_file
+from rbtr.domain.models import (
+    ChunkKind,
+    EdgeKind,
+    ImportMeta,
+)
+from rbtr.testing import Indexed
+from rbtr.testing.assertions import Referrer, Target, assert_reached
+from rbtr.testing.reads import outline
 
 
-@parametrize_with_cases("lang, source, expected", cases=".cases_extraction", has_tag="symbol")
-def test_extracts_expected_symbols(lang: str, source: str, expected: list) -> None:
-    """Each expected (kind, name, scope) tuple appears in the output."""
-    chunks = extract_file(FileEntry("input", "sha1", source.encode()), lang)
-    symbols = [(c.kind, c.name, c.scope) for c in chunks]
+@parametrize_with_cases("files, expected", cases=".cases_extraction", has_tag="symbol")
+def test_extracts_expected_symbols(indexed: Indexed, files: dict[str, str], expected: list) -> None:
+    """Each expected (kind, name, scope) tuple appears in the outline."""
+    with indexed(files) as build:
+        reply = outline(build)
+    symbols = [(s.kind, s.name, s.scope) for s in reply]
     for exp in expected:
         assert exp in symbols, f"expected {exp} not found in {symbols}"
 
 
 @parametrize_with_cases(
-    "lang, source, expected_kinds, expected_methods", cases=".cases_extraction", has_tag="mixed"
+    "files, expected_kinds, expected_methods", cases=".cases_extraction", has_tag="mixed"
 )
 def test_extracts_all_expected_kinds(
-    lang: str,
-    source: str,
+    indexed: Indexed,
+    files: dict[str, str],
     expected_kinds: set[str],
     expected_methods: list[tuple[str, str]],
 ) -> None:
     """Realistic source produces all expected chunk kinds and method scoping."""
-    chunks = extract_file(FileEntry("input", "sha1", source.encode()), lang)
-    kinds = {c.kind for c in chunks}
+    with indexed(files) as build:
+        reply = outline(build)
+    kinds = {s.kind for s in reply}
     for kind in expected_kinds:
         assert kind in kinds, f"expected kind {kind!r} not in {kinds}"
-    methods = [(c.name, c.scope) for c in chunks if c.kind == ChunkKind.METHOD]
+    methods = [(s.name, s.scope) for s in reply if s.kind == ChunkKind.METHOD]
     for name, scope in expected_methods:
         assert (name, scope) in methods, f"expected method ({name}, {scope}) not in {methods}"
 
 
-@parametrize_with_cases("lang, source, expected", cases=".cases_extraction", has_tag="import")
-def test_extracts_import_metadata(lang: str, source: str, expected: dict) -> None:
-    """First import chunk has the expected metadata."""
-    chunks = extract_file(FileEntry("input", "sha1", source.encode()), lang)
-    imports = [c for c in chunks if c.kind == ChunkKind.IMPORT]
-    assert len(imports) >= 1, f"no import chunks extracted from {source!r}"
-    assert imports[0].metadata == ImportMeta(**expected)
+@parametrize_with_cases("files, expected", cases=".cases_extraction", has_tag="import")
+def test_extracts_import_metadata(indexed: Indexed, files: dict[str, str], expected: dict) -> None:
+    """The first import has the expected metadata."""
+    with indexed(files) as build:
+        reply = outline(build)
+    imports = [meta for s in reply for meta in s.imports]
+    assert imports, f"no import extracted from {files!r}"
+    assert imports[0] == ImportMeta(**expected)
 
 
 @parametrize_with_cases(
-    "lang, source, count, metadata_list", cases=".cases_extraction", has_tag="multi_import"
+    "files, count, metadata_list", cases=".cases_extraction", has_tag="multi_import"
 )
 def test_extracts_multi_import(
-    lang: str, source: str, count: int, metadata_list: list[dict]
+    indexed: Indexed,
+    files: dict[str, str],
+    count: int,
+    metadata_list: list[dict],
 ) -> None:
     """Multiple imports have correct count and per-import metadata."""
-    chunks = extract_file(FileEntry("input", "sha1", source.encode()), lang)
-    imports = [c for c in chunks if c.kind == ChunkKind.IMPORT]
+    with indexed(files) as build:
+        reply = outline(build)
+    imports = [meta for s in reply for meta in s.imports]
     assert len(imports) == count
-    for imp, expected in zip(imports, metadata_list, strict=True):
-        assert imp.metadata == ImportMeta(**expected)
+    assert imports == [ImportMeta(**expected) for expected in metadata_list]
 
 
-def test_re_export_is_an_import_carrying_its_module() -> None:
+def test_re_export_is_an_import_carrying_its_module(indexed: Indexed) -> None:
     """A re-export reads from another module, so it resolves like an import.
 
     It is also how a symbol reaches a consumer that never names the file
@@ -74,7 +85,54 @@ def test_re_export_is_an_import_carrying_its_module() -> None:
 export * from "./c";
 export { helper } from "./b";
 """
-    chunks = list(extract_file(FileEntry("input.ts", "sha1", src.encode()), "typescript"))
-    imports = [(c.metadata.module, c.content) for c in chunks if c.kind == ChunkKind.IMPORT]
-    assert ("c", 'export * from "./c";') in imports
-    assert ("b", 'export { helper } from "./b";') in imports
+    with indexed({"input.ts": src}) as build:
+        chunks = outline(build)
+    imports = [(meta.module, c.name) for c in chunks for meta in c.imports]
+    assert ("./c", 'export * from "./c";') in imports
+    assert ("./b", 'export { helper } from "./b";') in imports
+
+
+@parametrize_with_cases("files, reached", cases=".cases_extraction", has_tag="references")
+def test_a_call_or_base_reaches_what_it_names(
+    indexed: Indexed,
+    files: dict[str, str],
+    reached: dict[Target, set[Referrer]],
+) -> None:
+    """Each target `(path, symbol)` is reached by exactly the callers and subclasses named."""
+    with indexed(files) as build:
+        assert_reached(build, reached, edges={EdgeKind.CALLS, EdgeKind.INHERITS})
+
+
+def test_tests_and_statements_are_chunks_holding_what_is_captured_in_them(indexed: Indexed) -> None:
+    """A `test` is one test, its callback's comment inside it; a `describe` holds a helper and an `it`; JSDoc above a method folds into it; a top-level `if` is a statement."""
+    src = """\
+test("hello", () => {
+  // check it
+  expect(1).toBe(1);
+});
+
+describe("group", () => {
+  function helper() {}
+  it("works", () => {});
+});
+
+class A {
+  /** Doc for m. */
+  m() {}
+}
+
+if (ready) {
+  go();
+}
+"""
+    with indexed({"a.ts": src}) as build:
+        reply = outline(build)
+    assert sorted((s.line_start, s.line_end, s.kind.value, s.name) for s in reply) == [
+        (1, 4, "test_function", "hello"),
+        (6, 9, "test_function", "group"),
+        (7, 7, "function", "helper"),
+        (8, 8, "test_function", "works"),
+        (11, 14, "class", "A"),
+        (12, 13, "method", "m"),
+        (16, 18, "statement", ""),
+    ]

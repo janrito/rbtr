@@ -191,16 +191,12 @@ async def _expand_one(
     total: int,
     on_progress: ProgressCallback | None,
     slug: str,
-    file_path: str,
-    scope: str,
+    chunk_id: str,
     name: str,
-    line_start: int,
-    line_end: int,
-    symbol_kind: str,
     provenance: str,
     text: str,
     kind: QueryKind,
-    model: str | Model,
+    model: str | Model[None],
     semaphore: asyncio.Semaphore,
 ) -> None:
     """Call the LLM for one query; append an ExpansionRow dict on success."""
@@ -233,12 +229,7 @@ async def _expand_one(
     results.append(
         {
             "slug": slug,
-            "file_path": file_path,
-            "scope": scope,
-            "name": name,
-            "line_start": line_start,
-            "line_end": line_end,
-            "symbol_kind": symbol_kind,
+            "id": chunk_id,
             "provenance": provenance,
             "query_kind": kind.value,
             "keywords": output.keywords,
@@ -252,7 +243,7 @@ async def _expand_one(
 
 def expand_queries(
     queries: dy.DataFrame[QueryRow],
-    model: str | Model,
+    model: str | Model[None],
     *,
     concurrency: int = 10,
     on_progress: ProgressCallback | None = None,
@@ -284,12 +275,8 @@ def expand_queries(
                         total,
                         on_progress,
                         row["slug"],
-                        row["file_path"],
-                        row["scope"],
+                        row["id"],
                         row["name"],
-                        row["line_start"],
-                        row["line_end"],
-                        row["symbol_kind"],
                         row["provenance"],
                         row["text"],
                         QueryKind(row["query_kind"]),
@@ -349,7 +336,7 @@ class ExpandCmd(BaseModel):
         self.report.write_text(
             _render_expansion_report(
                 _expansion_counts(result),
-                _expansion_examples(
+                expansion_examples(
                     result, queries, per_kind=self.examples_per_kind, seed=self.seed
                 ),
                 self.model,
@@ -378,12 +365,12 @@ class ExpansionCount(dy.Schema):
 class ExpansionExample(dy.Schema):
     """An expanded query shown in the report, with the text it was expanded from.
 
-    `language` and `text` are null when the query is missing from the
-    query set.
+    `name`, `language` and `text` are null when the query is missing
+    from the query set.
     """
 
     query_kind = dy.String()
-    name = dy.String()
+    name = dy.String(nullable=True)
     slug = dy.String()
     language = dy.String(nullable=True)
     text = dy.String(nullable=True)
@@ -406,7 +393,7 @@ def _expansion_counts(expansions: dy.DataFrame[ExpansionRow]) -> dy.DataFrame[Ex
     )
 
 
-def _expansion_examples(
+def expansion_examples(
     expansions: dy.DataFrame[ExpansionRow],
     queries: dy.DataFrame[QueryRow],
     *,
@@ -416,13 +403,13 @@ def _expansion_examples(
     """Up to *per_kind* expanded queries per kind, joined to the text they were expanded from.
 
     Unique by name so no symbol repeats (many GitHub workflows share the
-    name `on`).  *queries* supplies the text and language, which
+    name `on`).  *queries* supplies the name, text and language, which
     `ExpansionRow` does not carry.
     """
     return (
         expansions.filter(pl.col("keywords").list.len() > 0)
         .join(
-            queries.select(*ExpansionRow.primary_key(), "text", "language"),
+            queries.select(*ExpansionRow.primary_key(), "name", "text", "language"),
             on=ExpansionRow.primary_key(),
             how="left",
             maintain_order="left",

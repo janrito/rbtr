@@ -9,23 +9,28 @@ surface, never the private renderers.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from pydantic import BaseModel
 from pytest_cases import case
 
 from rbtr.config import config
-from rbtr.daemon.dto import Preview, ResolvedRef, SearchHitOut
+from rbtr.daemon.dto import OpinionOut, Preview, ResolvedRef, SearchHitOut
 from rbtr.daemon.messages import (
     ForgetResponse,
     GcResponse,
     IndexedRef,
     IndexState,
+    OpinionListResponse,
+    OpinionRecordResponse,
+    OpinionRetractResponse,
     SearchResponse,
     StatusResponse,
     UnwatchResponse,
     WatchedRef,
 )
 from rbtr.domain.models import ChunkKind, RefSource
+from rbtr.domain.opinion import OpinionState, Origin
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,7 @@ class RenderScenario:
 def _hit(*, repo_path: str | None) -> SearchHitOut:
     """A search hit for one file, optionally repo-attributed."""
     return SearchHitOut(
+        id="c1",
         repo_path=repo_path,
         file_paths=["src/main.py"],
         kind=ChunkKind.FUNCTION,
@@ -92,6 +98,7 @@ e = 6
 f = 7
 """
     hit = SearchHitOut(
+        id="c1",
         file_paths=["src/big.py"],
         kind=ChunkKind.FUNCTION,
         name="big",
@@ -118,6 +125,7 @@ def visible_top():
     return 1
 """
     hit = SearchHitOut(
+        id="c1",
         file_paths=["src/top.py"],
         kind=ChunkKind.FUNCTION,
         name="top",
@@ -368,3 +376,75 @@ def case_forget_dry_run_offers_no_reclaim_hint() -> RenderScenario:
 def case_unwatch_found_nothing() -> RenderScenario:
     """Finding nothing is said out loud, not printed as blank."""
     return RenderScenario(model=UnwatchResponse(), expected=("nothing to unwatch",))
+
+
+@case(tags=["opinion"])
+def case_opinion_record_shows_the_opinion_and_what_it_replaced() -> RenderScenario:
+    """A recorded opinion is shown whole, with the ids it superseded."""
+    return RenderScenario(
+        model=OpinionRecordResponse(
+            opinion=OpinionOut(
+                id="a1b2c3d4e5f60718",
+                language="python",
+                statement="Return early rather than nest.",
+                example="""\
+-    if user:
++    if not user:
+""",
+                state=OpinionState.LIVE,
+                created_at=datetime(2026, 11, 25, 9, 30, tzinfo=UTC),
+                origin=Origin.FEEDBACK,
+                repo_path="/work/rbtr",
+            ),
+            superseded=["0f0e0d0c0b0a0908"],
+        ),
+        expected=(
+            "recorded",
+            "a1b2c3d4e5f60718",
+            "python",
+            "live",
+            "2026-11-25 09:30",
+            "feedback",
+            "/work/rbtr",
+            "Return early rather than nest.",
+            "if not user:",
+            "0f0e0d0c0b0a0908",
+        ),
+    )
+
+
+@case(tags=["opinion"])
+def case_opinion_list_names_each_successor() -> RenderScenario:
+    """A superseded opinion names the one that replaced it."""
+    return RenderScenario(
+        model=OpinionListResponse(
+            opinions=[
+                OpinionOut(
+                    id="0f0e0d0c0b0a0908",
+                    language="python",
+                    statement="Avoid nesting.",
+                    example="-    if user:\n",
+                    state=OpinionState.SUPERSEDED,
+                    superseded_by="a1b2c3d4e5f60718",
+                    created_at=datetime(2026, 11, 24, tzinfo=UTC),
+                    origin=Origin.STATED,
+                    repo_path=None,
+                )
+            ]
+        ),
+        expected=("0f0e0d0c0b0a0908", "superseded by a1b2c3d4e5f60718", "stated"),
+    )
+
+
+@case(tags=["opinion"])
+def case_opinion_list_found_nothing() -> RenderScenario:
+    """An empty listing is said out loud."""
+    return RenderScenario(model=OpinionListResponse(opinions=[]), expected=("no opinions",))
+
+
+@case(tags=["opinion"])
+def case_opinion_retract_names_each_id() -> RenderScenario:
+    return RenderScenario(
+        model=OpinionRetractResponse(retracted=["a1b2c3d4e5f60718", "0f0e0d0c0b0a0908"]),
+        expected=("retracted", "a1b2c3d4e5f60718, 0f0e0d0c0b0a0908"),
+    )

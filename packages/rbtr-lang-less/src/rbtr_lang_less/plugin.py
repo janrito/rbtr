@@ -15,7 +15,7 @@ Extracted chunks::
     .rounded(@r) { ... }         → function "rounded"
     .btn { ... }                 → class ".btn"
     @keyframes slide { ... }     → class "slide"
-    @import "reset";             → import, metadata {module: "reset"}
+    @import "reset";             → import, imports [{module: "reset"}]
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from __future__ import annotations
 from rbtr.languages.registration import (
     LanguageRegistration,
     QueryExtraction,
-    build_quoted_import,
     load_query,
 )
 from rbtr_lang_css.plugin import css_nesting_scope
@@ -36,8 +35,7 @@ less = LanguageRegistration(
         query=load_query(__package__, "less"),
     ),
     import_targets=frozenset({"css", "scss", "less"}),
-    extraction_serial=3,
+    extraction_serial=5,
 )
 
 less.scope_extractor(css_nesting_scope)
-less.import_extractor(build_quoted_import)

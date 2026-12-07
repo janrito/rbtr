@@ -34,8 +34,14 @@ WITH head AS (
     c.content,
     c.line_start,
     c.line_end,
+    c.start_byte,
+    c.end_byte,
     c.metadata,
-    c.embedding IS NOT NULL AS has_embedding
+    CASE
+      WHEN c.embedding IS NULL THEN 'none'
+      WHEN c.embedding_truncated THEN 'truncated'
+      ELSE 'full'
+    END AS embedding_state
   FROM chunks AS c
   INNER JOIN file_snapshots AS fs
     ON
@@ -49,7 +55,7 @@ WITH head AS (
       $scope_all
       OR EXISTS (
         SELECT 1 FROM _file_paths AS fp
-        WHERE fp.file_path = fs.file_path
+        WHERE fp.value = fs.file_path
       )
     )
 ),
@@ -68,8 +74,14 @@ base AS (
     c.content,
     c.line_start,
     c.line_end,
+    c.start_byte,
+    c.end_byte,
     c.metadata,
-    c.embedding IS NOT NULL AS has_embedding
+    CASE
+      WHEN c.embedding IS NULL THEN 'none'
+      WHEN c.embedding_truncated THEN 'truncated'
+      ELSE 'full'
+    END AS embedding_state
   FROM chunks AS c
   INNER JOIN file_snapshots AS fs
     ON
@@ -83,7 +95,7 @@ base AS (
       $scope_all
       OR EXISTS (
         SELECT 1 FROM _file_paths AS fp
-        WHERE fp.file_path = fs.file_path
+        WHERE fp.value = fs.file_path
       )
     )
 )
@@ -103,8 +115,10 @@ SELECT
   h.content,
   h.line_start,
   h.line_end,
+  h.start_byte,
+  h.end_byte,
   h.metadata,
-  h.has_embedding
+  h.embedding_state
 FROM head AS h
 WHERE
   NOT EXISTS (
@@ -132,8 +146,10 @@ SELECT
   b.content,
   b.line_start,
   b.line_end,
+  b.start_byte,
+  b.end_byte,
   b.metadata,
-  b.has_embedding
+  b.embedding_state
 FROM base AS b
 WHERE
   NOT EXISTS (
@@ -164,8 +180,10 @@ SELECT
   h.content,
   h.line_start,
   h.line_end,
+  h.start_byte,
+  h.end_byte,
   h.metadata,
-  h.has_embedding
+  h.embedding_state
 FROM head AS h
 WHERE
   EXISTS (

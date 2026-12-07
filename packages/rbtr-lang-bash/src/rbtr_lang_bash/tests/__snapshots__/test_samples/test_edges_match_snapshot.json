@@ -1,4 +1,0 @@
-[
-  "bash.sh::source ./lib/colours.sh -> lib/colours.sh::RED [imports]",
-  "bash.sh::source ./lib/colours.sh -> lib/colours.sh::RESET [imports]"
-]

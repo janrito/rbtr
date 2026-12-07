@@ -19,80 +19,99 @@ from rbtr.daemon.messages import (
     notification_adapter,
 )
 from rbtr.daemon.server import Daemon
-from rbtr.domain.models import FileSnapshot
+from rbtr.domain.models import BuildWork, EmbedWork
+from rbtr.index.activity import Activity, ActivityEvent, EmbeddingEnded
+from rbtr.index.build import build_index
+from rbtr.index.embed import embed_index
+from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
-from rbtr.index.indexer import BuildJob, EmbeddingEnded, EmbedJob, Indexer, IndexerOutput
+from rbtr.index.indexer import Indexer
 
 from ..conftest import make_commit
-from ..index.conftest import make_chunk
-from .cases_work_queue import NextJobScenario
-from .conftest import serving
+from .cases_work_queue import NextWorkScenario
+from .conftest import serving, subscribed
 
 
 @fixture
-@parametrize_with_cases("scenario", cases=".cases_work_queue", has_tag="next_job")
-def next_job_index(scenario: NextJobScenario, index: Index) -> tuple[Index, NextJobScenario]:
-    for n, snap in enumerate(scenario.snapshots):
-        repo = index.register(snap.repo_path)
-        with index.session(repo) as ws:
-            chunk = make_chunk(f"c{n}", name=f"fn{n}", path=f"f{n}.py", blob=f"blob{n}")
-            ws.add_chunk(chunk)
-            ws.insert_snapshots(
-                [
-                    FileSnapshot(
-                        snapshot_sha=snap.snapshot_sha,
-                        file_path=f"f{n}.py",
-                        blob_sha=f"blob{n}",
-                    )
-                ],
-            )
-            if snap.embedded:
-                ws.update_embeddings([chunk.id], [[0.1, 0.2, 0.3]])
-            if snap.indexed:
-                ws.mark_indexed(snapshot_sha=snap.snapshot_sha)
-    return index, scenario
+@parametrize_with_cases("scenario", cases=".cases_work_queue", has_tag="next_work")
+def next_work(scenario: NextWorkScenario) -> NextWorkScenario:
+    return scenario
 
 
 @pytest.fixture
-def index_for_indexer(next_job_index: tuple[Index, NextJobScenario]) -> Index:
-    return next_job_index[0]
+def next_work_shas(
+    next_work: NextWorkScenario,
+    index: Index,
+    fake_repo: str,
+    second_repo: str,
+    stubbed_embedder: Embedder,
+) -> dict[str, str]:
+    """Each of the scenario's snapshots built, and embedded where it says, in list order.
+
+    Returns each snapshot's label mapped to its commit.
+    """
+    repos = {"a": fake_repo, "b": second_repo}
+    shas: dict[str, str] = {}
+    for n, snap in enumerate(next_work.snapshots):
+        path = repos[snap.repo]
+        source = f"""\
+def fn{n}():
+    pass
+""".encode()
+        files = {f"f{n}.py": source}
+        sha = str(make_commit(pygit2.Repository(path), files, ref=f"refs/heads/{snap.label}"))
+        build_index(path, sha, index)
+        if snap.embedded:
+            embed_index(index, at=index.register(path).at(sha), embedder=stubbed_embedder)
+        shas[snap.label] = sha
+    return shas
+
+
+@pytest.fixture
+def index_for_indexer(next_work_shas: dict[str, str], index: Index) -> Index:
+    return index
 
 
 def test_startup_recovery_runs_the_selected_embed_work(
-    next_job_index: tuple[Index, NextJobScenario],
+    next_work: NextWorkScenario,
+    next_work_shas: dict[str, str],
+    index: Index,
     indexer: Indexer,
-    indexer_outputs: list[IndexerOutput],
+    indexer_outputs: list[ActivityEvent],
+    indexer_loop: asyncio.AbstractEventLoop,
 ) -> None:
     """Recovery selects the newest eligible snapshot and embeds it without a wake."""
-    index, scenario = next_job_index
-    job = indexer.next_job()
-    assert (job.at.snapshot_sha if isinstance(job, EmbedJob) else job) == scenario.expected_ref
+    expected = None if next_work.expected_ref is None else next_work_shas[next_work.expected_ref]
+    work = indexer.next_work()
+    assert (work.ref if isinstance(work, EmbedWork) else work) == expected
 
     async def run() -> None:
-        if scenario.expected_ref is None:
+        if expected is None:
             indexer.request_shutdown()
         async with asyncio.timeout(20):
             await indexer.run()
 
-    asyncio.run(run())
+    asyncio.run_coroutine_threadsafe(run(), indexer_loop).result()
     ended = [event for event in indexer_outputs if isinstance(event, EmbeddingEnded)]
-    assert [event.at.snapshot_sha for event in ended] == (
-        [] if scenario.expected_ref is None else [scenario.expected_ref]
-    )
-    if isinstance(job, EmbedJob):
-        assert index.chunk_counts_for_snapshot(at=job.at).is_fully_embedded
+    assert [event.at.snapshot_sha for event in ended] == ([] if expected is None else [expected])
+    if isinstance(work, EmbedWork):
+        at = index.repo(work.repo_path).at(work.ref)
+        assert index.chunk_counts_for_snapshot(at=at).unembedded == 0
 
 
 def test_startup_backfills_a_head_watch_for_every_repo(
     index: Index,
     runtime_dir: Path,
 ) -> None:
-    """`_backfill_head_watches` gives each registered repo a HEAD watch."""
-    index.register("/test/repo")
+    """Once serving, the daemon gives each registered repo a HEAD watch."""
+    repo = index.register("/test/repo")
+    server = Daemon(runtime_dir, index=index, idle_poll_interval=60.0, busy_poll_interval=60.0)
 
-    Daemon(runtime_dir, index=index, idle_poll_interval=60.0, busy_poll_interval=60.0)
-
-    assert index.watched_refs(index.repo("/test/repo")) == ["HEAD"]
+    with serving(server):
+        deadline = time.monotonic() + 10
+        while index.watched_refs(repo) != ["HEAD"]:
+            assert time.monotonic() < deadline, "no HEAD watch was seeded"
+            time.sleep(0.05)
 
 
 @pytest.fixture
@@ -111,38 +130,41 @@ def dirty_unindexed_repo(tmp_path: Path) -> str:
 
 @pytest.fixture
 def dirty_index(dirty_unindexed_repo: str, index: Index) -> Index:
-    """Store with the dirty repo registered, nothing indexed."""
-    index.register(dirty_unindexed_repo)
+    """Store with the dirty repo registered and watching HEAD, as `run` seeds it; nothing indexed."""
+    repo = index.register(dirty_unindexed_repo)
+    with index.session(repo) as ws:
+        ws.add_watched_refs(["HEAD"])
     return index
 
 
-def test_find_next_job_prefers_stale_watched_ref(
+def test_find_next_work_prefers_stale_watched_ref(
     dirty_index: Index,
     dirty_unindexed_repo: str,
+    indexer_loop: asyncio.AbstractEventLoop,
 ) -> None:
-    """`_find_next_job` derives a build from the stale watched ref.
+    """`next_work` derives a build from the stale watched ref.
 
-    The repo's HEAD (backfilled watch) is un-indexed *and* its worktree
+    The repo's HEAD (watched) is un-indexed *and* its worktree
     is dirty, so both are stale; returning HEAD's SHA proves the build
     is derived from `watched_refs` and that watched refs win over the
     dirty worktree (the core regression — impossible before).
     """
 
-    async def output(_event: IndexerOutput) -> None:
-        pass
+    async def build() -> Indexer:
+        return Indexer(
+            dirty_index,
+            embedder=None,
+            gpu_lock=asyncio.Lock(),
+            write_sem=asyncio.Semaphore(1),
+            stop=threading.Event(),
+            activity=Activity(),
+        )
 
-    service = Indexer(
-        dirty_index,
-        embedder=None,
-        gpu_lock=asyncio.Lock(),
-        write_sem=asyncio.Semaphore(1),
-        stop=threading.Event(),
-        on_output=output,
-    )
+    service = asyncio.run_coroutine_threadsafe(build(), indexer_loop).result(timeout=10)
     head = str(pygit2.Repository(dirty_unindexed_repo).head.target)
-    job = service.next_job()
-    assert isinstance(job, BuildJob)
-    assert job.refs == (head,)
+    work = service.next_work()
+    assert isinstance(work, BuildWork)
+    assert work.ref == head
 
 
 def test_a_build_that_fails_is_reported_once_and_not_retried(
@@ -163,10 +185,9 @@ def test_a_build_that_fails_is_reported_once_and_not_retried(
     server = Daemon(
         runtime_dir, index=seeded_index, idle_poll_interval=0.05, busy_poll_interval=0.05
     )
-    sub: zmq.Socket[bytes] = zmq.Context.instance().socket(zmq.SUB)
     errors: list[IndexErrorNotification] = []
 
-    def receive_for(seconds: float, *, until_error: bool) -> None:
+    def receive_for(sub: zmq.Socket[bytes], seconds: float, *, until_error: bool) -> None:
         deadline = time.monotonic() + seconds
         while (remaining := deadline - time.monotonic()) > 0:
             if not sub.poll(int(remaining * 1000)):
@@ -177,14 +198,10 @@ def test_a_build_that_fails_is_reported_once_and_not_retried(
                 if until_error:
                     return
 
-    with serving(server):
-        sub.connect(server.pub_addr)
-        sub.subscribe(b"")
-        time.sleep(0.5)  # the subscription reaches the daemon
+    with serving(server), subscribed(server, fake_repo) as sub:
         with DaemonClient(server.runtime_dir) as client:
             client.send(WatchRequest(repo_path=fake_repo, refs=["broken"]))
-        receive_for(10.0, until_error=True)
-        receive_for(1.0, until_error=False)  # twenty polls
-    sub.close()
+        receive_for(sub, 30.0, until_error=True)
+        receive_for(sub, 1.0, until_error=False)  # twenty polls
 
     assert len(errors) == 1

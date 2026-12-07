@@ -16,19 +16,21 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 
+import pygit2
 import pytest
 from pytest_cases import parametrize_with_cases
 from pytest_mock import MockerFixture
 
 from rbtr.config import config
-from rbtr.daemon.handlers import handle_gc
+from rbtr.daemon.handlers import GcHandler
 from rbtr.daemon.messages import GcRequest, GcResponse
 from rbtr.domain.models import GcMode, SnapshotRef
-from rbtr.git import head_sha
+from rbtr.index.activity import Activity
+from rbtr.index.build import build_index
 from rbtr.index.index import Index
 
+from ..conftest import make_commit
 from .cases_gc_compaction import CompactionScenario
-from .conftest import make_chunk, make_snap
 
 
 @dataclass(frozen=True)
@@ -46,44 +48,44 @@ class ChurnedIndex:
 def churned_index(fake_repo: str, isolated_db: Path) -> Generator[ChurnedIndex]:
     """A file-backed store over `fake_repo`, churned to leave free space.
 
-    All churn is claimed by the repo's single HEAD commit, so a default
-    gc drops nothing and only compaction can change the file size.
-    Re-seeding the same chunks across several committed, checkpointed
-    passes leaves stale row versions in the file — the bloat a
-    re-indexed store accumulates.
+    A commit of 20 files of 40 documented functions each is built, then a
+    child keeping two of them, and a gc drops the first commit: the chunks
+    of the 18 files it dropped are deleted, leaving free space a rewrite
+    reclaims. What is left is the repo's HEAD commit, so a default gc drops
+    nothing and only compaction can change the file size.
     """
-    head = head_sha(fake_repo)
-    # 800 chunks across 3 passes inflates the file past DuckDB's block
-    # granularity; a rewrite then shrinks it. Reopen the store per pass
-    # so each pass's stale row-versions are consolidated onto disk (as
-    # across daemon restarts), accumulating the bloat a rewrite reclaims.
-    for pass_no in range(3):
-        index = Index.from_config(writable=True)
-        repo = index.register(fake_repo)
-        with index.session(repo) as ws:
-            snaps = []
-            for i in range(800):
-                content = (
-                    f"def calculate_retry_backoff_{i}_v{pass_no}(attempt): return 2 ** attempt"
-                )
-                ws.add_chunk(
-                    make_chunk(
-                        f"chunk-{i}",
-                        name=f"calculate_retry_backoff_{i}",
-                        content=content,
-                        blob=f"blob-{i}",
-                        path=f"m{i}.py",
-                    )
-                )
-                snaps.append(make_snap(head, f"m{i}.py", f"blob-{i}"))
-            ws.insert_snapshots(snaps)
-            ws.mark_indexed(snapshot_sha=head)
-        index.close()
+    repo = pygit2.Repository(fake_repo)
+    doc = "".join(
+        f"    Retry step {line}: wait twice as long as the step before.\n" for line in range(20)
+    )
+    files = {
+        f"m{m}.py": "".join(
+            f'''\
+def calculate_retry_backoff_{m * 40 + i}(attempt):
+    """
+{doc}    """
+    return 2 ** attempt
+
+
+'''
+            for i in range(40)
+        ).encode()
+        for m in range(20)
+    }
+    first = make_commit(repo, files, parents=[repo.head.peel(pygit2.Commit).id])
+    head = make_commit(repo, {f"m{m}.py": files[f"m{m}.py"] for m in range(2)}, parents=[first])
+    index = Index.from_config(writable=True)
+    build_index(fake_repo, str(first), index)
+    build_index(fake_repo, str(head), index)
+    GcHandler(index, Activity())(GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, compact=False))
+    index.close()
+    # Reopen so the delete is checkpointed in a separate pass, as across
+    # daemon restarts.
     index = Index.from_config(writable=True)
     yield ChurnedIndex(
         index=index,
         repo_path=fake_repo,
-        ref=repo.at(head),
+        ref=index.repo(fake_repo).at(str(head)),
         query="retry backoff",
     )
     index.close()
@@ -104,7 +106,7 @@ def test_gc_compaction_respects_flag(
     before_count = ci.index.chunk_counts_for_snapshot(at=ci.ref).total
 
     request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=scenario.compact)
-    handle_gc(request, ci.index, allow_compact=True)
+    GcHandler(ci.index, Activity())(request)
 
     assert ci.index.chunk_counts_for_snapshot(at=ci.ref).total == before_count
     if scenario.expect_shrink:
@@ -116,15 +118,11 @@ def test_gc_compaction_respects_flag(
 def test_gc_reports_size_change_when_compacting(churned_index: ChurnedIndex) -> None:
     """A compacting gc reports the on-disk footprint before and after."""
     ci = churned_index
-    response = handle_gc(
-        GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True),
-        ci.index,
-        allow_compact=True,
+    response = GcHandler(ci.index, Activity())(
+        GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
     )
     assert response.size_before_bytes > 0
-    # Block rounding can round the byte delta to zero at this scale, so the
-    # reclaim is not strictly less; it is never larger.
-    assert response.size_after_bytes <= response.size_before_bytes
+    assert response.size_after_bytes < response.size_before_bytes
 
 
 def test_disk_size_bytes_reports_the_footprint(churned_index: ChurnedIndex) -> None:
@@ -141,22 +139,10 @@ def test_fts_index_survives_compaction(churned_index: ChurnedIndex) -> None:
     """
     ci = churned_index
     request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
-    handle_gc(request, ci.index, allow_compact=True)
+    GcHandler(ci.index, Activity())(request)
 
     hits = ci.index.fulltext_matches(ci.query, within=[ci.ref], top_k=5)
     assert len(hits) > 0, "search returned nothing after compaction"
-
-
-def test_handle_gc_does_not_compact_without_opt_in(churned_index: ChurnedIndex) -> None:
-    """`handle_gc` rewrites only when the caller passes `allow_compact`.
-
-    The flag guards callers that do not own the connection exclusively.
-    """
-    ci = churned_index
-    before_size = ci.index.disk_size_bytes()
-    request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
-    handle_gc(request, ci.index)  # allow_compact defaults False
-    assert ci.index.disk_size_bytes() == before_size
 
 
 def test_gc_compaction_failure_is_non_fatal(
@@ -177,7 +163,7 @@ def test_gc_compaction_failure_is_non_fatal(
     mocker.patch("rbtr.index.store.Store._attach", side_effect=OSError("disk full"))
 
     request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
-    response = handle_gc(request, ci.index, allow_compact=True)
+    response = GcHandler(ci.index, Activity())(request)
 
     assert isinstance(response, GcResponse)  # swallowed, not raised
     assert ci.index.disk_size_bytes() == before_size  # rewrite did not take effect
@@ -226,7 +212,7 @@ def test_search_survives_concurrent_compaction(churned_index: ChurnedIndex) -> N
     try:
         for _ in range(3):
             request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
-            handle_gc(request, ci.index, allow_compact=True)
+            GcHandler(ci.index, Activity())(request)
     finally:
         stop.set()
         for t in threads:

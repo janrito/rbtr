@@ -25,40 +25,16 @@ export type Request =
   | UnwatchStaleRequest
   | UnwatchStaleAllRequest
   | ForgetRequest
-  | ForgetStaleRequest;
-/**
- * What a `rbtr gc` invocation is allowed to delete.
- */
-export type GcMode = "head_only" | "keep" | "orphans" | "watched" | "watched_only";
-export type EveryRepoGcMode = "watched" | "watched_only";
-export type Response =
-  | ErrorResponse
-  | OkResponse
-  | WatchResponse
-  | WatchSetResponse
-  | SearchResponse
-  | ReadSymbolResponse
-  | ListSymbolsResponse
-  | FindRefsResponse
-  | ChangedSymbolsResponse
-  | StatusResponse
-  | DaemonConfigResponse
-  | GcResponse
-  | UnwatchResponse
-  | ForgetResponse;
-/**
- * Error codes for the daemon protocol.
- */
-export type ErrorCode =
-  | "invalid_request"
-  | "index_not_built"
-  | "index_in_progress"
-  | "repo_not_found"
-  | "index_locked"
-  | "daemon_busy"
-  | "shutting_down"
-  | "out_of_memory"
-  | "internal";
+  | ForgetStaleRequest
+  | OpinionRecordRequest
+  | OpinionRetractRequest
+  | OpinionListRequest;
+export type Ref = string;
+export type RefList = Ref[];
+export type OptStrList = string[] | null;
+export type RepoRelativePaths = string[] | null;
+export type RepoRelativePath = string;
+export type KindFilter = IncludeKinds | ExcludeKinds;
 /**
  * Kind of indexed chunk.
  */
@@ -74,7 +50,59 @@ export type ChunkKind =
   | "migration"
   | "test_function"
   | "api_endpoint"
-  | "raw_chunk";
+  | "raw_chunk"
+  | "fragment"
+  | "statement";
+/**
+ * What a `rbtr gc` invocation is allowed to delete.
+ */
+export type GcMode = "head_only" | "keep" | "watched" | "watched_only";
+export type EveryRepoGcMode = "watched" | "watched_only";
+/**
+ * @minItems 1
+ */
+export type NonEmptyRefList = [Ref, ...Ref[]];
+export type Statement = string;
+export type Example = string;
+/**
+ * What an opinion responded to; not part of what it says.
+ */
+export type Origin = "feedback" | "review" | "stated";
+/**
+ * Where an opinion is in its life: in force, replaced by another, or withdrawn.
+ */
+export type OpinionState = "live" | "superseded" | "retracted";
+export type Response =
+  | ErrorResponse
+  | OkResponse
+  | WatchResponse
+  | WatchSetResponse
+  | SearchResponse
+  | ReadSymbolResponse
+  | ListSymbolsResponse
+  | FindRefsResponse
+  | ChangedSymbolsResponse
+  | StatusResponse
+  | DaemonConfigResponse
+  | GcResponse
+  | UnwatchResponse
+  | ForgetResponse
+  | OpinionRecordResponse
+  | OpinionRetractResponse
+  | OpinionListResponse;
+/**
+ * Error codes for the daemon protocol.
+ */
+export type ErrorCode =
+  | "invalid_request"
+  | "index_not_built"
+  | "index_in_progress"
+  | "repo_not_found"
+  | "index_locked"
+  | "daemon_busy"
+  | "shutting_down"
+  | "out_of_memory"
+  | "internal";
 /**
  * How a read chose the snapshot it read.
  *
@@ -113,8 +141,12 @@ export type ChangeKind = "added" | "modified" | "removed";
  *                      fall back to the latest indexed commit
  *                      (`RefSource.LATEST_INDEXED`).
  * `INDEXED`          — reads find the snapshot they ask for.
+ * `MIGRATING`        — the daemon is migrating the index's files, and
+ *                      reads that need them reply `index_in_progress`
+ *                      until it ends.
  */
-export type IndexState = "no_index" | "repo_not_indexed" | "ref_not_indexed" | "indexed";
+export type IndexState = "no_index" | "repo_not_indexed" | "ref_not_indexed" | "indexed" | "migrating";
+export type Work = BuildWork | EmbedWork | CollectWork | MigrateWork;
 export type JsonValue = unknown;
 export type Notification =
   | ProgressNotification
@@ -122,9 +154,8 @@ export type Notification =
   | EmbedEndedNotification
   | AutoRebuildNotification
   | IndexErrorNotification
-  | GcStartedNotification
-  | GcProgressNotification
-  | GcEndedNotification;
+  | GcEndedNotification
+  | MigrationEndedNotification;
 /**
  * How an embed run ended.
  *
@@ -145,20 +176,27 @@ export interface ShutdownRequest {
 export interface WatchRequest {
   kind: "watch";
   repo_path: string;
-  refs?: string[];
+  refs?: RefList;
 }
 /**
  * Search the repo at `repo_path`, at `ref` or its latest indexed snapshot.
  */
 export interface SearchRequest {
   query: string;
+  /**
+   * How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.
+   */
   limit?: number;
   weights?: WeightTriple | null;
   reranker_pool?: number | null;
   reranker_blend_weight?: number | null;
-  keywords?: string[] | null;
-  variants?: string[] | null;
+  keywords?: OptStrList;
+  variants?: OptStrList;
   explain?: boolean;
+  /**
+   * Lines of each hit's body to preview; a longer body is clipped and says so. None uses `search_preview_lines` from the config.
+   */
+  preview_lines?: number | null;
   /**
    * Force expansion pipeline. One of concept|identifier|code. None means heuristic.
    */
@@ -191,13 +229,20 @@ export interface WeightTriple {
  */
 export interface SearchAllRequest {
   query: string;
+  /**
+   * How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.
+   */
   limit?: number;
   weights?: WeightTriple | null;
   reranker_pool?: number | null;
   reranker_blend_weight?: number | null;
-  keywords?: string[] | null;
-  variants?: string[] | null;
+  keywords?: OptStrList;
+  variants?: OptStrList;
   explain?: boolean;
+  /**
+   * Lines of each hit's body to preview; a longer body is clipped and says so. None uses `search_preview_lines` from the config.
+   */
+  preview_lines?: number | null;
   /**
    * Force expansion pipeline. One of concept|identifier|code. None means heuristic.
    */
@@ -209,27 +254,46 @@ export interface ReadSymbolRequest {
   repo_path: string;
   symbol: string;
   ref?: string | null;
-  file_paths?: string[] | null;
+  file_paths?: RepoRelativePaths;
 }
 export interface ListSymbolsRequest {
   kind: "list_symbols";
   repo_path: string;
-  file_path: string;
+  file_path: RepoRelativePath;
   ref?: string | null;
+  kinds?: KindFilter | null;
+}
+/**
+ * Keep only symbols of these kinds.
+ */
+export interface IncludeKinds {
+  /**
+   * @minItems 1
+   */
+  include: [ChunkKind, ...ChunkKind[]];
+}
+/**
+ * Drop symbols of these kinds, and keep the rest.
+ */
+export interface ExcludeKinds {
+  /**
+   * @minItems 1
+   */
+  exclude: [ChunkKind, ...ChunkKind[]];
 }
 export interface FindRefsRequest {
   kind: "find_refs";
   repo_path: string;
   symbol: string;
   ref?: string | null;
-  file_paths?: string[] | null;
+  file_paths?: RepoRelativePaths;
 }
 export interface ChangedSymbolsRequest {
   kind: "changed_symbols";
   repo_path: string;
   base: string;
   head: string;
-  file_paths?: string[] | null;
+  file_paths?: RepoRelativePaths;
 }
 /**
  * Report the index for the repo at `repo_path`.
@@ -247,7 +311,7 @@ export interface StatusAllRequest {
 /**
  * Ask the daemon for its live config and loaded plugins.
  *
- * Global, not repo-scoped — carries no `repo_path`, so `_dispatch`
+ * Global, not repo-scoped — carries no `repo_path`, so `_respond`
  * skips repo normalisation.
  */
 export interface DaemonConfigRequest {
@@ -288,10 +352,7 @@ export interface GcAllRequest {
 export interface UnwatchRequest {
   kind: "unwatch";
   repo_path: string;
-  /**
-   * @minItems 1
-   */
-  refs: [string, ...string[]];
+  refs: NonEmptyRefList;
   dry_run?: boolean;
 }
 /**
@@ -336,6 +397,44 @@ export interface ForgetRequest {
 export interface ForgetStaleRequest {
   kind: "forget_stale";
   dry_run?: boolean;
+}
+/**
+ * Record an opinion about code in one `language`, and a diff showing it.
+ *
+ * `example`'s `-` lines show the code objected to, its `+` lines the
+ * code preferred.  Each id in `supersedes` names a live opinion of
+ * the same language that the new one replaces.  A request about no
+ * repo: opinions are the user's, across every repo.
+ */
+export interface OpinionRecordRequest {
+  kind: "opinion_record";
+  language: string;
+  statement: Statement;
+  example: Example;
+  origin?: Origin;
+  repo_path?: string | null;
+  supersedes?: string[];
+}
+/**
+ * Withdraw the opinions with these `ids`, live or superseded.
+ */
+export interface OpinionRetractRequest {
+  kind: "opinion_retract";
+  /**
+   * @minItems 1
+   */
+  ids: [string, ...string[]];
+}
+/**
+ * List the opinions in one of `states`, of `language` when given, oldest first.
+ */
+export interface OpinionListRequest {
+  kind: "opinion_list";
+  /**
+   * @minItems 1
+   */
+  states?: [OpinionState, ...OpinionState[]];
+  language?: string | null;
 }
 export interface ErrorResponse {
   kind: "error";
@@ -418,8 +517,12 @@ export interface SearchResponse {
  * the query, and a flag when there is more. A result set is a dozen
  * hits, so whole bodies here cost an agent more context than the
  * answer is worth.
+ *
+ * `id` is the chunk's identity (`rbtr.domain.identity.chunk_id`), so
+ * a client can tell two hits apart when every other field agrees.
  */
 export interface SearchHitOut {
+  id: string;
   name: string;
   kind: ChunkKind;
   file_paths: string[];
@@ -430,7 +533,7 @@ export interface SearchHitOut {
   line_end: number;
   match_line_offset?: number | null;
   matched_terms?: string[];
-  metadata?: ImportMeta | null;
+  imports?: ImportMeta[];
   repo_path?: string | null;
   score: number;
   signals?: SearchSignals | null;
@@ -455,14 +558,26 @@ export interface Preview {
  * Structured import data extracted by tree-sitter.
  *
  * All fields default to empty — different import styles
- * populate different subsets.  `edges.py` reads these fields
- * without knowing the source language.
+ * populate different subsets.  Edge inference and module
+ * resolution read these fields without knowing the source language.
  */
 export interface ImportMeta {
   module?: string;
   names?: string;
-  dots?: string;
   language_hint?: string;
+  bindings?: Binding[];
+}
+/**
+ * A name an import binds in the importing file, and what it names there.
+ *
+ * `local` is the name the file's code uses. `name` is what it names: for
+ * an import listing names, one of them (`from m import Chunk as C` binds
+ * `C` to `Chunk`); for one listing none, a module path (`import numpy as
+ * np` binds `np` to `numpy`).
+ */
+export interface Binding {
+  name: string;
+  local: string;
 }
 /**
  * The per-signal ranking breakdown behind a hit's fused `score`.
@@ -517,7 +632,7 @@ export interface SymbolOut {
   content: string;
   line_start: number;
   line_end: number;
-  metadata?: ImportMeta | null;
+  imports?: ImportMeta[];
 }
 /**
  * A file's outline, with the snapshot read and the path outlined.
@@ -544,7 +659,7 @@ export interface SymbolRefOut {
   language?: string;
   line_start: number;
   line_end: number;
-  metadata?: ImportMeta | null;
+  imports?: ImportMeta[];
 }
 /**
  * References to a symbol, with the snapshot read and the paths scoped to.
@@ -613,8 +728,7 @@ export interface StatusResponse {
   untracked_not_indexed?: {
     [k: string]: number;
   };
-  active_build?: ActiveJob | null;
-  active_embed?: ActiveJob | null;
+  active?: ActiveJob[];
 }
 /**
  * Per-ref status: symbolic names, chunk count, embed completeness.
@@ -627,26 +741,48 @@ export interface IndexedRef {
   repo_path?: string | null;
 }
 /**
- * A build or embed job currently running in the daemon.
+ * A piece of background work running in the daemon.
  *
- * Used for both `active_build` and `active_embed` on
- * `StatusResponse` — the field name distinguishes them.
- *
- * `ref` is the resolved SHA under build/embed.  `phase`
- * is the current stage (`"starting"`, `"parsing"`, or
- * `"embedding"`).  `current` / `total` come from the
- * orchestrator's progress callbacks; both are 0 until the
- * first callback fires.  `elapsed_seconds` is computed by
- * the daemon at snapshot time so the CLI doesn't need to
- * reason about clock boundaries.
+ * `phase` is its current stage (`"starting"`, `"parsing"`,
+ * `"embedding"`, `"collecting"`).  `current` / `total` come from the
+ * work's progress callbacks; both are 0 until the first callback
+ * fires.  `elapsed_seconds` is computed when the status is read, so the
+ * CLI doesn't need to reason about clock boundaries.
  */
 export interface ActiveJob {
-  repo_path: string;
-  ref: string;
+  work: Work;
   phase: string;
   current: number;
   total: number;
   elapsed_seconds: number;
+}
+/**
+ * Building the snapshot `ref` of the repository at `repo_path`.
+ */
+export interface BuildWork {
+  kind: "build";
+  repo_path: string;
+  ref: string;
+}
+/**
+ * Embedding the chunks of the snapshot `ref` of the repository at `repo_path`.
+ */
+export interface EmbedWork {
+  kind: "embed";
+  repo_path: string;
+  ref: string;
+}
+/**
+ * Collecting garbage, from one repository or from every one.
+ */
+export interface CollectWork {
+  kind: "collect";
+}
+/**
+ * Migrating the index's files to the schema this rbtr reads.
+ */
+export interface MigrateWork {
+  kind: "migrate";
 }
 /**
  * The daemon's live config plus the language plugins it loaded.
@@ -715,9 +851,51 @@ export interface ForgetResponse {
   forgotten?: string[];
   dry_run?: boolean;
 }
+/**
+ * The opinion a record request stored, and the ids it superseded.
+ */
+export interface OpinionRecordResponse {
+  kind: "opinion_record";
+  opinion: OpinionOut;
+  superseded?: string[];
+}
+/**
+ * An opinion as a reply carries it: what it says, its state, what it responded to and where.
+ *
+ * `superseded_by` names the opinion that replaced it, and is present
+ * only when `state` is `superseded`.
+ */
+export interface OpinionOut {
+  id: string;
+  language: string;
+  statement: string;
+  example: string;
+  state: OpinionState;
+  superseded_by?: string | null;
+  created_at: string;
+  origin: Origin;
+  repo_path: string | null;
+}
+/**
+ * The ids a retract request withdrew.
+ */
+export interface OpinionRetractResponse {
+  kind: "opinion_retract";
+  retracted: string[];
+}
+/**
+ * The opinions a list request asked for, oldest first.
+ */
+export interface OpinionListResponse {
+  kind: "opinion_list";
+  opinions: OpinionOut[];
+}
+/**
+ * Background work has reached *current* of *total* in its *phase*.
+ */
 export interface ProgressNotification {
   kind: "progress";
-  repo_path: string;
+  work: Work;
   phase: string;
   current: number;
   total: number;
@@ -757,24 +935,16 @@ export interface IndexErrorNotification {
   message: string;
 }
 /**
- * gc started.
- */
-export interface GcStartedNotification {
-  kind: "gc_started";
-}
-/**
- * gc has collected *current* of the *total* repos it covers.
- */
-export interface GcProgressNotification {
-  kind: "gc_progress";
-  current: number;
-  total: number;
-}
-/**
  * gc ended, however it ended.
  */
 export interface GcEndedNotification {
   kind: "gc_ended";
+}
+/**
+ * Migrating the index's files ended, however it ended.
+ */
+export interface MigrationEndedNotification {
+  kind: "migration_ended";
 }
 /**
  * CLI output for `rbtr daemon status`.
@@ -791,4 +961,15 @@ export interface DaemonStatusReport {
   pub?: string | null;
   version?: string | null;
   uptime_seconds?: number | null;
+  replaced?: ReplacedIndex | null;
+}
+/**
+ * An index replaced on open, because its schema is too old to migrate.
+ *
+ * `stored` is the schema version it recorded, `None` when it recorded
+ * none; `replaced_at` is when this rbtr replaced it with an empty one.
+ */
+export interface ReplacedIndex {
+  stored: string | null;
+  replaced_at: string;
 }

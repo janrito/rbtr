@@ -18,12 +18,9 @@ import polars as pl
 from pydantic import BaseModel, Field
 
 from rbtr.config import config
-from rbtr.domain.identity import SCOPE_SEPARATOR
 from rbtr.domain.models import SnapshotRef
 from rbtr.index.index import Index
-from rbtr.languages.manager import get_manager
-from rbtr.languages.registration import QueryExtraction
-from rbtr.languages.treesitter import extract_doc_spans
+from rbtr.languages.extract import docstrings
 from rbtr_eval.corpus import corpus_ref
 from rbtr_eval.kinds import EXCLUDED_KINDS
 from rbtr_eval.queries import subsample
@@ -49,11 +46,12 @@ _REJECT_PREFIXES = (
 )
 
 
-def first_sentence(doc_text: str) -> str | None:
-    """Return the first sentence of *doc_text*, or None if unusable.
+def first_sentence(text: str) -> str | None:
+    """Return the first sentence of *text*, or None if unusable.
 
-    Turns a raw docstring (comment markers and all) into a
-    search-friendly query string.  Comment markers -- line
+    Turns a chunk's raw text — its whole content for a `body` query,
+    its documentation for a `docstring` one, comment markers and all —
+    into a search-friendly query string.  Comment markers -- line
     comments, triple-quotes, block-comment delimiters, `*`
     gutters -- are kept in the returned text: stripping them
     means re-implementing per-language comment syntax, which
@@ -70,7 +68,7 @@ def first_sentence(doc_text: str) -> str | None:
     boilerplate / scaffolding prefix (`todo`, `@param`, etc.)
     after skipping leading comment-marker noise.
     """
-    cleaned = doc_text.strip()
+    cleaned = text.strip()
     if not cleaned:
         return None
     parts = _SENTENCE_SPLIT_RE.split(cleaned, maxsplit=1)
@@ -85,102 +83,37 @@ def first_sentence(doc_text: str) -> str | None:
     return candidate
 
 
-_BODY_MIN_LEN = 15
-_BODY_MAX_LEN = 200
-_BODY_LINE_RE = re.compile(r"[.!?]\s+|\n\s*\n")
+def symbol_queries(symbols: pl.DataFrame, slug: str) -> dy.DataFrame[QueryRow]:
+    """The queries each of *symbols* yields: by its name, its body and its docstring.
 
-
-def _body_sentence(body_text: str) -> str | None:
-    """Return the first substantial sentence from *body_text*, or None.
-
-    Strips leading / trailing whitespace and comment markers, then
-    picks the first sentence that is at least `_BODY_MIN_LEN`
-    characters long and doesn't start with a boilerplate prefix.
+    *symbols* holds one row per chunk (`id`, `scope`, `name`, `kind`,
+    `language`, `content`). A symbol with a
+    name yields a `name` query, its bare name; one whose
+    content opens with a usable sentence a `body` query; one with a doc
+    comment a `docstring` query. Unnamed chunks (comments, raw slices,
+    heading-less paragraphs) yield body and docstring queries only.
     """
-    cleaned = body_text.strip()
-    if not cleaned:
-        return None
-    parts = _BODY_LINE_RE.split(cleaned, maxsplit=1)
-    candidate = parts[0].strip() if parts else cleaned
-    if len(candidate) > _BODY_MAX_LEN:
-        candidate = candidate[:_BODY_MAX_LEN].rstrip()
-    if len(candidate) < _BODY_MIN_LEN:
-        return None
-    post_noise = _REJECT_LOOKAHEAD_RE.sub("", candidate).lower()
-    if any(post_noise.startswith(p) for p in _REJECT_PREFIXES):
-        return None
-    return candidate
-
-
-def queries_for_symbol(
-    *,
-    slug: str,
-    file_path: str,
-    scope: str,
-    name: str,
-    symbol_kind: str,
-    line_start: int,
-    line_end: int,
-    language: str,
-    content: str,
-) -> list[dict[str, str | int]]:
-    """Generate query-row dicts for one symbol.
-
-    Always yields a `name` query.  Yields `body` if
-    `first_sentence` produces a usable string from the
-    content.  Yields `docstring` if `extract_doc_spans`
-    finds a doc comment in the content.
-    """
-    queries: list[dict[str, str | int]] = []
-
-    def _row(provenance: str, text: str) -> dict[str, str | int]:
-        return {
-            "slug": slug,
-            "file_path": file_path,
-            "scope": scope,
-            "name": name,
-            "symbol_kind": symbol_kind,
-            "line_start": line_start,
-            "line_end": line_end,
-            "language": language,
-            "provenance": provenance,
-            "text": text,
-        }
-
-    # Name query for chunks with a real name; unnamed chunks
-    # (comments, raw chunks) and heading-less paragraphs yield
-    # body / docstring only.
-    if name:
-        name_text = f"{scope}{SCOPE_SEPARATOR}{name}" if scope else name
-        queries.append(_row("name", name_text))
-
-    # Body query: first sentence of the full content.
-    body_text = _body_sentence(content)
-    if body_text is not None:
-        queries.append(_row("body", body_text))
-
-    # Docstring query: parse with tree-sitter to find doc spans.
-    mgr = get_manager()
-    reg = mgr.get_registration(language)
-    extraction = reg.extraction if reg is not None else None
-    if isinstance(extraction, QueryExtraction):
-        grammar = mgr.grammar(language)
-        if grammar is not None:
-            content_bytes = content.encode("utf-8")
-            for span in extract_doc_spans(
-                content_bytes,
-                grammar,
-                extraction.query,
-                scope_types=extraction.scope_types,
-                class_scope_types=extraction.class_scope_types,
-            ):
-                doc_bytes = b"\n".join(content_bytes[s:e] for s, e in span.ranges)
-                doc_text = first_sentence(doc_bytes.decode("utf-8", errors="replace"))
-                if doc_text is not None:
-                    queries.append(_row("docstring", doc_text))
-                break  # one docstring per symbol
-
-    return queries
+    targets = symbols.with_columns(slug=pl.lit(slug), symbol_kind=pl.col("kind"))
+    by_name = targets.filter(pl.col("name") != "").with_columns(
+        provenance=pl.lit("name"),
+        text="name",
+    )
+    by_body = targets.with_columns(
+        provenance=pl.lit("body"),
+        text=pl.col("content").map_elements(first_sentence, return_dtype=pl.String),
+    )
+    documentation = pl.Series(
+        docstrings(targets.select("content", "language").rows()), dtype=pl.String
+    )
+    by_docstring = targets.with_columns(
+        provenance=pl.lit("docstring"),
+        text=documentation.map_elements(first_sentence, return_dtype=pl.String),
+    )
+    return (
+        pl.concat([by_name, by_body, by_docstring])
+        .drop_nulls("text")
+        .pipe(QueryRow.validate, cast=True)
+    )
 
 
 def extract_queries(
@@ -202,16 +135,17 @@ def extract_queries(
     Returns `(queries_frame, n_measurable_chunks, dropped_languages)`,
     where `dropped_languages` lists the skipped languages and their
     chunk counts.
-    """
-    chunks = index.chunks(at=at)
-    symbols = [c for c in chunks if c.kind not in EXCLUDED_KINDS]
 
-    lang_counts = (
-        pl.DataFrame({"language": [c.language for c in symbols]}).group_by("language").len()
+    A chunk is counted once however many paths hold its content, as a
+    search returns it once.
+    """
+    symbols = (
+        index.chunks(at=at)
+        .filter(~pl.col("kind").is_in(list(EXCLUDED_KINDS)))
+        .unique("id", keep="first", maintain_order=True)
     )
-    keep_langs = set(
-        lang_counts.filter(pl.col("len") >= min_per_language).get_column("language").to_list()
-    )
+
+    lang_counts = symbols.group_by("language").len()
     dropped = (
         lang_counts.filter(pl.col("len") < min_per_language)
         .rename({"len": "n_chunks"})
@@ -219,25 +153,10 @@ def extract_queries(
         .to_dicts()
     )
 
-    rows: list[dict[str, str | int]] = []
-    for c in symbols:
-        if c.language not in keep_langs:
-            continue
-        rows.extend(
-            queries_for_symbol(
-                slug=slug,
-                file_path=c.file_path,
-                scope=c.scope,
-                name=c.name,
-                symbol_kind=c.kind.value,
-                line_start=c.line_start,
-                line_end=c.line_end,
-                language=c.language,
-                content=c.content,
-            )
-        )
-
-    return pl.DataFrame(rows).pipe(QueryRow.validate, cast=True), len(symbols), dropped
+    measured = symbols.join(
+        lang_counts.filter(pl.col("len") >= min_per_language), on="language", how="semi"
+    )
+    return symbol_queries(measured, slug), symbols.height, dropped
 
 
 class ExtractCmd(BaseModel):

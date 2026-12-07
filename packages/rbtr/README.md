@@ -16,35 +16,6 @@ rbtr watch                   # watch HEAD and index it
 rbtr search "retry logic"    # search it
 ```
 
-### Hardware acceleration
-
-The default installation builds `llama-cpp-python` from PyPI for the local
-machine. To use a prebuilt accelerator backend, select one of the upstream
-indexes. Their URLs follow
-`https://abetlen.github.io/llama-cpp-python/whl/<backend>`.
-
-For example, install the CUDA 12.4 wheel:
-
-```bash
-uv tool install \
-  --index https://abetlen.github.io/llama-cpp-python/whl/cu124 \
-  "rbtr[all]"
-```
-
-Or install the Vulkan wheel:
-
-```bash
-uv tool install \
-  --index https://abetlen.github.io/llama-cpp-python/whl/vulkan \
-  "rbtr[all]"
-```
-
-Choose a backend compatible with the machine's drivers and platform. See the
-[llama-cpp-python installation documentation][llama-install] for the current
-backend names and requirements.
-
-[llama-install]: https://github.com/abetlen/llama-cpp-python#installation
-
 A background daemon starts automatically and keeps every
 watched ref current (`HEAD` by default; add more with
 `rbtr watch <ref>`). Subsequent builds are incremental —
@@ -108,12 +79,11 @@ rbtr changed-symbols HEAD~3 HEAD
 List symbols in a file:
 
 ```text
-rbtr list-symbols src/rbtr/index/search.py
-    43-43    variable    log
-    44-86    function    _name_score_expr
-    95-127   function    _kind_boost_expr
-   298-380   function    fuse_scores
-   381-494   function    search
+rbtr list-symbols src/shop/orders.py
+     4-4     variable    TAX_RATE
+     7-19    class       Order
+    22-28    function    load_order
+    31-35    function    cancel_order
 ```
 
 ## Commands
@@ -200,7 +170,7 @@ A hit carries the first 20 lines of the symbol, enough to
 judge it against the query. A longer symbol is marked as
 clipped and reports its full length; `rbtr read-symbol`
 fetches the whole body. Set `RBTR_SEARCH_PREVIEW_LINES`
-to change the cap.
+to change the cap, or `--preview-lines` for one search.
 
 [arch-search-fusion]: https://github.com/janrito/rbtr/blob/main/packages/rbtr/ARCHITECTURE.md#search-fusion
 
@@ -237,6 +207,28 @@ Full source of a symbol by name.
 rbtr read-symbol fuse_scores
 ```
 
+The exact name wins. Only when nothing has it does rbtr try the name
+ignoring case, then names starting with it, then names containing it:
+
+```bash
+rbtr read-symbol fuse_scores     # exactly fuse_scores
+rbtr read-symbol FUSE_SCORES     # fuse_scores, ignoring case
+rbtr read-symbol fuse_sc         # names starting with fuse_sc
+rbtr read-symbol 'load%config'   # % stands for any run of characters
+```
+
+`_` stands for any one character, so `tally_votes` also finds a
+`tally-votes` when nothing is named exactly `tally_votes`. `find-refs`
+finds a symbol the same way.
+
+Qualify a name to pick one of several: by class, by module, or
+both, separating the parts with `::`, `.`, `#` or `/`:
+
+```bash
+rbtr read-symbol EngineArgs.add_cli_args
+rbtr read-symbol vllm.engine.arg_utils.EngineArgs.add_cli_args
+```
+
 When a name lives in several files, narrow it with
 `--file-path` (repeatable):
 
@@ -246,20 +238,50 @@ rbtr read-symbol Config --file-path src/auth/config.py
 
 ### `rbtr list-symbols <file>`
 
-Table of contents for a file — one line per symbol.
+Table of contents for a file — one line per symbol. A declaration
+of several names (`low, high = 1, 9`) is one symbol, listed as
+`low, high`.
 
 ```bash
 rbtr list-symbols src/rbtr/index/search.py
 ```
 
+Keep only some kinds of symbol with `--kind`, or drop some
+with `--exclude-kind` (each repeatable, not both at once):
+
+```bash
+rbtr list-symbols src/rbtr/index/search.py --exclude-kind import
+rbtr list-symbols src/rbtr/index/search.py --kind class --kind method
+```
+
 ### `rbtr find-refs <symbol>`
 
 Symbols that reference a given symbol via the dependency
-graph (imports, docs).
+graph: what calls it, extends it, imports it or documents it.
+Calls are resolved by the names they are written with, without
+types, so:
+
+- a call on a value (`order.save()`) is followed only through a type
+  written beside the local (`order: Order`, `order = Order()`);
+- a name a file imports twice reaches both imports;
+- an import of several modules (`import os, sys`) reaches each, but an
+  import of one name of a declaration of several (`from config import
+  high` for `low, high = 1, 9`) reaches nothing: the declaration is one
+  symbol, named `low, high`;
+- through several bases, every match is listed, not the one the
+  language would pick.
+
+[ARCHITECTURE][arch] lists each, with the test that pins it.
 
 ```bash
 rbtr find-refs Index
 ```
+
+A class-qualified name reaches the members its bases define:
+`rbtr find-refs Order.save`, where only `Order`'s base defines
+`save`, finds the references to the base's `save`. Where a class
+overrides a base's member, both are returned. The same holds for
+`read-symbol`.
 
 Disambiguate a colliding name by restricting resolution to
 certain files with `--file-path` (repeatable):
@@ -294,10 +316,10 @@ $ rbtr status
    aa2ecc4bbefb (HEAD, main)  5.8k indexed  5.8k embedded ✓
 ```
 
-The chunk count is this repo's; the size is the whole index's:
-the registry beside the path shown and every repo's file in
-`index/`. Most of it is embeddings — one vector per chunk, and
-they dominate everything else stored. `--scope all` breaks the count down per repo.
+The chunk count is this repo's. The size covers the registry at
+the path shown, every project file and the [opinion store](#rbtr-opinion).
+Embeddings account for most of the index size. `--scope all` breaks
+the counts down by repo.
 
 When the repo's index is not ready, status says which part is
 missing:
@@ -372,7 +394,6 @@ rbtr gc --scope all               # every indexed repo
 rbtr gc --keep watched-only       # keep only HEAD and watched refs
 rbtr gc --keep head-only          # keep only HEAD
 rbtr gc --keep-refs main,release  # keep only HEAD plus these refs
-rbtr gc --keep everything         # sweep crashed-build residue only
 rbtr gc --no-compact              # skip the disk-reclaiming rewrite
 rbtr gc --dry-run                 # preview what would be dropped
 ```
@@ -392,8 +413,7 @@ just HEAD and the watch set, dropping unwatched branches and
 tags (the way to reclaim refs you no longer index).
 
 The rest: `--keep head-only` keeps only HEAD; `--keep-refs`
-keeps HEAD plus the refs you name; `--keep everything` drops no
-commits at all and sweeps residue from crashed builds. A run
+keeps HEAD plus the refs you name. A run
 keeps one set, so naming a second is refused.
 
 If the daemon is mid-build or mid-embed when you run it, gc waits
@@ -424,6 +444,45 @@ between them — not how many repos there are. Branches sharing
 most of their content cost little; a long-lived branch that
 diverges widely, or a second unrelated repo, costs
 proportionally. `rbtr status --scope all` shows the split.
+
+### `rbtr opinion`
+
+Keep a coding preference in your own words, with a diff showing what
+you would change. All your repositories share the same opinion store,
+`opinions.duckdb` beside the index. Rebuilding or cleaning the index
+leaves it alone.
+
+For example, save a change to an early return in `early-return.diff`:
+
+```bash
+rbtr opinion record --language python \
+  --statement "Return early rather than nest the success path." \
+  --example-file early-return.diff
+```
+
+List your live opinions, oldest first, then retract one by its ID:
+
+```text
+$ rbtr opinion list
+38439d5ba8c43578  python  live  2026-12-05 00:28  stated  /work/shop
+  Return early rather than nest the success path.
+-    if user:
+-        return user.name
+-    return None
++    if not user:
++        return None
++    return user.name
+$ rbtr opinion retract 38439d5ba8c43578
+retracted  38439d5ba8c43578
+```
+
+Use `--example-file -` to read the diff from stdin. The record keeps
+the current repo's path as provenance, when there is one, and its
+`--origin`: `stated` by default, `feedback` on an agent's work, or
+`review`. Use `--supersedes` with the ID of a live opinion in the
+same language to replace it. To find withdrawn or replaced opinions,
+use `rbtr opinion list --states retracted,superseded`; add `--language`
+to narrow the list.
 
 ## Output modes
 
@@ -496,6 +555,12 @@ Notable settings:
 - `search_weights` — per-query-kind fusion weights
   `(alpha, beta, gamma)` for the semantic, lexical, and
   name-match channels.
+- `follow_steps` — how many re-exports, star imports or bases
+  resolving a call follows before it stops (8).
+- `edge_weights` — how much an edge of each kind (`imports`,
+  `calls`, `inherits`, `documents`, `configures`) counts towards a
+  result's importance and its closeness to the diff; 1 each by
+  default, 0 to leave a kind out.
 - `reranker_model` — cross-encoder GGUF model ID. Set to
   `""` to disable reranking.
 - `reranker_settings` — per-query-kind reranker pool size
@@ -542,10 +607,39 @@ that repository's working tree unchanged.
 
 [platformdirs]: https://platformdirs.readthedocs.io/
 
+## Hardware acceleration
+
+The default installation builds `llama-cpp-python` from PyPI for the local
+machine. To use a prebuilt accelerator backend, select one of the upstream
+indexes. Their URLs follow
+`https://abetlen.github.io/llama-cpp-python/whl/<backend>`.
+
+For example, install the CUDA 12.4 wheel:
+
+```bash
+uv tool install \
+  --index https://abetlen.github.io/llama-cpp-python/whl/cu124 \
+  "rbtr[languages]"
+```
+
+Or install the Vulkan wheel:
+
+```bash
+uv tool install \
+  --index https://abetlen.github.io/llama-cpp-python/whl/vulkan \
+  "rbtr[languages]"
+```
+
+Choose a backend compatible with the machine's drivers and platform. See the
+[llama-cpp-python installation documentation][llama-install] for the current
+backend names and requirements.
+
+[llama-install]: https://github.com/abetlen/llama-cpp-python#installation
+
 ## Supported languages
 
 Languages with tree-sitter grammars get structural
-extraction (symbol-level chunks, import metadata, scope
+extraction (symbol-level chunks, imports, scope
 detection). Everything else gets line-based chunking, so it
 stays searchable without structure.
 
@@ -629,9 +723,9 @@ And the entry point tells rbtr where to find it:
 swift = "rbtr_lang_swift.plugin:swift"
 ```
 
-That is a complete plugin. The generic `extract_symbols` pipeline does
-the rest: parsing, capture matching, scope detection, chunk
-construction, and comment grouping. Everything below is for languages
+That is a complete plugin. The generic extraction does the rest:
+parsing, capture matching, scope detection, chunk construction, and
+comment grouping. Everything below is for languages
 that need more than this.
 
 ### The package
@@ -675,32 +769,107 @@ dev = ["rbtr[test]"]   # the test harness (syrupy + pytest-cases)
 
 ### Capture conventions
 
-A capture's name decides the chunk kind. Eight produce chunks:
+A capture's name decides the chunk kind. Ten produce chunks:
 
-| Capture        | Name capture      | Produces                                                                             |
-| -------------- | ----------------- | ------------------------------------------------------------------------------------ |
-| `@function`    | `@_fn_name`       | a function                                                                           |
-| `@method`      | `@_method_name`   | a method (a `@function` whose nearest scope is class-like is promoted automatically) |
-| `@class`       | `@_cls_name`      | a class, struct, enum, trait, or other named collection of declarations              |
-| `@variable`    | `@_var_name`      | a module-level variable or constant                                                  |
-| `@import`      | `@_import_module` | an import, with metadata for the edge graph                                          |
-| `@doc_section` | `@_section_name`  | a prose section                                                                      |
-| `@config_key`  | `@_section_name`  | a config or data key — JSON object keys, TOML tables, YAML mappings, HCL blocks      |
-| `@comment`     | —                 | a comment; see below                                                                 |
+| Capture          | Name capture      | Produces                                                                             |
+| ---------------- | ----------------- | ------------------------------------------------------------------------------------ |
+| `@function`      | `@_fn_name`       | a function                                                                           |
+| `@method`        | `@_method_name`   | a method (a `@function` whose nearest scope is class-like is promoted automatically) |
+| `@class`         | `@_cls_name`      | a class, struct, enum, trait, or other named collection of declarations              |
+| `@variable`      | `@_var_name`      | a module-level variable or constant                                                  |
+| `@test_function` | `@_test_name`     | a test, named by its description (RSpec's `describe` and `it`); no call reaches it   |
+| `@import`        | `@_import_module` | an import for the edge graph; a statement of several modules is one import of each   |
+| `@doc_section`   | `@_section_name`  | a prose section                                                                      |
+| `@config_key`    | `@_section_name`  | a config or data key — JSON object keys, TOML tables, YAML mappings, HCL blocks      |
+| `@comment`       | —                 | a comment; see below                                                                 |
+| `@statement`     | —                 | a statement the file runs (an `if __name__` block), one chunk holding what is in it  |
 
-Two helper captures do not produce chunks of their own:
-`@_scope` contributes a scope segment that lexical nesting cannot
-reach (a Go method's receiver type), and `@_docstring` marks an
-interior docstring. Any capture starting with `_` is read but never
-becomes a chunk.
+Helper captures do not produce chunks of their own: `@_scope`
+contributes a scope segment that lexical nesting cannot reach (a Go
+method's receiver type), and `@_docstring` marks an interior docstring.
+Any capture starting with `_` is read but never becomes a chunk. Any
+other name must be one in the table, or the build fails naming it
+(`QueryCaptureError`): a misspelt `@statment` would capture nothing.
 
-**Imports.** `@_import_module` populates `ImportMeta.module` straight
-from the query, stripping `<>` and `"` delimiters. Each `@import`
-match then passes through the language's import resolver, which reads
-captures first and walks the node for what the query cannot express,
-such as multi-valued import names. `ImportMeta.language_hint` directs
-resolution when the target is a different language — an HTML
-`<script src>` pointing at JavaScript, say.
+**One node, one chunk.** Two patterns capturing one node make one chunk
+with every import they make, named by their names joined: a JSON `$ref`
+captured as `@config_key` and `@import` is one key that imports, and
+`low, high = 1, 9` one variable named `low, high`. The narrower kind names it: a
+`@test_function` over a `@function` or `@method`, and any kind over
+`@import` or `@statement`. Any other pair of kinds on one node is a
+defect the build reports (`kind_overlap` in the log,
+`IndexResult.kind_overlaps`); keep such patterns apart with predicates.
+Ruby's query reads a `require` and an RSpec `describe`, two calls of
+one shape, by the name called: `(#eq? @_call_name "require")` makes an
+import, `(#any-of? @_call_name "describe" "context" "feature")` a test.
+
+**Top-level statements.** Declare as `@statement` the compound statements
+a file runs at its root: an `if`, `try` or `with` block, a loop, a call
+that takes a callback or spans lines. A one-line statement needs no
+declaration: it is a fragment, and adjacent ones join into one. Capture a
+test or route on the statement node itself, so the statement and the
+named capture share a span and make one chunk. Capture comments where
+definitions sit (the root, a class body), not inside function bodies or
+callbacks, where they would cut the statement around them into
+fragments. Several fragments on one statement's lines in a sample's
+outline mean a capture inside it, or a statement to declare.
+
+**Headings a grammar leaves flat.** Where a grammar gives a heading no
+node holding its text, state the heading's level and the engine nests it:
+`(#set! level "2")` gives its level as a number (Markdown's `##`, or a
+`-` underline), and an `@_level` capture gives it as a style, ranked by
+the order in which each style is first used in the file (rST's
+adornments). The heading then holds its text up to the next one and is
+scoped under the nearest earlier one of a higher level.
+
+**Calls and bases.** Capture a call's callee as `@_call` and each of a
+class's bases as `@_base`; the engine records them on the innermost
+chunk around them (a call in a method is the method's, a module-level
+call a fragment's, a base the class's), for the edge graph. The callee's
+text becomes a path, split on `.`, `?.`, `::` and `->` and kept only
+when every part is a name, so `models.CharField(…)` records `models` →
+`CharField` and `x[0].m()` records nothing. Capture the names that reach
+the enclosing class as `@_self` (its instance) and `@_super` (its bases):
+a path starting where one starts reads from it. Capture a call to the
+bases' method of the caller's own name, as Ruby's bare `super`, as
+`@_super_call`. Capture a function's
+locals (parameters, assignment targets) as `@_local`, with their written
+type, an annotation or the callee assigned to them, as `@_local_type` in
+the same match: a call through a local is on a value, recorded with the
+local's type and making no edge, so `def run(f): f()` makes no edge to a
+module-level `f`.
+
+```scheme
+(call function: (_) @_call)
+(class_definition superclasses: (argument_list [(identifier) (attribute)] @_base))
+((identifier) @_self (#any-of? @_self "self" "cls"))
+((identifier) @_super (#eq? @_super "super"))
+```
+
+**Shaping a capture.** Where the grammar leaves syntax inside one leaf,
+strip it in the query with tree-sitter's `#strip!` directive, which the
+engine applies to the name and import values a capture gives:
+`` (#strip! @_import_names "^`~[^`]*\\.|^`|`$") `` names the rST role
+`` :func:`~pkg.greet` `` `greet`, and `(#strip! @_section_name "^_|:$")`
+the rST label `.. _intro:` `intro`. Put `#set!` before a pattern's
+predicates (py-tree-sitter 0.26.1 crashes otherwise).
+
+**Imports.** Each import a chunk makes is an entry of its `metadata.imports`: its
+module, names, bindings and language hint. `@_import_module` gives the module straight
+from the query, stripping `<>` and `"` delimiters, and `@_import_names` its names, every
+captured node in order. A query states what an import binds in the importing file:
+`@_bind_name` and `@_bind_local` of one match bind a name under a local
+(`from m import a as b`), a name alone binds it under itself, and a local alone binds
+the module (`import numpy as np`). Every match on one statement and module counts, so a
+pattern per alias adds up to one import, and matches on one statement with different
+modules are the imports of one chunk (`import os, sys`). `(#set! import.names "*")`
+imports every name, `(#set! import.prefix "./")` writes `./` before the module, reading
+it from the file's directory (Ruby's `require_relative`; Rust's `mod util;` writes
+`self::`), and `import.language_hint` directs resolution when the target is a different
+language — an HTML `<script src>` pointing at JavaScript, say. `#strip!` cuts what is
+written but not part of the module: Go binds an unaliased import under its path's last
+segment by stripping the rest, and JavaScript drops a written extension. The query
+states the whole import; there is no Python hook for one.
 
 **Comments.** Capture your grammar's comment nodes as `@comment`,
 scoped to the file root, plus the module docstring where the language
@@ -714,7 +883,7 @@ does this identically for every language — see
 
 ### When a query is not enough
 
-Four overrides handle what captures cannot express. Each attaches to
+Three overrides handle what captures cannot express. Each attaches to
 the registration as a decorator, or as a plain call to reuse an
 existing function:
 
@@ -722,10 +891,9 @@ existing function:
 | ------------------ | ----------------------------------------------------------------------------------------------------- |
 | `name_extractor`   | a display name the query cannot capture — an HCL block named by its type and labels                   |
 | `scope_extractor`  | a scope tree ancestry cannot reach — a CSS nested rule under its parent selector, a TOML dotted table |
-| `import_extractor` | import metadata needing a node walk                                                                   |
 | `chunker`          | a whole language whose structure captures cannot express                                              |
 
-The first three are **wrap-style**, like pydantic's `WrapValidator`:
+The first two are **wrap-style**, like pydantic's `WrapValidator`:
 the first argument is the built-in resolver, so you delegate to it and
 refine the result rather than importing the default.
 
@@ -737,7 +905,7 @@ def swift_name(
     return resolver(capture_name, node, caps).removesuffix("!")  # delegate, then tweak
 
 
-swift.import_extractor(extract_swift_imports)  # reuse an existing function
+swift.name_extractor(shared_swift_name)  # or reuse an existing function
 ```
 
 An override that does not delegate simply ignores its `resolver`.
@@ -745,21 +913,35 @@ Unset ones fall back to the engine defaults.
 
 ### How your language's references resolve
 
-An `@import` capture gives the edge graph a module string. Turning that
-into a file is the registration's job, and every language spells it
-differently:
+An `@import` capture gives the edge graph a module string. The registration
+declares how that string names files for its language:
 
-| Field                | Says                                                                                         |
-| -------------------- | -------------------------------------------------------------------------------------------- |
-| `module_style`       | whether a reference is a path (`./b`, `b.css`) or a dotted name (`pkg.b`)                    |
-| `source_roots`       | directory prefixes tried in turn, for a language whose imports are written from a `src` root |
-| `path_substitutions` | prefix rewrites, for an alias that is not a directory — Rust's `crate::` under `src/`        |
-| `index_files`        | the file that stands for a directory: `__init__.py`, `index.js`, `mod.rs`, `Cargo.toml`      |
-| `package_directory`  | that a directory *is* a unit, so a reference to one reaches every file in it                 |
-| `manifest`           | a repository file whose text supplies further substitutions, read per repository             |
+| Field                    | Says                                                                                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `module_style`           | whether an import is a path (`./b`, `../b`, `b.css`) or a dotted name (`pkg.b`, `..pkg.b` one level up)                                                             |
+| `source_roots`           | directory prefixes tried in turn, for a language whose imports are written from a `src` root                                                                        |
+| `path_substitutions`     | prefix rewrites, for an alias that is not a directory — Rust's `crate::` under `src/`                                                                               |
+| `index_files`            | the file that stands for a directory: `__init__.py`, `index.js`, `mod.rs`, `Cargo.toml`                                                                             |
+| `package_directory`      | that a directory *is* a unit, so a reference to one reaches every file in it                                                                                        |
+| `manifest`               | a repository file whose text supplies further substitutions, read per repository                                                                                    |
+| `section_names`          | how a link's fragment compares with a section's name: as written, or folded like a heading's anchor                                                                 |
+| `parent_module`          | the word a module path starts with to climb one level, as Rust's `super`                                                                                            |
+| `current_module`         | the word a module path starts with to name the importing module itself, as Rust's `self`                                                                            |
+| `directory_module_files` | the file names that are their directory's module, as Rust's `mod.rs`, `lib.rs` and `main.rs`; any other file's child modules sit in the directory named by its stem |
+| `members_in_scope`       | that a method's unqualified names reach its class's members, as Java's and Ruby's implicit `this`                                                                   |
+| `directory_scope`        | that a directory's files see each other's top-level names without imports, as a Java or Go package                                                                  |
+| `linked_functions`       | that a function is one across files by its scope and name, as C's prototype and definition, so a call reaching one reaches each                                     |
+| `member_order`           | the order a class's bases are searched for a member it lacks: as written (`listed`), last written first (`reversed`, Ruby), or shallowest first (`nearest`, Go)     |
 
-A path-style reference naming no directory is resolved beside the file
-making it, so `@import "b.css"` in `css/a.css` reaches `css/b.css`. Set
+Import `ModuleStyle`, `SectionNames` and `MemberOrder` from `rbtr.domain.models`.
+Record a module as the language writes it: `./b` and `../lib/b` for a
+path, Python's `..core` for a dotted module, Rust's `super::b` with its
+parent word. Resolution reads the prefix as a depth from the file, by the
+language's `module_style` and module words.
+
+A path-style reference is tried beside its source after root lookup, so
+`@import "b.css"` in `css/a.css` reaches `css/b.css` when root lookup finds
+nothing. Set
 `package_directory` only where the language means the whole directory — a
 Go package, a Terraform module — since it otherwise makes a link to a
 directory reach every file inside.
@@ -778,17 +960,23 @@ def go_module_prefix(text: str) -> tuple[tuple[str, str], ...]:
     return ((f"{match.group(1)}/", ""),) if match else ()
 ```
 
-Add a case to `test_import_resolution.py` for the language: two real files
-in a subdirectory, one referencing the other, asserting the edge is recorded.
-Nested because two files at the repository root cannot tell a reference to
-a sibling from a reference from the root.
+A link's fragment, or a role such as rST's `:ref:`, reaches a section
+by its name. Make whatever a reference can name a section of that name,
+a label as well as a heading. If your renderers turn a heading into an
+anchor (`Getting Started` → `#getting-started`), declare
+`section_names=SectionNames.FOLDED`. A role that names something and no
+file says where it lives with `(#set! import.language_hint "<language>")`.
+
+Put a file in the plugin's sample that references a sibling inside a
+subdirectory, so the sample's edge snapshot records the edge a build
+infers. Nested because two files at the repository root cannot tell a
+reference to a sibling from a reference from the root.
 
 ### Chunker-based plugin
 
-When the language's structural units can't be expressed
-as query captures (heading hierarchies, composed names,
-content-minus-children), write a custom chunker. The
-chunker receives the grammar from the manager:
+Use a custom chunker when extraction must combine syntax nodes into
+units a query cannot describe, such as a component's markup template.
+The chunker receives the grammar from the manager:
 
 ```python
 # src/rbtr_lang_example/plugin.py
@@ -796,9 +984,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 from tree_sitter import Parser
-from rbtr.domain.models import Chunk, ChunkKind
-from rbtr.languages.chunks import last_line
-from rbtr.languages.registration import LanguageRegistration
+from rbtr.domain.models import Chunk, ChunkKind, Section, Span
+from rbtr.languages.registration import LanguageRegistration, last_line
 
 if TYPE_CHECKING:
     from tree_sitter import Language, Range
@@ -826,100 +1013,203 @@ def chunk_example(
         yield Chunk(
             blob_sha=blob_sha,
             file_path=file_path,
-            kind=ChunkKind.DOC_SECTION,
-            name="",
-            scope="",
+            role=Section(kind=ChunkKind.DOC_SECTION, name=""),
             content=node.text.decode(),
-            line_start=node.start_point[0] + 1,
-            line_end=last_line(node),
+            span=Span(
+                start=node.start_point[0] + 1,
+                end=last_line(node),
+                start_byte=node.start_byte,
+                end_byte=node.end_byte,
+            ),
         )
 ```
 
-Spans are 1-based and inclusive. Take the last line from
-`last_line`: tree-sitter rows are 0-based, and a node that
-consumes its trailing newline ends at column 0 of a row it does
-not occupy, so adding one to the end row overshoots such a node
-by a line.
+A span's lines are 1-based and inclusive; its bytes are the node's
+offsets, the end exclusive, and the chunk's content is exactly those
+bytes. Take the last line from `last_line`: tree-sitter rows are
+0-based, and a node that consumes its trailing newline ends at column 0
+of a row it does not occupy, so adding one to the end row overshoots
+such a node by a line. Core makes a chunk's id from its blob, file
+language and bytes.
+
+A file whose name claims no language, such as `notes.txt`, can still
+be read as yours by its content. List patterns that mark your
+language in `content_signals`; the language whose signals match most
+often in the file's first `content_sniff_chars` characters is chosen:
+
+```python
+example = LanguageRegistration(
+    id="example",
+    extensions=frozenset({".ex"}),
+    content_signals=(re.compile(r"^@@ ", re.MULTILINE),),
+)
+```
+
+Content also decides an extension two languages claim. C and C++ both
+claim `.h`, so a `.h` file is read as whichever of the two its content's
+signals favour, and as the first of them by name when none match: a
+header declaring a class with a body is C++, a plain C header stays C.
 
 ### Testing the plugin
 
-Tests exercise the **real** extraction pipeline: they call
-`rbtr.languages.extract.extract_file` — the same per-file entry point
-the indexer uses — so there is no test-only code path. The `rbtr[test]`
-extra (in your `dev` group) provides `syrupy` and `pytest-cases`. Lay
-the tests out beside the code:
+A plugin's tests build source files as rbtr builds a repository, read back
+what an agent would ask, and check it. The `rbtr[test]` extra (in your
+`dev` group) provides `syrupy` and `pytest-cases`, and its pytest plugin
+provides the fixtures, so no `conftest.py` is needed. Lay the tests out
+beside the code:
 
 ```text
 src/rbtr_lang_swift/tests/
   __init__.py
   cases_extraction.py
   test_extraction.py
+  test_detection.py
   test_samples.py
-  samples/swift/swift.swift
+  test_imports.py
+  samples/swift/...
+  samples/imports/<scenario>/...
   __snapshots__/
 ```
 
-The `snapshot_json` fixture — which serialises chunks to canonical JSON for
-snapshots — is provided automatically by the `rbtr[test]` pytest plugin, so a
-test just takes it as an argument; no `conftest.py` is needed.
+Everything a test needs is in `rbtr.testing`:
 
-Construct tests keep the data (source → expected symbols) in `@case`
-functions and run the pipeline in the test body:
+| Name                                       | From                      | What it does                                                                                                                                 |
+| ------------------------------------------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `indexed`                                  | fixture                   | `with indexed(files) as build:` builds `{path: text}`, or a sample directory, and yields the build: its `index` and `build_index`'s `result` |
+| `outline(build)`                           | `rbtr.testing.reads`      | the symbols of every committed file (or of the paths given), as `list-symbols` gives them                                                    |
+| `read(build, symbol)`                      | `rbtr.testing.reads`      | a symbol's definitions with their text, as `read-symbol` gives them                                                                          |
+| `assert_reached(build, reached)`           | `rbtr.testing.assertions` | each target is reached by exactly the chunks listed                                                                                          |
+| `assert_every_line_in_a_chunk(build)`      | `rbtr.testing.assertions` | no non-blank line of a committed file falls outside a symbol                                                                                 |
+| `assert_no_undecided_kind_overlaps(build)` | `rbtr.testing.assertions` | no node is captured as two kinds neither narrows                                                                                             |
+| `snapshot_json`                            | fixture                   | snapshots a value as JSON                                                                                                                    |
+
+A case returns its files and what they should give. A file of more than
+one line is a `"""\` block, never a string of escaped newlines:
 
 ```python
 # cases_extraction.py
 from pytest_cases import case
 
-type SymbolCase = tuple[str, str, list[tuple[str, str, str]]]
+type SymbolCase = tuple[dict[str, str], list[tuple[str, str, str]]]
 
 
 @case(tags=["symbol"])
 def case_function() -> SymbolCase:
-    return "swift", "func greet() {}\n", [("function", "greet", "")]
+    return {"greet.swift": "func greet() {}\n"}, [("function", "greet", "")]
 
 
 # test_extraction.py
 from pytest_cases import parametrize_with_cases
-from rbtr.git import FileEntry
-from rbtr.languages.extract import extract_file
+from rbtr.testing import Indexed
+from rbtr.testing.reads import outline
 
 
-@parametrize_with_cases("lang, source, expected", cases=".cases_extraction", has_tag="symbol")
-def test_extracts_expected_symbols(lang, source, expected):
-    chunks = extract_file(FileEntry("input", "sha1", source.encode()), lang)
-    got = [(c.kind, c.name, c.scope) for c in chunks]
-    for exp in expected:
-        assert exp in got
+@parametrize_with_cases("files, expected", cases=".cases_extraction", has_tag="symbol")
+def test_extracts_expected_symbols(indexed: Indexed, files: dict[str, str], expected: list) -> None:
+    with indexed(files) as build:
+        symbols = [(s.kind, s.name, s.scope) for s in outline(build)]
+    assert symbols == expected
 ```
 
-A sample test snapshots a committed example project, guarding extraction
-against drift:
+A call, a base or an import is checked as what reaches its target. A
+case for one is a small project and, for each target `(path, symbol)`,
+the chunks that reach it, `(path, name, edge)`:
+
+```python
+# test_imports.py
+import pytest
+from rbtr.testing import Indexed
+from rbtr.testing.assertions import Referrer, Target, assert_reached
+
+
+@pytest.mark.parametrize(
+    ("files", "reached"),
+    [
+        (
+            {
+                "app.swift": """\
+import Util
+
+func run() { log() }
+""",
+                "Util/log.swift": "func log() {}\n",
+            },
+            {
+                ("Util/log.swift", "log"): {
+                    ("app.swift", "import Util", "imports"),
+                    ("app.swift", "run", "calls"),
+                },
+            },
+        ),
+    ],
+)
+def test_each_target_is_reached_by_exactly_the_chunks_named(
+    indexed: Indexed, files: dict[str, str], reached: dict[Target, set[Referrer]]
+) -> None:
+    with indexed(files) as build:
+        assert_reached(build, reached)
+```
+
+A target that no symbol of its path names fails the check, so a
+misspelt target expected to be reached by nothing cannot pass. List the
+definitions a wrong lookup would reach, with no referrers, as well as the
+ones a right lookup reaches.
+
+A sample is an example project in `samples/`, which `indexed` builds
+from its directory, and its outline is snapshotted. Two rules hold over
+every sample project: every non-blank line sits in a chunk, and every
+span of a file is one chunk, so no node is captured as two kinds neither
+narrows. Core checks both over each installed plugin's `tests/samples/`
+(each project directory, each under `imports/` and `calls/`, each loose
+file), and fails a plugin with no samples; a plugin outside this
+repository calls the two checks on its own sample projects:
 
 ```python
 # test_samples.py
 from pathlib import Path
-from rbtr.git import FileEntry
-from rbtr.languages.extract import extract_file
-from rbtr.languages.manager import get_manager
+
+from rbtr.testing import Indexed
+from rbtr.testing.assertions import (
+    assert_every_line_in_a_chunk,
+    assert_no_undecided_kind_overlaps,
+)
+from rbtr.testing.reads import outline
+from syrupy.assertion import SnapshotAssertion
 
 
-def test_extraction_matches_snapshot(snapshot_json):
-    root = Path(__file__).parent / "samples" / "swift"
-    files = [
-        (str(p.relative_to(root)), p.read_text()) for p in sorted(root.rglob("*")) if p.is_file()
-    ]
-    manager = get_manager()
-    chunks = []
-    for path, text in files:
-        lang = manager.detect_language(path) or "swift"
-        chunks.extend(extract_file(FileEntry(path, "sha1", text.encode()), lang))
-    assert chunks == snapshot_json
+def test_extraction_matches_snapshot(indexed: Indexed, snapshot_json: SnapshotAssertion) -> None:
+    with indexed(Path(__file__).parent / "samples" / "swift") as build:
+        assert outline(build) == snapshot_json
+        assert_every_line_in_a_chunk(build)
+        assert_no_undecided_kind_overlaps(build)
 ```
 
-Regenerate the golden files after an intended change with
-`pytest --snapshot-update`. For edge snapshots,
-`rbtr.testing.render_edges(edges, chunks)` turns opaque edge
-ids into readable `file::name -> file::name [kind]` lines.
+A failing check is reported at the test's line, with pytest's diff.
+
+Read a change in the snapshot as a change in what a user sees. A symbol
+of kind `fragment` is code no query names: one holding a definition is a
+capture the query is missing. A new uncovered line is syntax no chunk
+reaches. Regenerate the golden files after an intended change with
+`pytest --snapshot-update`, and read the diff before committing it.
+
+The files the plugin claims are its own facts, tested the same way, as
+the language rbtr reads a file as:
+
+```python
+# test_detection.py
+import pytest
+from rbtr.testing import Indexed
+from rbtr.testing.reads import outline
+
+
+@pytest.mark.parametrize(("path", "language"), [("App.swift", "swift")])
+def test_claims_its_files(indexed: Indexed, path: str, language: str) -> None:
+    with indexed({path: ""}) as build:
+        assert {symbol.language for symbol in outline(build)} == {language}
+```
+
+A plugin's tests import from rbtr only `rbtr.testing` and its `reads`
+and `assertions`, and `rbtr.domain.models`.
 
 ### Installing the plugin
 
@@ -938,10 +1228,16 @@ Installing the package is all it takes — the entry point auto-registers.
 
 When you change a plugin's extraction logic — its query, chunker, or
 anything that shapes the chunks it emits — bump
-`extraction_serial` on the registration. Indexed chunks are keyed
-by this serial, so a bump triggers re-extraction of every blob stored
-at a different serial on the next build; leaving it unchanged keeps the
-existing (now stale) chunks. It is independent of the package version —
+`extraction_serial` on the registration. Each stored chunk records its
+own language's serial. On the next build, a file whose chunks carry an
+different contributor serial needs re-extraction; leaving the serial
+unchanged keeps the existing chunks. A chunk whose span is unchanged
+keeps its id, and its embedding while its name and content are
+unchanged. That build also brings up to date
+what every other indexed commit sharing those files knows of them: their
+references are worked out again from the new chunks, so `find-refs` at an
+older commit answers from what the plugin extracts now. It is independent
+of the package version —
 bump it whenever extraction output changes, including during development
 before a release. See
 [ARCHITECTURE.md][arch-dedup]
@@ -958,8 +1254,8 @@ for the dedup mechanism.
   original query only (no keyword or variant widening).
 - **No reranker model** → search returns fusion-ranked
   results without cross-encoder reranking.
-- **No FTS index** (first search before any build completes)
-  → error with guidance to run `rbtr watch`.
+- **No index yet** (a read before the first build) → error
+  with guidance to run `rbtr watch`.
 
 ## Development
 
@@ -971,6 +1267,14 @@ git clone <repo-url>
 cd rbtr
 just setup    # uv sync + npm install
 just check    # lint, typecheck, and every test suite
+```
+
+`just setup` builds `llama-cpp-python` from PyPI; on macOS that build
+already uses Metal. On Linux or Windows, add an extra to sync a prebuilt
+backend instead, one of `cpu`, `vulkan` or `cuda` (CUDA 12.4):
+
+```bash
+uv sync --all-packages --extra cuda
 ```
 
 See [ARCHITECTURE.md][arch] for internals.

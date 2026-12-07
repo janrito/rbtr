@@ -24,12 +24,29 @@ class User                       # class "User"
   def save; …; end               #   method "save", scope "User"
 end
 MAX = 100                        # variable "MAX"
-require_relative "config"        # import, metadata {module: config}
+require_relative "config"        # import, imports [{module: ./config, names: *}]
 ```
 
 ## Embedded / injected chunks
 
 None. Ruby does not embed other languages.
+
+## Limitations
+
+rbtr resolves calls by the names they are written with, without types
+or control flow. These are what that gets wrong in this language; each
+is a strict expected failure, so fixing one fails its test.
+
+- A Ruby name used before the assignment that makes it a local is read as a local: a
+  function's locals hold for its whole body, whatever the order. Pinned by
+  `case_rb_a_name_before_its_assignment_is_a_call`.
+- Of modules one Ruby `include` lists (`include A, B`), the last is searched first: Ruby
+  searches bases last written first, but one `include` puts its first module first.
+  Pinned by `test_one_include_listing_two_modules_puts_the_first_first`.
+- A call through an instance variable (`@store.load`) or on a call's result
+  (`Store.create.load`) reaches nothing: Ruby writes no type for an instance
+  variable or a method's return. Pinned by
+  `test_an_instance_variable_and_a_factorys_return_reach_the_method`.
 
 ## Grammar & dependencies
 

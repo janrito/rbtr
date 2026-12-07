@@ -1,192 +1,190 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "Counter.vue",
-    "kind": "doc_section",
-    "name": "Counter",
-    "scope": "",
-    "language": "vue",
-    "file_language": "vue",
-    "content": "<template>\n  <button class=\"counter\" @click=\"increment\">{{ store.count }}</button>\n</template>",
-    "line_start": 33,
-    "line_end": 35,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "383d4211ee508e85"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "Counter.vue",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "Counter.vue",
     "scope": "",
     "language": "vue",
-    "file_language": "vue",
-    "content": "<!--\n  Vue single-file component.\n\n  The SFC plugin delegates <script> to TypeScript and <style> to SCSS.\n  This comment is itself a chunk, so a component's own explanation of\n  what it is for stays searchable.\n-->",
     "line_start": 1,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b8108f5642e5ab1d"
+    "line_end": 7
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "Counter.vue",
-    "kind": "comment",
     "name": "",
+    "kind": "fragment",
+    "file_path": "Counter.vue",
     "scope": "",
-    "language": "typescript",
-    "file_language": "vue",
-    "content": "// Vue single-file component.\n//\n// The SFC plugin delegates the <script setup> block to TypeScript and\n// the <style> block to SCSS, reusing the same chunker as Svelte. The\n// template is not extracted.",
-    "line_start": 10,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "10a55ab379567fb3"
+    "language": "vue",
+    "line_start": 9,
+    "line_end": 9
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "comment",
     "file_path": "Counter.vue",
-    "kind": "import",
-    "name": "import { makeStore } from \"./store\";",
     "scope": "",
     "language": "typescript",
-    "file_language": "vue",
-    "content": "import { makeStore } from \"./store\";",
+    "line_start": 10,
+    "line_end": 14
+  },
+  {
+    "name": "import { makeStore } from \"./store\";",
+    "kind": "import",
+    "file_path": "Counter.vue",
+    "scope": "",
+    "language": "typescript",
     "line_start": 15,
     "line_end": 15,
-    "metadata": {
-      "module": "store",
-      "names": "makeStore",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "2829a0c60e534b3e"
+    "imports": [
+      {
+        "module": "./store",
+        "names": "makeStore",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "makeStore",
+            "local": "makeStore"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "Counter.vue",
-    "kind": "variable",
     "name": "store",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "vue",
-    "content": "store = makeStore()",
-    "line_start": 17,
-    "line_end": 17,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "4c8308057f92d8a6"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "Counter.vue",
-    "kind": "function",
-    "name": "increment",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "vue",
-    "content": "function increment(): void {\n  store.count += 1;\n}",
-    "line_start": 19,
-    "line_end": 21,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "648d9d1f6c623121"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "Counter.vue",
     "kind": "variable",
-    "name": "$accent",
-    "scope": "",
-    "language": "scss",
-    "file_language": "vue",
-    "content": "$accent: #00aa77;",
-    "line_start": 25,
-    "line_end": 25,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "cebdec667e5d1547"
-  },
-  {
-    "blob_sha": "sha1",
     "file_path": "Counter.vue",
-    "kind": "class",
-    "name": ".counter",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 17,
+    "line_end": 17
+  },
+  {
+    "name": "increment",
+    "kind": "function",
+    "file_path": "Counter.vue",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 19,
+    "line_end": 21
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "Counter.vue",
+    "scope": "",
+    "language": "vue",
+    "line_start": 22,
+    "line_end": 22
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "Counter.vue",
+    "scope": "",
+    "language": "vue",
+    "line_start": 24,
+    "line_end": 24
+  },
+  {
+    "name": "$accent",
+    "kind": "variable",
+    "file_path": "Counter.vue",
     "scope": "",
     "language": "scss",
-    "file_language": "vue",
-    "content": ".counter {\n    color: $accent;\n    font-weight: bold;\n  }",
+    "line_start": 25,
+    "line_end": 25
+  },
+  {
+    "name": ".counter",
+    "kind": "class",
+    "file_path": "Counter.vue",
+    "scope": "",
+    "language": "scss",
     "line_start": 27,
-    "line_end": 30,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c41a0c5fc46325f9"
+    "line_end": 30
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "store.ts",
-    "kind": "comment",
     "name": "",
+    "kind": "fragment",
+    "file_path": "Counter.vue",
     "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "// Imported by Counter.vue's <script setup> block.",
-    "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b0eec444d8e60c22"
+    "language": "vue",
+    "line_start": 31,
+    "line_end": 31
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "store.ts",
+    "name": "Counter",
+    "kind": "doc_section",
+    "file_path": "Counter.vue",
+    "scope": "",
+    "language": "vue",
+    "line_start": 33,
+    "line_end": 35
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "src/A.vue",
+    "scope": "",
+    "language": "vue",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "import { helper } from './b.js';",
+    "kind": "import",
+    "file_path": "src/A.vue",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 2,
+    "line_end": 2,
+    "imports": [
+      {
+        "module": "./b",
+        "names": "helper",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "helper",
+            "local": "helper"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "src/A.vue",
+    "scope": "",
+    "language": "vue",
+    "line_start": 3,
+    "line_end": 3
+  },
+  {
+    "name": "helper",
     "kind": "function",
-    "name": "makeStore",
+    "file_path": "src/b.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "store.ts",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "function makeStore(): { count: number } {\n  return { count: 0 };\n}",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "makeStore",
+    "kind": "function",
+    "file_path": "store.ts",
+    "scope": "",
+    "language": "typescript",
     "line_start": 3,
-    "line_end": 5,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "a264a8c3d2ecd498"
+    "line_end": 5
   }
 ]

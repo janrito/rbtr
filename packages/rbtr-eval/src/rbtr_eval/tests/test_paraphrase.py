@@ -28,13 +28,13 @@ from rbtr.domain.models import ChunkKind, SnapshotRef
 from rbtr.git import normalise_repo_path
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
+from rbtr.index.refs import latest_refs
 from rbtr.tests.conftest import make_commit
 from rbtr_eval.paraphrase import (
     SymbolContext,
-    _excluded_identifiers,
-    _paraphrase_examples,
-    _sampled_content,
+    excluded_identifiers,
     paraphrase_agent,
+    paraphrase_examples,
     paraphrase_symbols,
 )
 from rbtr_eval.shared_schemas import QueryRow
@@ -58,7 +58,7 @@ def test_excluded_identifiers_derivation(name: str, scope: str, expected: set[st
     followed by the content. An anonymous chunk withholds nothing,
     having no name to give away.
     """
-    assert set(_excluded_identifiers(name, scope)) == expected
+    assert set(excluded_identifiers(name, scope)) == expected
 
 
 def test_symbol_context_drops_the_empty_identifier() -> None:
@@ -115,7 +115,10 @@ def test_output_validator_retries_on_excluded(
     """
     with pytest.raises(UnexpectedModelBehavior):
         paraphrase_agent.run_sync(
-            "```python\ndef connect(): pass\n```",
+            """\
+```python
+def connect(): pass
+```""",
             deps=symbol_deps,
             model=excluded_model,
         )
@@ -141,7 +144,10 @@ def test_an_excluded_name_inside_a_longer_word_is_allowed(excluded: str, text: s
         return ModelResponse(parts=[TextPart(content=json.dumps({"text": text}))])
 
     result = paraphrase_agent.run_sync(
-        "```python\ndef f(): pass\n```",
+        """\
+```python
+def f(): pass
+```""",
         deps=SymbolContext(
             language="python", symbol_kind=ChunkKind.FUNCTION, excluded_identifiers=[excluded]
         ),
@@ -170,7 +176,10 @@ def test_a_paraphrase_that_uses_the_name_is_refused(excluded: str, text: str) ->
 
     with pytest.raises(UnexpectedModelBehavior):
         paraphrase_agent.run_sync(
-            "```python\ndef f(): pass\n```",
+            """\
+```python
+def f(): pass
+```""",
             deps=SymbolContext(
                 language="python", symbol_kind=ChunkKind.FUNCTION, excluded_identifiers=[excluded]
             ),
@@ -183,7 +192,10 @@ def test_output_validator_accepts_clean_response(
 ) -> None:
     """A response without excluded identifiers passes the validator."""
     result = paraphrase_agent.run_sync(
-        "```python\ndef connect(): pass\n```",
+        """\
+```python
+def connect(): pass
+```""",
         deps=symbol_deps,
         model=clean_model,
     )
@@ -224,8 +236,8 @@ def test_paraphrase_symbols_produces_concept_rows(
     assert result.height == 1
     row = result.row(0, named=True)
     assert row["provenance"] == "concept"
+    assert row["id"] == queries["id"][0]
     assert row["name"] == queries["name"][0]
-    assert row["file_path"] == "lib.py"
 
 
 @parametrize_with_cases("queries", cases=".cases_paraphrase", has_tag="named")
@@ -296,7 +308,12 @@ def two_repos(tmp_path: Path, index: Index) -> Index:
         head = str(
             make_commit(
                 repo,
-                {"lib.py": f'def greet(name):\n    return f"{greeting} {{name}}"\n'.encode()},
+                {
+                    "lib.py": f"""\
+def greet(name):
+    return f"{greeting} {{name}}"
+""".encode()
+                },
             )
         )
         index.register(normalise_repo_path(repo.workdir))
@@ -306,25 +323,22 @@ def two_repos(tmp_path: Path, index: Index) -> Index:
 
 def test_example_content_comes_from_the_sampled_repo(two_repos: Index) -> None:
     """Repos sharing a path each contribute their own source text."""
-    sampled = pl.DataFrame(
-        [
-            {
-                "slug": slug,
-                "file_path": "lib.py",
-                "scope": "",
-                "name": "greet",
-                "line_start": 1,
-                "line_end": 2,
-                "symbol_kind": "function",
-                "language": "python",
-                "provenance": "name",
-                "text": "greet someone",
-            }
-            for slug in ("alpha", "beta")
-        ]
+    sampled = pl.concat(
+        two_repos.chunks(at=ref)
+        .filter(pl.col("name") == "greet")
+        .select(
+            "id",
+            "name",
+            "language",
+            symbol_kind="kind",
+            slug=pl.lit(ref.repo.repo_path.rsplit("/", 1)[-1]),
+            provenance=pl.lit("name"),
+            text=pl.lit("greet someone"),
+        )
+        for ref in latest_refs(two_repos)
     ).pipe(QueryRow.validate, cast=True)
 
-    joined = _paraphrase_examples(sampled, _sampled_content(two_repos, sampled)).sort("slug")
+    joined = paraphrase_examples(two_repos, sampled).sort("slug")
 
     assert joined.height == 2
     assert 'f"hi {name}"' in joined["content"][0]

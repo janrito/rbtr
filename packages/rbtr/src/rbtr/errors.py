@@ -16,7 +16,7 @@ class RbtrError(Exception):
     """Top-level error raised by rbtr operations.
 
     Subclasses may set `error_code` to a daemon `ErrorCode` value
-    so that `_dispatch` maps them to the correct protocol error.
+    so that `_respond` maps them to the correct protocol error.
     The default is `"internal"`.
     """
 
@@ -57,7 +57,7 @@ class IndexNotBuiltError(RbtrError):
 
     def __init__(
         self,
-        message: str = "FTS index not built. Run `rbtr watch` first.",
+        message: str,
         *,
         missing: MissingSnapshot | None = None,
     ) -> None:
@@ -66,27 +66,78 @@ class IndexNotBuiltError(RbtrError):
 
 
 class RepoNotFoundError(RbtrError):
-    """Raised when the index has no row for a repo: never indexed, or forgotten."""
+    """Raised when a path is not a git checkout, or the index has no row for its repo."""
 
     error_code: str = "repo_not_found"
 
 
 class IndexSchemaTooNewError(RbtrError):
-    """Raised when the index was written by a newer rbtr than this one.
+    """Raised when an index file was written by a newer rbtr than this one.
 
-    The index is never migrated, and an older rbtr must not wipe a
-    newer index -- that triggers a destructive rebuild loop between
-    installs sharing one data dir.  So the older binary refuses to
-    open the DB instead of destroying it.
+    Migrations run forward only, so it refuses the file and leaves it unchanged.
     """
 
     def __init__(self, *, stored: str, code: str) -> None:
         super().__init__(
             f"Index schema {stored} was written by a newer rbtr; this "
-            f"install only supports {code}. Refusing to open rather than "
-            "rebuild a newer index. Upgrade rbtr, or delete the index to "
-            "rebuild it from scratch."
+            f"install only supports {code}. Upgrade rbtr to open it."
         )
+
+
+class OpinionConflictError(RbtrError):
+    """Raised when a supersede or retract names an opinion it may not change.
+
+    A superseded opinion must exist, be live, share its successor's
+    language and differ from it; a retracted one must exist.  The
+    transaction rolls back, so nothing the call held is written.
+    *problems* names each rule broken, one per opinion.
+    """
+
+    error_code: str = "invalid_request"
+
+    def __init__(self, *, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+
+
+class OpinionsTooOldError(RbtrError):
+    """Raised when the opinion file is older than this rbtr can migrate.
+
+    Opinions are authored and cannot be rebuilt, so the file is never
+    replaced: it is refused and left unchanged.  *oldest* is the version
+    this rbtr's opinion migrations start from.
+    """
+
+    def __init__(self, *, stored: str | None, oldest: str | None) -> None:
+        recorded = f"records schema {stored}" if stored is not None else "records no schema"
+        start = f" (it migrates from {oldest})" if oldest is not None else ""
+        super().__init__(
+            f"The opinion file, opinions.duckdb in rbtr's data directory, {recorded}, "
+            f"which this rbtr cannot migrate{start}. Open it once with an rbtr release "
+            "that still migrates it, then this one; or move it aside to start with no "
+            "opinions."
+        )
+
+
+class IndexMigratingError(RbtrError):
+    """Raised when a read or write reaches an index file still waiting to be migrated.
+
+    `Index.migrate` brings the file forward; the same call then succeeds.
+    """
+
+    error_code: str = "index_in_progress"
+
+    def __init__(self) -> None:
+        super().__init__("This project's index file is waiting to be migrated; try again shortly.")
+
+
+class ForgetRefusedError(RbtrError):
+    """Raised when a forget names a repo that watches refs beyond HEAD.
+
+    The request is refused, not failed: dropping those refs first lets the
+    same forget succeed.
+    """
+
+    error_code: str = "invalid_request"
 
 
 class IndexLockedError(RbtrError):
@@ -124,6 +175,19 @@ class MissingLanguagePluginsError(RbtrError):
             f"run. Check `rbtr config` for loaded plugins and fix the "
             f"environment, or pass --allow-missing-plugins to override."
         )
+
+
+class QueryCaptureError(RbtrError):
+    """Raised when a language's query captures a name no convention reads.
+
+    A capture is a kind core makes chunks of, a metadata capture, or a
+    helper starting with `_`; any other would be read as nothing, so a
+    misspelt `@statment` would drop what it means to capture.
+    """
+
+    def __init__(self, *, language: str, captures: list[str]) -> None:
+        names = ", ".join(f"@{capture}" for capture in captures)
+        super().__init__(f"The {language} query captures {names}, which name no chunk kind.")
 
 
 class DaemonBusyError(RbtrError):

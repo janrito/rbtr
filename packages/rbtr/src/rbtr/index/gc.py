@@ -24,10 +24,6 @@ HEAD_ONLY
     Keep the repo's current HEAD; drop every other indexed commit.
 KEEP
     Keep the union of HEAD and the caller-supplied refs; drop rest.
-ORPHANS
-    Do not drop any indexed commits.  Only clear the repo's residue
-    from builds that stopped part-way, and the chunks it orphans
-    (`WriteSession.cleanup`).
 """
 
 from __future__ import annotations
@@ -46,7 +42,7 @@ from rbtr.git import (
     worktree_tree_sha,
 )
 from rbtr.index.index import Index
-from rbtr.index.progress import RepoProgressCallback, _noop_repo_progress
+from rbtr.index.progress import ProgressCallback, _noop_progress
 
 log = structlog.get_logger(__name__)
 
@@ -57,7 +53,7 @@ def run_gc_all(
     mode: EveryRepoGcMode,
     dry_run: bool,
     compact: bool = False,
-    on_progress: RepoProgressCallback = _noop_repo_progress,
+    on_progress: ProgressCallback = _noop_progress,
 ) -> tuple[GcCounts, int]:
     """Run `run_gc` over every registered repo; sum counts, count repos.
 
@@ -68,8 +64,9 @@ def run_gc_all(
     counts and the number of repos actually collected (skipped ones
     excluded).
 
-    `on_progress` is called with each repo as it is collected, so a pass
-    over many repos can be watched rather than waited on.
+    `on_progress` is called with `("collecting", done, total)` as each repo
+    is collected, so a pass over many repos can be watched rather than
+    waited on.
 
     A repo whose path no longer resolves (a removed worktree/clone) is
     **skipped** with a hint, never purged — forgetting it is a separate,
@@ -86,7 +83,7 @@ def run_gc_all(
         # Never compact per repo: a project's checkouts share its file, so
         # each file is rewritten once, after every repo's deletes commit.
         total = total + run_gc(index, repo.repo_path, mode=mode, refs=[], dry_run=dry_run)
-        on_progress(repo.repo_path, collected, len(live))
+        on_progress("collecting", collected, len(live))
     if compact and not dry_run:
         index.compact_all()
     return total, len(live)
@@ -121,22 +118,19 @@ def run_gc(
     one.
     """
     repo = index.repo(repo_path)
-    if mode is GcMode.ORPHANS:
-        return _run_orphans_only(index, repo, dry_run=dry_run, compact=compact)
-
     keep_set = _resolve_keep_set(index, repo, mode=mode, refs=refs)
     drop_set = _resolve_drop_set(index, repo, keep_set=keep_set)
 
     if dry_run:
         # Predict only the chunks the drop set would free (read-only split,
         # graph intact). Pre-existing orphans the global prune would also
-        # reclaim are added once by the caller (`handle_gc`).
+        # reclaim are added once by the caller (`GcHandler`).
         counts = _dry_run_counts(index, repo, drop_set=drop_set)
         return GcCounts(
             snapshots=counts.snapshots,
             file_snapshots=counts.file_snapshots,
             edges=counts.edges,
-            chunks=index.count_gc_chunk_split(repo, list(drop_set)).dropped,
+            chunks=index.count_gc_dropped_chunks(repo, list(drop_set)),
         )
 
     # Real run: accumulate the *actual* deletions (commit drops + the
@@ -147,20 +141,6 @@ def run_gc(
         for sha in drop_set:
             total = total + session.drop_snapshot(snapshot_sha=sha)
         total = total + session.cleanup()
-    if compact:
-        index.compact(repo)
-    return total
-
-
-def _run_orphans_only(
-    index: Index, repo: Repo, *, dry_run: bool, compact: bool = False
-) -> GcCounts:
-    if dry_run:
-        # ORPHANS dry-run is conservative: report zero rather than
-        # adding a read-only counterpart to sweep_orphan_commits.
-        return GcCounts()
-    with index.session(repo) as session:
-        total = session.cleanup()
     if compact:
         index.compact(repo)
     return total
@@ -223,7 +203,7 @@ def _dry_run_counts(index: Index, repo: Repo, *, drop_set: set[str]) -> GcCounts
     """Compute commit / snapshot / edge counts without writing.
 
     The chunk figures are computed separately by `run_gc` via
-    `count_gc_chunk_split` (a read-only reference-graph query that
+    `count_gc_dropped_chunks` (a read-only reference-graph query that
     needs no drop simulation), so this returns `chunks=0` and the
     caller overrides it.
     """

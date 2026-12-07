@@ -7,75 +7,78 @@ consumers get a clean, low-noise payload.
 
 import json
 
+import pygit2
 import pytest
 
 from rbtr.config import config
-from rbtr.daemon.dto import RefOut, SearchHitOut, SearchSignals, SymbolOut
-from rbtr.domain.models import Chunk, ChunkKind, ImportMeta, QueryKind, ScoredChunk
+from rbtr.daemon.dto import RefOut, SearchHitOut, SearchSignals, SymbolOut, symbols
+from rbtr.domain.models import (
+    ChunkKind,
+    QueryKind,
+    ScoredChunk,
+)
+from rbtr.git import normalise_repo_path
+from rbtr.index.build import build_index
+from rbtr.index.index import Index
+
+from ..conftest import make_commit
 
 
-@pytest.fixture
-def function_chunk() -> Chunk:
-    """A function chunk — no import metadata."""
-    return Chunk(
-        blob_sha="deadbeef",
-        file_path="src/app.py",
-        kind=ChunkKind.FUNCTION,
-        name="load_config",
-        scope="",
-        language="python",
-        content="def load_config(): ...",
-        line_start=10,
-        line_end=20,
-    )
+@pytest.fixture(scope="module")
+def replies(module_index: Index, module_repo: pygit2.Repository) -> dict[ChunkKind, SymbolOut]:
+    """A function, an import and a fragment, built into an index and read back as replies."""
+    source = b"""\
+from os import environ
 
 
-@pytest.fixture
-def import_chunk() -> Chunk:
-    """An import chunk — carries populated import metadata."""
-    return Chunk(
-        blob_sha="cafef00d",
-        file_path="src/app.py",
-        kind=ChunkKind.IMPORT,
-        name="os",
-        language="python",
-        content="import os",
-        line_start=1,
-        line_end=1,
-        metadata=ImportMeta(module="os", names="os"),
-    )
+def load_config():
+    return environ
 
 
-def test_drops_storage_internals(function_chunk: Chunk) -> None:
-    data = json.loads(SymbolOut.from_chunk(function_chunk).model_dump_json())
+load_config()
+"""
+    sha = str(make_commit(module_repo, {"src/app.py": source}, ref="refs/heads/replies"))
+    path = normalise_repo_path(module_repo.workdir)
+    build_index(path, sha, module_index)
+    at = module_index.register(path).at(sha)
+    return {reply.kind: reply for reply in symbols(module_index.chunks(at=at))}
+
+
+def test_drops_storage_internals(replies: dict[ChunkKind, SymbolOut]) -> None:
+    data = json.loads(replies[ChunkKind.FUNCTION].model_dump_json())
     assert "id" not in data
     assert "blob_sha" not in data
     assert "embedding" not in data
 
 
-def test_empty_metadata_is_omitted(function_chunk: Chunk) -> None:
-    data = json.loads(SymbolOut.from_chunk(function_chunk).model_dump_json())
-    assert "metadata" not in data
+@pytest.mark.parametrize("kind", [ChunkKind.FUNCTION, ChunkKind.FRAGMENT])
+def test_imports_are_omitted_on_a_symbol_that_makes_none(
+    replies: dict[ChunkKind, SymbolOut], kind: ChunkKind
+) -> None:
+    data = json.loads(replies[kind].model_dump_json())
+    assert "imports" not in data
 
 
-def test_populated_metadata_is_kept(import_chunk: Chunk) -> None:
-    data = json.loads(SymbolOut.from_chunk(import_chunk).model_dump_json())
-    assert data["metadata"] == {
-        "module": "os",
-        "names": "os",
-        "dots": "",
-        "language_hint": "",
-    }
+def test_the_imports_a_symbol_makes_are_kept(replies: dict[ChunkKind, SymbolOut]) -> None:
+    data = json.loads(replies[ChunkKind.IMPORT].model_dump_json())
+    assert data["imports"] == [
+        {
+            "module": "os",
+            "names": "environ",
+            "language_hint": "",
+            "bindings": [{"name": "environ", "local": "environ"}],
+        }
+    ]
 
 
-def test_identity_fields_preserved(function_chunk: Chunk) -> None:
-    out = SymbolOut.from_chunk(function_chunk)
+def test_identity_fields_preserved(replies: dict[ChunkKind, SymbolOut]) -> None:
+    out = replies[ChunkKind.FUNCTION]
     assert (out.name, out.kind, out.file_path, out.line_start, out.line_end) == (
         "load_config",
         ChunkKind.FUNCTION,
         "src/app.py",
-        10,
-        20,
+        4,
+        5,
     )
 
 
@@ -107,7 +110,13 @@ def long_scored_chunk(scored_chunk: ScoredChunk) -> ScoredChunk:
     """A hit whose body runs well past the preview cap."""
     body = "\n".join(f"    line_{i} = {i}" for i in range(200))
     return scored_chunk.model_copy(
-        update={"content": f"def wide():\n{body}", "line_start": 1, "line_end": 201}
+        update={
+            "content": f"""\
+def wide():
+{body}""",
+            "line_start": 1,
+            "line_end": 201,
+        }
     )
 
 
@@ -145,9 +154,13 @@ def test_search_hit_keeps_single_score_only(scored_chunk: ScoredChunk) -> None:
         assert internal not in data
 
 
+def test_search_hit_carries_the_chunk_id(scored_chunk: ScoredChunk) -> None:
+    data = json.loads(SearchHitOut.from_scored(scored_chunk).model_dump_json())
+    assert data["id"] == scored_chunk.id
+
+
 def test_search_hit_drops_storage_internals(scored_chunk: ScoredChunk) -> None:
     data = json.loads(SearchHitOut.from_scored(scored_chunk).model_dump_json())
-    assert "id" not in data
     assert "blob_sha" not in data
     assert "embedding" not in data
 

@@ -1,81 +1,41 @@
-"""Behavioural tests for WriteSession mechanics.
+"""Behavioural tests for the write side, through builds and embedding.
 
-Verifies the transactional contract: commit-on-exit,
-rollback-on-exception, guard rails, sweep behaviour,
-FTS rebuild, chunk buffering, and write method round-trips.
+What a build's session guarantees: a failure rolls back and leaves the
+thread reading, chunks flush in batches, a rebuild replaces only its own commit's rows,
+and stored payloads (embeddings, calls, bases, bindings) read back whole.
+Also registration, watched refs, and a read-only index refusing writes.
 """
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 from collections.abc import Callable
 from pathlib import Path
 
 import duckdb
+import polars as pl
+import pygit2
 import pytest
-from dataframely.exc import ValidationError
+from pydantic import ValidationError as ModelValidationError
 from pytest_cases import parametrize_with_cases
 
 from rbtr.config import config
-from rbtr.domain.models import Edge, EdgeKind, FileSnapshot, Repo, SnapshotRef
+from rbtr.domain.edge_frames import EdgeChunkRow
+from rbtr.domain.models import EmbeddingState, Repo, SnapshotRef, Span
 from rbtr.errors import RepoNotFoundError
+from rbtr.index.build import build_index
+from rbtr.index.embed import embed_index
+from rbtr.index.embeddings import Embedder
+from rbtr.index.files import Registry, WriteSession
 from rbtr.index.index import Index
-from rbtr.index.staging import TokenisedChunk
+from rbtr.languages.manager import get_manager
+from rbtr.languages.registration import QueryExtraction
+from rbtr_lang_python.plugin import python
 
+from ..conftest import make_commit
 from .cases_index_repos import RepoSequence
 from .cases_index_watched_refs import WatchedRefScenario
-from .conftest import make_chunk, make_snap, seed_index
-
-
-def test_clean_exit_commits(index: Index) -> None:
-    """Data written in a session is visible after clean exit."""
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.add_chunk(make_chunk("a"))
-        ws.insert_snapshots([make_snap("c1", "f.py", "blob_a")])
-
-    chunks = index.chunks(at=repo.at("c1"))
-    assert any(c.name == "a" for c in chunks)
-
-
-def test_exception_rolls_back(index: Index) -> None:
-    """Data written in a session is invisible after an exception."""
-
-    repo = index.register("/repo")
-
-    def _failing_session() -> None:
-        with index.session(repo) as ws:
-            ws.add_chunk(make_chunk("a"))
-            ws.insert_snapshots([make_snap("c1", "f.py", "blob_a")])
-            msg = "boom"
-            raise RuntimeError(msg)
-
-    with pytest.raises(RuntimeError):
-        _failing_session()
-
-    chunks = index.chunks(at=repo.at("c1"))
-    assert chunks == []
-
-
-def test_write_outside_session_raises(index: Index) -> None:
-    """Calling a write method without an active session raises."""
-    ws = index.session(index.register("/repo"))
-    # ws.__enter__ not called — no active transaction.
-    with pytest.raises(RuntimeError, match="No active transaction"):
-        ws.add_chunk(make_chunk("a"))
-
-
-def test_chunks_cannot_be_committed_without_a_claim(index: Index) -> None:
-    """A session inserting chunks and no `file_snapshots` rows is refused.
-
-    The sweeps delete every chunk no repo claims, so a commit holding
-    an unclaimed chunk leaves it for the next sweep to take.
-    """
-    repo = index.register("/repo")
-
-    with pytest.raises(RuntimeError, match="file_snapshots"), index.session(repo) as ws:
-        ws.add_chunk(make_chunk("unclaimed"))
-
-    assert index.count_orphan_chunks() == 0
 
 
 @pytest.mark.parametrize(
@@ -87,9 +47,19 @@ def test_chunks_cannot_be_committed_without_a_claim(index: Index) -> None:
         lambda index, repo: index.compact(repo),
         lambda index, repo: index.compact_all(),
         lambda index, repo: index.compact_grown(1.0),
+        lambda index, repo: index.rebuild_fts(),
         lambda index, repo: index.set_missing_since(repo, None),
     ],
-    ids=["session", "register", "forget", "compact", "compact_all", "compact_grown", "missing"],
+    ids=[
+        "session",
+        "register",
+        "forget",
+        "compact",
+        "compact_all",
+        "compact_grown",
+        "rebuild_fts",
+        "missing",
+    ],
 )
 def test_a_read_only_index_refuses_every_write(
     tmp_path: Path, write: Callable[[Index, Repo], object]
@@ -107,95 +77,131 @@ def test_a_read_only_index_refuses_every_write(
         index.close()
 
 
-def test_cleanup_removes_the_repos_unfinished_snapshots(index: Index) -> None:
-    """`cleanup` removes the residue of a build that stopped part-way."""
-    # Simulate a crashed build: a snapshot never marked indexed.
+def test_a_read_only_index_attaches_the_project_and_registry_read_only(tmp_path: Path) -> None:
+    db = tmp_path / "index.duckdb"
+    seed = Index(db, writable=True)
+    repo = seed.register("/repo")
+    seed.close()
+    index = Index(db, writable=False)
+    try:
+        with index._store._read(index._store.project_file(repo)) as cur:
+            rows = cur.sql(
+                """\
+SELECT readonly FROM duckdb_databases()
+WHERE database_name IN ('registry', current_database())
+"""
+            )
+            assert rows.fetchall() == [(True,), (True,)]
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM watched_refs",
+        "DROP TABLE watched_refs",
+        "DELETE FROM registry.main.repos",
+        "SELECT 1; DELETE FROM watched_refs",
+        "SELECT nextval('registry.main.repos_id_seq')",
+    ],
+    ids=["row", "schema", "registry", "multiple", "sequence"],
+)
+def test_a_read_cannot_change_a_writable_index(index: Index, sql: str) -> None:
+    """DuckDB refuses every write in a read's transaction, a `SELECT` that advances a sequence included."""
     repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.add_chunk(make_chunk("good"))
-        ws.insert_snapshots([make_snap("good_sha", "f.py", "blob_good")])
-        ws.mark_indexed(snapshot_sha="good_sha")
+    with index.session(repo) as session:
+        session.add_watched_refs(["main"])
 
-    with index.session(repo) as ws:
-        ws.add_chunk(make_chunk("orphan"))
-        ws.insert_snapshots([make_snap("crashed_sha", "f.py", "blob_orphan")])
-        # No mark_indexed — simulates crash.
+    with (
+        index._store._read(index._store.project_file(repo)) as cur,
+        pytest.raises(duckdb.TransactionException),
+    ):
+        cur.sql(sql).fetchall()
 
-    with index.session(repo) as ws:
-        ws.cleanup()
-
-    assert index.count_file_snapshots(at=repo.at("crashed_sha")) == 0
-    assert index.count_file_snapshots(at=repo.at("good_sha")) > 0
+    assert index.watched_refs(repo) == ["main"]
+    assert index.repos() == [repo]
+    assert index.register("/second").repo_id == repo.repo_id + 1
 
 
-def test_cleanup_leaves_a_sibling_checkouts_residue(project_index: Index) -> None:
-    """`cleanup` clears its own repo's residue, not another checkout's.
-
-    The sibling's unfinished snapshot still claims its chunk, so the
-    chunk is not an orphan; the sibling's own clean-up removes both.
-    """
-    index = project_index
-    main, worktree = index.repos()
-    with index.session(main) as ws:
-        ws.add_chunk(make_chunk("wip"))
-        ws.insert_snapshots([make_snap("wip_sha", "f.py", "blob_wip")])
-        # No mark_indexed: the build stopped here.
-
-    with index.session(worktree) as ws:
-        ws.cleanup()
-
-    assert index.count_file_snapshots(at=main.at("wip_sha")) > 0
-    assert index.count_orphan_chunks() == 0
-
-
-def test_fts_rebuilt_after_chunk_insert(index: Index) -> None:
-    """Session that inserts chunks rebuilds FTS on exit."""
+def test_a_project_write_requires_an_active_session(index: Index) -> None:
     repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.add_chunk(make_chunk("searchable"))
-        ws.insert_snapshots([make_snap("c1", "f.py", "blob_searchable")])
-        ws.mark_indexed(snapshot_sha="c1")
+    session = index.session(repo)
+    with pytest.raises(RuntimeError, match="No active write session"):
+        session.add_watched_refs(["before"])
+    with session:
+        session.add_watched_refs(["inside"])
+    with pytest.raises(RuntimeError, match="No active write session"):
+        session.add_watched_refs(["after"])
+    assert index.watched_refs(repo) == ["inside"]
 
-    results = index.fulltext_matches("searchable", within=[repo.at("c1")])
-    assert len(results) > 0
+
+def test_a_write_session_whose_statement_failed_raises_instead_of_committing() -> None:
+    """A failure caught inside the block aborts DuckDB's transaction, which `commit()` would end as a silent rollback."""
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE repos (path VARCHAR)")
+        session = WriteSession(connection, Registry())
+        with (
+            pytest.raises(duckdb.TransactionException, match="aborted"),
+            session,
+            contextlib.suppress(duckdb.CatalogException),
+        ):
+            session.cursor.execute(
+                "INSERT INTO repos VALUES ('/repo'); INSERT INTO no_such_table VALUES (1)"
+            )
+        assert connection.sql("SELECT count(*) FROM repos").fetchall() == [(0,)]
 
 
-def test_buffer_flushes_at_batch_size(index: Index, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Chunks are flushed when the buffer reaches batch size."""
+def test_a_read_during_a_write_session_sees_committed_rows_and_keeps_the_write(
+    index: Index,
+) -> None:
+    repo = index.register("/repo")
+    with index.session(repo) as session:
+        session.add_watched_refs(["main"])
+        assert index.watched_refs(repo) == []
+    assert index.watched_refs(repo) == ["main"]
+
+
+def test_a_query_that_fails_in_a_read_leaves_no_view_behind(index: Index) -> None:
+    """A failing query's temporary input is dropped with its transaction, and the cursor reads again."""
+    repo = index.register("/repo")
+    names = pl.DataFrame({"name": ["a"]})
+    with index._store._read(index._store.project_file(repo)) as cur:
+        cur.register("_names", names)
+        with pytest.raises(duckdb.CatalogException, match="no_such_table"):
+            cur.sql("SELECT name FROM no_such_table").fetchall()
+    with (
+        index._store._read(index._store.project_file(repo)) as cur,
+        pytest.raises(duckdb.CatalogException, match="_names"),
+    ):
+        cur.sql("SELECT name FROM _names").fetchall()
+    with index._store._read(index._store.project_file(repo)) as cur:
+        cur.register("_names", names)
+        assert cur.sql("SELECT name FROM _names").pl().equals(names)
+
+
+def test_buffer_flushes_at_batch_size(
+    fake_repo: str, index: Index, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build of more chunks than the batch size flushes them in batches, every one stored."""
     monkeypatch.setattr(config, "insert_batch_size", 5)
-
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        for i in range(12):
-            ws.add_chunk(make_chunk(f"c{i}", path=f"f{i}.py"))
-        ws.insert_snapshots(
-            [make_snap("head", f"f{i}.py", f"blob_c{i}") for i in range(12)],
+    repo = pygit2.Repository(fake_repo)
+    sha = str(
+        make_commit(
+            repo,
+            {
+                f"f{i}.py": f"""\
+def f{i}():
+    pass
+""".encode()
+                for i in range(12)
+            },
+            parents=[repo.head.peel(pygit2.Commit).id],
         )
+    )
+    build_index(fake_repo, sha, index)
 
-    chunks = index.chunks(at=repo.at("head"))
-    assert len(chunks) == 12
-
-
-def test_buffer_flushes_before_dependent_ops(index: Index) -> None:
-    """Buffer is flushed before replace_snapshots (which depends on chunks)."""
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.add_chunk(make_chunk("a", blob="b1", path="a.py"))
-        # replace_snapshots triggers _flush_chunks internally.
-        ws.replace_snapshots([make_snap("c1", "a.py", "b1")], snapshot_sha="c1")
-
-    chunks = index.chunks(at=repo.at("c1"))
-    assert len(chunks) == 1
-
-
-def test_empty_operations_are_noops(index: Index) -> None:
-    """Empty lists don't cause errors."""
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.insert_snapshots([])
-        ws.insert_edges([], snapshot_sha="c1")
-        ws.update_embeddings([], [])
-        ws.delete_chunks_for_blobs(set(), file_language="")
+    assert len(index.chunks(at=index.repo(fake_repo).at(sha))) == 12
 
 
 @parametrize_with_cases("scenario", cases=".cases_index_repos")
@@ -244,145 +250,219 @@ def test_repo_raises_for_unknown(index: Index) -> None:
     assert raised.value.error_code == "repo_not_found"
 
 
-def test_replace_snapshots_scoped_to_commit(index: Index) -> None:
-    """Replacing snapshots for one commit doesn't touch another."""
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.add_chunk(make_chunk("a", blob="b1", path="a.py"))
-        ws.add_chunk(make_chunk("b", blob="b2", path="b.py"))
-        ws.insert_snapshots([make_snap("c1", "a.py", "b1")])
-        ws.insert_snapshots([make_snap("c2", "b.py", "b2")])
-
-    with index.session(repo) as ws:
-        ws.replace_snapshots([make_snap("c1", "a.py", "b1")], snapshot_sha="c1")
-
-    assert index.count_file_snapshots(at=repo.at("c2")) == 1
-
-
-def test_replace_edges_scoped_to_commit(index: Index) -> None:
-    """Replacing edges for one commit doesn't touch another."""
-    e1 = Edge(
-        source_id="a",
-        target_id="b",
-        kind=EdgeKind.IMPORTS,
-        source_path="src/a.py",
-        target_path="src/b.py",
-    )
-    e2 = Edge(
-        source_id="c",
-        target_id="d",
-        kind=EdgeKind.IMPORTS,
-        source_path="src/c.py",
-        target_path="src/d.py",
-    )
-
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.insert_edges([e1], snapshot_sha="c1")
-        ws.insert_edges([e2], snapshot_sha="c2")
-
-    with index.session(repo) as ws:
-        ws.replace_edges([], snapshot_sha="c1")
-
-    assert index.count_edges(at=repo.at("c1")) == 0
-    assert index.count_edges(at=repo.at("c2")) == 1
-
-
-def test_update_embeddings_round_trip(index: Index) -> None:
-    """Embeddings and truncation flags are persisted correctly.
-
-    Seeds two chunks, embeds one as truncated and one as not,
-    then verifies both the embedding flag and the
-    `embedding_truncated` column in the DB.
-    """
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        chunk_a = make_chunk("a")
-        chunk_b = make_chunk("b", blob="blob_b", path="g.py")
-        ws.add_chunk(chunk_a)
-        ws.add_chunk(chunk_b)
-        ws.insert_snapshots(
-            [
-                make_snap("c1", "f.py", "blob_a"),
-                make_snap("c1", "g.py", "blob_b"),
-            ],
-        )
-
-    # Before embedding — chunks have no embedding.
-    chunks = index.chunks(at=repo.at("c1"))
-    assert all(not c.has_embedding for c in chunks)
-
-    vec = [0.1, 0.2, 0.3]
-    with index.session(repo) as ws:
-        ws.update_embeddings([chunk_a.id, chunk_b.id], [vec, vec], truncated=[True, False])
-
-    # After embedding — both flagged as embedded.
-    chunks = index.chunks(at=repo.at("c1"))
-    assert len(chunks) == 2
-    assert all(c.has_embedding for c in chunks)
-
-    # Verify truncation flags in the DB.
-    with index.reader(repo) as cur:
-        rows = cur.execute("SELECT id, embedding_truncated FROM chunks ORDER BY id").fetchall()
-    by_id = {row[0]: row[1] for row in rows}
-    assert by_id[chunk_a.id] is True
-    assert by_id[chunk_b.id] is False
-
-
-def test_update_embeddings_rejects_mixed_dims(index: Index) -> None:
-    """A batch with vectors of differing lengths is rejected.
-
-    All embeddings come from one model, so they must share a
-    length; the staging frame enforces this.
-    """
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        chunk_a = make_chunk("a")
-        chunk_b = make_chunk("b", blob="blob_b", path="g.py")
-        ws.add_chunk(chunk_a)
-        ws.add_chunk(chunk_b)
-        ws.insert_snapshots(
-            [make_snap("head", c.file_path, c.blob_sha) for c in (chunk_a, chunk_b)]
-        )
-        with pytest.raises(ValidationError):
-            ws.update_embeddings(["a", "b"], [[0.1, 0.2, 0.3], [0.4, 0.5]])
-
-
-def test_replacing_a_snapshot_with_nothing_hides_its_chunks(
-    index: Index, math_func: TokenisedChunk, http_func: TokenisedChunk
+def test_rebuilding_a_commit_leaves_another_commits_files_and_edges(
+    fake_repo: str, index: Index
 ) -> None:
-    """An emptied snapshot hides its chunks without deleting them."""
-    repo = index.register("/repo")
-    with index.session(repo) as ws:
-        ws.add_chunk(math_func)
-        ws.add_chunk(http_func)
-        ws.insert_snapshots(
-            [
-                FileSnapshot(
-                    snapshot_sha="head",
-                    file_path=math_func.file_path,
-                    blob_sha=math_func.blob_sha,
-                ),
-                FileSnapshot(
-                    snapshot_sha="head",
-                    file_path=http_func.file_path,
-                    blob_sha=http_func.blob_sha,
-                ),
-            ],
+    """Rebuilding one commit replaces its file list and edges, not another commit's.
+
+    Each commit holds a module importing another. A plugin upgrade that
+    stops reading imports re-extracts the first commit's files: its edges
+    are inferred again, to none, and the second's stay.
+    """
+    repo = pygit2.Repository(fake_repo)
+    head = repo.head.peel(pygit2.Commit).id
+    first = str(
+        make_commit(
+            repo,
+            {
+                "a.py": b"""\
+from b import f
+""",
+                "b.py": b"""\
+def f():
+    pass
+""",
+            },
+            ref="refs/heads/first",
+            parents=[head],
         )
-    assert len(index.chunks(at=repo.at("head"))) == 2
+    )
+    second = str(
+        make_commit(
+            repo,
+            {
+                "c.py": b"""\
+from d import g
+""",
+                "d.py": b"""\
+def g():
+    pass
+""",
+            },
+            ref="refs/heads/second",
+            parents=[head],
+        )
+    )
+    build_index(fake_repo, first, index)
+    build_index(fake_repo, second, index)
+    no_imports = dataclasses.replace(
+        python,
+        extraction=QueryExtraction(
+            query="(function_definition name: (identifier) @_fn_name) @function\n"
+        ),
+        extraction_serial=python.extraction_serial + 1,
+    )
+    with get_manager().limited_to(no_imports):
+        build_index(fake_repo, first, index)
 
-    with index.session(repo) as ws:
-        ws.replace_snapshots([], snapshot_sha="head")
-
-    assert index.chunks(at=repo.at("head")) == []
-    with index.session(repo) as ws:
-        assert ws.blob_is_current(math_func.blob_sha, "", {"": 1}) is True
-        assert ws.blob_is_current(http_func.blob_sha, "", {"": 1}) is True
+    registered = index.repo(fake_repo)
+    assert index.count_edges(at=registered.at(first)) == 0
+    assert index.count_edges(at=registered.at(second)) == 1
+    assert index.count_file_snapshots(at=registered.at(second)) == 2
 
 
-def test_chunk_with_inverted_span_is_rejected(index: Index, head_ref: SnapshotRef) -> None:
-    """A span that ends before it starts does not reach the table."""
-    inverted = make_chunk("a").model_copy(update={"line_start": 7, "line_end": 6})
-    with pytest.raises(duckdb.ConstraintException):
-        seed_index(index, [inverted], head_ref)
+def test_edge_chunks_are_every_location_in_path_order(
+    dup_index: Index, dup_ref: SnapshotRef
+) -> None:
+    """A chunk at two paths is read once per path, and the rows come in the order chunks are read."""
+    expected = (
+        dup_index.chunks(at=dup_ref)
+        .with_columns(pl.col("metadata").struct.unnest())
+        .pipe(EdgeChunkRow.validate, cast=True)
+    )
+    with dup_index.session(dup_ref.repo) as session:
+        assert session.edge_chunks(at=session.snapshot(dup_ref.snapshot_sha)).equals(expected)
+
+
+def test_embedding_and_truncation_are_stored(
+    fake_repo: str, index: Index, stubbed_embedder: Embedder
+) -> None:
+    """Embedding stores each chunk's vector, and whether its text was cut to fit the model."""
+    repo = pygit2.Repository(fake_repo)
+    long_doc = "Step after step. " * 600
+    sha = str(
+        make_commit(
+            repo,
+            {
+                "short.py": b"""\
+def short():
+    pass
+""",
+                "long.py": f'''\
+def long():
+    """{long_doc}"""
+'''.encode(),
+            },
+            parents=[repo.head.peel(pygit2.Commit).id],
+        )
+    )
+    build_index(fake_repo, sha, index)
+    at = index.repo(fake_repo).at(sha)
+    assert set(index.chunks(at=at)["embedding_state"]) == {EmbeddingState.NONE}
+
+    embed_index(index, at=at, embedder=stubbed_embedder)
+
+    states = index.chunks(at=at).select("name", pl.col("embedding_state").cast(pl.String))
+    assert sorted(states.rows()) == [
+        ("long", EmbeddingState.TRUNCATED),
+        ("short", EmbeddingState.FULL),
+    ]
+
+
+def test_extracting_a_blob_again_keeps_the_embeddings_of_unchanged_chunks(
+    fake_repo: str, index: Index, stubbed_embedder: Embedder
+) -> None:
+    """A plugin upgrade's re-extraction keeps the embedding of a chunk whose span, name and content are unchanged.
+
+    The upgraded query names functions by their parameters and captures
+    no comments: `named` keeps its span under a new name, so it is
+    embedded afresh (the model reads names); `gone`, whose span began at
+    the comment folded into it, is deleted, and its function is a new
+    chunk; `Kept` keeps its embedding.
+    """
+    repo = pygit2.Repository(fake_repo)
+    source = b"""\
+class Kept:
+    pass
+
+
+# Folded into gone.
+def gone():
+    pass
+
+
+def named(a):
+    pass
+"""
+    sha = str(make_commit(repo, {"f.py": source}, parents=[repo.head.peel(pygit2.Commit).id]))
+    build_index(fake_repo, sha, index)
+    at = index.repo(fake_repo).at(sha)
+    embed_index(index, at=at, embedder=stubbed_embedder)
+    gone_id = index.chunks(at=at, name="gone")["id"].item()
+    upgraded = dataclasses.replace(
+        python,
+        extraction=QueryExtraction(
+            query="""\
+(class_definition name: (identifier) @_cls_name) @class
+(function_definition parameters: (parameters) @_fn_name) @function
+"""
+        ),
+        extraction_serial=python.extraction_serial + 1,
+    )
+    with get_manager().limited_to(upgraded):
+        build_index(fake_repo, sha, index)
+
+    chunks = index.chunks(at=at)
+    assert gone_id not in chunks["id"].to_list()
+    assert sorted(
+        chunks.select("kind", "name", pl.col("embedding_state").cast(pl.String)).rows()
+    ) == [
+        ("class", "Kept", EmbeddingState.FULL),
+        ("fragment", "", EmbeddingState.NONE),
+        ("function", "()", EmbeddingState.NONE),
+        ("function", "(a)", EmbeddingState.NONE),
+    ]
+
+
+def test_a_chunks_calls_bases_and_bindings_are_read_as_written(
+    fake_repo: str, index: Index
+) -> None:
+    """What a class, a method and an import record of other code comes back from storage whole."""
+    repo = pygit2.Repository(fake_repo)
+    source = b"""\
+import numpy as np
+from django.db import models
+
+
+class Order(models.Model):
+    def run(self):
+        self.save()
+"""
+    sha = str(make_commit(repo, {"f.py": source}, parents=[repo.head.peel(pygit2.Commit).id]))
+    build_index(fake_repo, sha, index)
+
+    read = index.chunks(at=index.repo(fake_repo).at(sha)).sort("name")
+    assert [
+        (
+            row["name"],
+            row["metadata"]["refs"],
+            [binding for imp in row["metadata"]["imports"] for binding in imp["bindings"]],
+        )
+        for row in read.select("name", "metadata").iter_rows(named=True)
+    ] == [
+        (
+            "Order",
+            [
+                {
+                    "kind": "inherits",
+                    "lookup": "unqualified",
+                    "path": ["models", "Model"],
+                    "type": None,
+                }
+            ],
+            [],
+        ),
+        ("from django.db import models", None, [{"name": "models", "local": "models"}]),
+        ("import numpy as np", None, [{"name": "numpy", "local": "np"}]),
+        ("run", [{"kind": "calls", "lookup": "member", "path": ["save"], "type": None}], []),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lines", "bytes_"), [((7, 6), (0, 0)), ((1, 1), (9, 3))], ids=["lines", "bytes"]
+)
+def test_a_span_cannot_end_before_it_starts(
+    lines: tuple[int, int], bytes_: tuple[int, int]
+) -> None:
+    with pytest.raises(ModelValidationError, match="before it starts"):
+        Span(start=lines[0], end=lines[1], start_byte=bytes_[0], end_byte=bytes_[1])

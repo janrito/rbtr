@@ -1,420 +1,484 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "config.js",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "bootstrap.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "// Locale configuration for the greeter.",
     "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "1086b120f17a34b9"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "config.js",
-    "kind": "variable",
-    "name": "LOCALE",
+    "name": "",
+    "kind": "fragment",
+    "file_path": "bootstrap.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "LOCALE = \"en\"",
     "line_start": 2,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "79b96a86c2a4e227"
+    "line_end": 2
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "comment",
     "name": "",
+    "kind": "fragment",
+    "file_path": "bootstrap.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "// Greeter — format greetings for named recipients.\n//\n// The JavaScript plugin extracts function declarations, generator\n// functions, arrow functions bound to consts, classes, module-level\n// const/let variables (including destructuring), imports, and methods\n// (class members, including get/set accessors; object-literal methods are\n// captured without a scope).",
-    "line_start": 1,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "cc08702b255e2178"
+    "line_start": 4,
+    "line_end": 6
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "import",
-    "name": "import { LOCALE } from \"./config.js\";",
+    "name": "",
+    "kind": "comment",
+    "file_path": "config.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "import { LOCALE } from \"./config.js\";",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "LOCALE",
+    "kind": "variable",
+    "file_path": "config.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 2,
+    "line_end": 2
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "greeter.test.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 2
+  },
+  {
+    "name": "import { formatGreeting } from \"./javascript.js\";",
+    "kind": "import",
+    "file_path": "greeter.test.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 4,
+    "line_end": 4,
+    "imports": [
+      {
+        "module": "./javascript",
+        "names": "formatGreeting",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "formatGreeting",
+            "local": "formatGreeting"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "formatGreeting",
+    "kind": "test_function",
+    "file_path": "greeter.test.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 6,
+    "line_end": 15
+  },
+  {
+    "name": "expected",
+    "kind": "function",
+    "file_path": "greeter.test.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 7,
+    "line_end": 9
+  },
+  {
+    "name": "greets by name",
+    "kind": "test_function",
+    "file_path": "greeter.test.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 11,
+    "line_end": 14
+  },
+  {
+    "name": "greets nobody",
+    "kind": "test_function",
+    "file_path": "greeter.test.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 17,
+    "line_end": 19
+  },
+  {
+    "name": "",
+    "kind": "statement",
+    "file_path": "greeter.test.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 21,
+    "line_end": 23
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 7
+  },
+  {
+    "name": "import { LOCALE } from \"./config.js\";",
+    "kind": "import",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
     "line_start": 9,
     "line_end": 9,
-    "metadata": {
-      "module": "config",
-      "names": "LOCALE",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "19dbd9da06350928"
+    "imports": [
+      {
+        "module": "./config",
+        "names": "LOCALE",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "LOCALE",
+            "local": "LOCALE"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "import",
     "name": "import format from \"formatter\";",
+    "kind": "import",
+    "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "import format from \"formatter\";",
     "line_start": 10,
     "line_end": 10,
-    "metadata": {
-      "module": "formatter",
-      "names": "format",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b9fdecded9f3899d"
+    "imports": [
+      {
+        "module": "formatter",
+        "names": "format",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "format",
+            "local": "format"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "import",
     "name": "import \"./styles.css\";",
+    "kind": "import",
+    "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "import \"./styles.css\";",
     "line_start": 11,
     "line_end": 11,
-    "metadata": {
-      "module": "styles",
-      "names": "",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "6f2daecdfe38687e"
+    "imports": [
+      {
+        "module": "./styles",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "variable",
     "name": "DEFAULT_GREETING",
+    "kind": "variable",
+    "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "DEFAULT_GREETING = \"Hello\"",
     "line_start": 13,
-    "line_end": 13,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8486d13cd3f4dad0"
+    "line_end": 13
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
+    "name": "locale, fallback",
     "kind": "variable",
-    "name": "locale",
+    "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "{ locale, fallback } = LOCALE",
     "line_start": 14,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9aecdd2952d7477d"
+    "line_end": 14
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "variable",
-    "name": "fallback",
-    "scope": "",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "{ locale, fallback } = LOCALE",
-    "line_start": 14,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8133eb3ed093cf61"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "/** Format a greeting for a name. */",
     "line_start": 16,
-    "line_end": 16,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f104f05d5b9c37cb"
+    "line_end": 16
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "function",
     "name": "formatGreeting",
+    "kind": "function",
+    "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "function formatGreeting(name) {\n  return `${DEFAULT_GREETING}, ${name} (${locale ?? fallback})`;\n}",
     "line_start": 17,
-    "line_end": 19,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "de271dc4da07feb0"
+    "line_end": 19
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "function",
     "name": "cachedDefault",
-    "scope": "",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "const cachedDefault = () => DEFAULT_GREETING;",
-    "line_start": 21,
-    "line_end": 21,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "6a672d8c65feb8f2"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "/** Stateful greeter holding a prefix. */",
-    "line_start": 23,
-    "line_end": 23,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "afd95abe4fefa643"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "class",
-    "name": "Greeter",
-    "scope": "",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "class Greeter {\n  constructor(prefix = DEFAULT_GREETING) {\n    this.prefix = prefix;\n  }\n\n  greet(name) {\n    return format(`${this.prefix}, ${name}`);\n  }\n}",
-    "line_start": 24,
-    "line_end": 32,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "5dc8fd6afa366584"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "method",
-    "name": "constructor",
-    "scope": "Greeter",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "constructor(prefix = DEFAULT_GREETING) {\n    this.prefix = prefix;\n  }",
-    "line_start": 25,
-    "line_end": 27,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f8c2d42e485c98fe"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "method",
-    "name": "greet",
-    "scope": "Greeter",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "greet(name) {\n    return format(`${this.prefix}, ${name}`);\n  }",
-    "line_start": 29,
-    "line_end": 31,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "54cecd87796a0099"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "/** Yield each recipient name in turn. */",
-    "line_start": 34,
-    "line_end": 34,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "bca733b8c9e46c9d"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
     "kind": "function",
-    "name": "recipients",
+    "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "function* recipients(names) {\n  for (const name of names) {\n    yield name;\n  }\n}",
-    "line_start": 35,
-    "line_end": 39,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9fe04be46ef4242e"
+    "line_start": 21,
+    "line_end": 21
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "comment",
     "name": "",
-    "scope": "",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "/** Greeting helpers grouped as an object literal. */",
-    "line_start": 41,
-    "line_end": 41,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "3107f6745e3b67a3"
-  },
-  {
-    "blob_sha": "sha1",
+    "kind": "comment",
     "file_path": "javascript.js",
-    "kind": "variable",
-    "name": "helpers",
     "scope": "",
     "language": "javascript",
-    "file_language": "javascript",
-    "content": "helpers = {\n  shout(name) {\n    return `${name.toUpperCase()}!`;\n  },\n}",
-    "line_start": 42,
-    "line_end": 46,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "607e8ab8ea7c25fe"
+    "line_start": 23,
+    "line_end": 23
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "javascript.js",
-    "kind": "method",
-    "name": "shout",
-    "scope": "",
-    "language": "javascript",
-    "file_language": "javascript",
-    "content": "shout(name) {\n    return `${name.toUpperCase()}!`;\n  }",
-    "line_start": 43,
-    "line_end": 45,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "934493ecda7800b3"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "styles.css",
+    "name": "Greeter",
     "kind": "class",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 24,
+    "line_end": 32
+  },
+  {
+    "name": "constructor",
+    "kind": "method",
+    "file_path": "javascript.js",
+    "scope": "Greeter",
+    "language": "javascript",
+    "line_start": 25,
+    "line_end": 27
+  },
+  {
+    "name": "greet",
+    "kind": "method",
+    "file_path": "javascript.js",
+    "scope": "Greeter",
+    "language": "javascript",
+    "line_start": 29,
+    "line_end": 31
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 34,
+    "line_end": 34
+  },
+  {
+    "name": "recipients",
+    "kind": "function",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 35,
+    "line_end": 39
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 41,
+    "line_end": 41
+  },
+  {
+    "name": "helpers",
+    "kind": "variable",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 42,
+    "line_end": 46
+  },
+  {
+    "name": "shout",
+    "kind": "method",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 43,
+    "line_end": 45
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "orders.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "import * as greeter from \"./javascript.js\";",
+    "kind": "import",
+    "file_path": "orders.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 3,
+    "line_end": 3,
+    "imports": [
+      {
+        "module": "./javascript",
+        "names": "",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "./javascript",
+            "local": "greeter"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "import { formatGreeting as greet } from \"./javascript.js\";",
+    "kind": "import",
+    "file_path": "orders.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 4,
+    "line_end": 4,
+    "imports": [
+      {
+        "module": "./javascript",
+        "names": "formatGreeting",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "formatGreeting",
+            "local": "greet"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Model",
+    "kind": "class",
+    "file_path": "orders.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 6,
+    "line_end": 14
+  },
+  {
+    "name": "save",
+    "kind": "method",
+    "file_path": "orders.js",
+    "scope": "Model",
+    "language": "javascript",
+    "line_start": 7,
+    "line_end": 9
+  },
+  {
+    "name": "check",
+    "kind": "method",
+    "file_path": "orders.js",
+    "scope": "Model",
+    "language": "javascript",
+    "line_start": 11,
+    "line_end": 13
+  },
+  {
+    "name": "Order",
+    "kind": "class",
+    "file_path": "orders.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 16,
+    "line_end": 26
+  },
+  {
+    "name": "save",
+    "kind": "method",
+    "file_path": "orders.js",
+    "scope": "Order",
+    "language": "javascript",
+    "line_start": 17,
+    "line_end": 20
+  },
+  {
+    "name": "total",
+    "kind": "method",
+    "file_path": "orders.js",
+    "scope": "Order",
+    "language": "javascript",
+    "line_start": 22,
+    "line_end": 25
+  },
+  {
+    "name": "build",
+    "kind": "function",
+    "file_path": "orders.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 28,
+    "line_end": 31
+  },
+  {
+    "name": "inner",
+    "kind": "function",
+    "file_path": "orders.js",
+    "scope": "build",
+    "language": "javascript",
+    "line_start": 29,
+    "line_end": 29
+  },
+  {
+    "name": "import { helper } from './b.js';",
+    "kind": "import",
+    "file_path": "src/a.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 1,
+    "imports": [
+      {
+        "module": "./b",
+        "names": "helper",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "helper",
+            "local": "helper"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "helper",
+    "kind": "function",
+    "file_path": "src/b.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
     "name": ".greeter",
+    "kind": "class",
+    "file_path": "styles.css",
     "scope": "",
     "language": "css",
-    "file_language": "css",
-    "content": ".greeter {\n  color: #333;\n}",
     "line_start": 1,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "6f956de079e5ad55"
+    "line_end": 3
   }
 ]

@@ -62,13 +62,13 @@ by calling rbtr tools directly.
 ## Install
 
 ```bash
-uv tool install "rbtr[all]"       # the code index CLI, every language
+uv tool install "rbtr[languages]" # the code index CLI, every language
 pi install npm:@janrito/pi-rbtr  # the pi extension
 ```
 
 Plain `uv tool install rbtr` gives you eight languages — the
 ones that ship as required dependencies. Everything else is an
-extra, so `rbtr[all]` is the one to want unless you are keeping
+extra, so `rbtr[languages]` is the one to want unless you are keeping
 the install small. See [Languages](#languages) for the split and
 [hardware acceleration](packages/rbtr/README.md#hardware-acceleration)
 for prebuilt CUDA and Vulkan installation examples.
@@ -87,7 +87,8 @@ current, and answers queries. Everything else in this repo
 integrates with it.
 
 **[`pi-rbtr`](packages/pi-rbtr/)** is a thin TypeScript
-extension that surfaces the same queries to an LLM as tools. It
+extension that surfaces the same queries to an LLM as tools,
+and adds what the index knows to the agent's own tool results. It
 uses the daemon for queries and live indexing updates, and
 falls back to the CLI when no daemon is up. Contributor transport
 details are in [Daemon protocol](packages/rbtr/ARCHITECTURE.md#daemon-protocol).
@@ -113,7 +114,7 @@ shipped with the CLI.
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | [`rbtr` README](packages/rbtr/README.md)                       | CLI reference, configuration, output modes, and how to write a language plugin                                                        |
 | [`rbtr` ARCHITECTURE](packages/rbtr/ARCHITECTURE.md)           | Indexing pipeline, data model, daemon, search fusion, garbage collection, design rationale                                            |
-| [`pi-rbtr` README](packages/pi-rbtr/README.md)                 | The agent tools, slash commands, index notes, and extension settings                                                                  |
+| [`pi-rbtr` README](packages/pi-rbtr/README.md)                 | The agent tools, slash commands, index facts, and extension settings                                                                  |
 | [`pi-rbtr` ARCHITECTURE](packages/pi-rbtr/ARCHITECTURE.md)     | How a session works: startup, the daemon transport and CLI fallback, the footer, the tools and index notes, and the choices behind it |
 | [`rbtr-eval` README](packages/rbtr-eval/README.md)             | Benchmark and tuning pipeline, and what the measurements found                                                                        |
 | [`rbtr-eval` ARCHITECTURE](packages/rbtr-eval/ARCHITECTURE.md) | How a stage splits its I/O, statistics and rendering, and the choices behind it                                                       |
@@ -178,12 +179,12 @@ data handling, testing, and language-plugin authoring.
 
 ## Troubleshooting
 
-| Symptom                                                                  | Recovery                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rbtr: cannot run` in pi's footer, or `rbtr daemon start/restart failed` | Run `rbtr daemon status`; if it's down, `rbtr daemon start`. If `rbtr daemon status` itself fails, rbtr isn't installed where pi looks: `uv tool install rbtr`, or set `command` in `rbtr-index.json`. Concurrent sessions converge on one daemon, so this is usually transient — a busy index reports "temporarily unavailable" and retries. |
-| `Index database is locked by another process`                            | The running daemon holds the index lock; route commands through it (`rbtr daemon status`). Only `rbtr daemon stop` a genuinely stale daemon — never kill a healthy one.                                                                                                                                                                       |
-| `this repo is not indexed` for a repo that should be indexed             | Run `rbtr watch` (or `/rbtr-index` in pi); confirm with `rbtr status`.                                                                                                                                                                                                                                                                        |
-| The daemon refuses to start, naming languages it cannot load             | The index holds chunks from a plugin this install is missing. Install it, or start with `rbtr watch --allow-missing-plugins` to proceed without it.                                                                                                                                                                                           |
+| Symptom                                                                  | Recovery                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rbtr: cannot run` in pi's footer, or `rbtr daemon start/restart failed` | Run `rbtr daemon status`; if it's down, `rbtr daemon start`. If `rbtr daemon status` itself fails, rbtr isn't installed where pi looks: `uv tool install rbtr`, or set `command` in `pi-rbtr.json`. Concurrent sessions converge on one daemon, so this is usually transient — a busy index reports "temporarily unavailable", and a later call succeeds once the other process lets go. |
+| `Index database is locked by another process`                            | The running daemon holds the index lock; route commands through it (`rbtr daemon status`). Only `rbtr daemon stop` a genuinely stale daemon — never kill a healthy one.                                                                                                                                                                                                                  |
+| `this repo is not indexed` for a repo that should be indexed             | Run `rbtr watch` (or `/rbtr-index` in pi); confirm with `rbtr status`.                                                                                                                                                                                                                                                                                                                   |
+| The daemon refuses to start, naming languages it cannot load             | The index holds chunks from a plugin this install is missing. Install it, or start with `rbtr watch --allow-missing-plugins` to proceed without it.                                                                                                                                                                                                                                      |
 
 `rbtr config` prints the resolved paths (including the daemon
 log) and the language plugins actually loaded.

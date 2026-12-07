@@ -1,572 +1,411 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Greeter — format greetings for named recipients.\n *\n * The C plugin extracts functions, function prototypes, struct/union/\n * enum/typedef type definitions (as classes), top-level variables\n * (including pointer-declared globals), function/object-like macros,\n * and #include imports (system and local). */",
     "line_start": 1,
-    "line_end": 6,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "671af27916e08aa4"
+    "line_end": 6
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "import",
     "name": "#include <stdio.h>",
+    "kind": "import",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "#include <stdio.h>\n",
     "line_start": 8,
     "line_end": 8,
-    "metadata": {
-      "module": "stdio.h",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9bff01cc40e3cda4"
+    "imports": [
+      {
+        "module": "stdio.h",
+        "names": "*",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "import",
     "name": "#include \"greeter.h\"",
+    "kind": "import",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "#include \"greeter.h\"\n",
     "line_start": 9,
     "line_end": 9,
-    "metadata": {
-      "module": "greeter.h",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f841654bacd2cd5a"
+    "imports": [
+      {
+        "module": "greeter.h",
+        "names": "*",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "variable",
     "name": "MAX_NAME",
+    "kind": "variable",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "#define MAX_NAME 64\n",
     "line_start": 11,
-    "line_end": 11,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "4887328b39e1ad46"
+    "line_end": 11
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "function",
     "name": "SQUARE",
+    "kind": "function",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "#define SQUARE(x) ((x) * (x))\n",
     "line_start": 12,
-    "line_end": 12,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "8d3e9e31880f6c2d"
+    "line_end": 12
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "comment",
     "file_path": "c.c",
-    "kind": "variable",
+    "scope": "",
+    "language": "c",
+    "line_start": 14,
+    "line_end": 14
+  },
+  {
     "name": "greeter_count",
-    "scope": "",
-    "language": "c",
-    "file_language": "c",
-    "content": "int greeter_count = 0;",
-    "line_start": 14,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f96e969b47b3894b"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "comment",
-    "name": "",
-    "scope": "",
-    "language": "c",
-    "file_language": "c",
-    "content": "// trailing comment: its own chunk, not folded",
-    "line_start": 14,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f5aea743d10bb3dc"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
     "kind": "variable",
+    "file_path": "c.c",
+    "scope": "",
+    "language": "c",
+    "line_start": 14,
+    "line_end": 14
+  },
+  {
     "name": "default_prefix",
+    "kind": "variable",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "const char *default_prefix = \"Hello\";",
     "line_start": 15,
-    "line_end": 15,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "4d902ff2946beef2"
+    "line_end": 15
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Standalone note, separated by blank lines from any definition. */\n/* Second line of the same block. */",
     "line_start": 17,
-    "line_end": 18,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c63b7b29139120e6"
+    "line_end": 18
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "class",
     "name": "Greeter",
+    "kind": "class",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* A greeter holding a prefix string. */\nstruct Greeter {\n    const char *prefix;\n}",
     "line_start": 20,
-    "line_end": 23,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "5a04d7c056a1eae5"
+    "line_end": 23
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "class",
     "name": "Greeter",
+    "kind": "class",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "typedef struct Greeter Greeter;",
     "line_start": 25,
-    "line_end": 25,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "89a9210587fd1dd7"
+    "line_end": 25
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "class",
     "name": "GreetCallback",
+    "kind": "class",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* A callback invoked for each formatted greeting. */\ntypedef void (*GreetCallback)(const char *line);",
     "line_start": 27,
-    "line_end": 28,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ee48b2198927667f"
+    "line_end": 28
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "class",
     "name": "Payload",
+    "kind": "class",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* A tagged greeting payload. */\nunion Payload {\n    int code;\n    const char *text;\n}",
     "line_start": 30,
-    "line_end": 34,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "94af451e2538078b"
+    "line_end": 34
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "class",
     "name": "Locale",
+    "kind": "class",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "enum Locale { LOCALE_EN, LOCALE_FR }",
     "line_start": 36,
-    "line_end": 36,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "a5341b3dfd6d4b14"
+    "line_end": 36
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "variable",
     "name": "LOCALE_EN",
+    "kind": "variable",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "LOCALE_EN",
     "line_start": 36,
-    "line_end": 36,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "a1a70f2979aba10f"
+    "line_end": 36
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "variable",
     "name": "LOCALE_FR",
+    "kind": "variable",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "LOCALE_FR",
     "line_start": 36,
-    "line_end": 36,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "acfd32f2946ac945"
+    "line_end": 36
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
-    "kind": "function",
     "name": "greeter_default",
-    "scope": "",
-    "language": "c",
-    "file_language": "c",
-    "content": "/* Build a greeter with the default prefix. */\nGreeter greeter_default(void);",
-    "line_start": 38,
-    "line_end": 39,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "1bb2cd010b690084"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "c.c",
     "kind": "function",
+    "file_path": "c.c",
+    "scope": "",
+    "language": "c",
+    "line_start": 38,
+    "line_end": 39
+  },
+  {
     "name": "format_greeting",
+    "kind": "function",
+    "file_path": "c.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Format a greeting for `name` into `buf`. */\nint format_greeting(const Greeter *g, const char *name, char *buf, int n) {\n    return snprintf(buf, (size_t)n, \"%s, %s\", g->prefix, name);\n}",
     "line_start": 41,
-    "line_end": 44,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b148e129e5a8d0f1"
+    "line_end": 44
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "greeter.h",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "greeter.h",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Header companion for c.c — declares the greeter API.\n *\n * Resolves the `#include \"greeter.h\"` edge and exercises C prototype and\n * type-definition capture (declared, not defined, here). */",
     "line_start": 1,
-    "line_end": 4,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9030eab5aed3851a"
+    "line_end": 4
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "greeter.h",
-    "kind": "variable",
+    "scope": "",
+    "language": "c",
+    "line_start": 5,
+    "line_end": 5
+  },
+  {
     "name": "GREETER_H",
-    "scope": "",
-    "language": "c",
-    "file_language": "c",
-    "content": "#define GREETER_H\n",
-    "line_start": 6,
-    "line_end": 6,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "901edb57f11ddea3"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "greeter.h",
     "kind": "variable",
+    "file_path": "greeter.h",
+    "scope": "",
+    "language": "c",
+    "line_start": 6,
+    "line_end": 6
+  },
+  {
     "name": "MAX_NAME",
+    "kind": "variable",
+    "file_path": "greeter.h",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "#define MAX_NAME 64\n",
     "line_start": 8,
-    "line_end": 8,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "4789087046c6a5de"
+    "line_end": 8
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "greeter.h",
-    "kind": "class",
     "name": "Greeter",
+    "kind": "class",
+    "file_path": "greeter.h",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* A greeter holding a prefix string. */\nstruct Greeter {\n    const char *prefix;\n}",
     "line_start": 10,
-    "line_end": 13,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "f892b8224d857c05"
+    "line_end": 13
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "greeter.h",
-    "kind": "class",
     "name": "Greeter",
+    "kind": "class",
+    "file_path": "greeter.h",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "typedef struct Greeter Greeter;",
     "line_start": 15,
-    "line_end": 15,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "fc9e5d4af7a20b60"
+    "line_end": 15
   },
   {
-    "blob_sha": "sha1",
+    "name": "greeter_default",
+    "kind": "function",
     "file_path": "greeter.h",
-    "kind": "comment",
-    "name": "",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Build a greeter with the default prefix. */",
     "line_start": 17,
-    "line_end": 17,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "6020c10898fb5005"
+    "line_end": 18
   },
   {
-    "blob_sha": "sha1",
+    "name": "format_greeting",
+    "kind": "function",
     "file_path": "greeter.h",
-    "kind": "comment",
-    "name": "",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Format a greeting for `name` into `buf`. */",
     "line_start": 20,
-    "line_end": 20,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c5b79b393f2730e2"
+    "line_end": 21
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "util/text.c",
-    "kind": "comment",
     "name": "",
+    "kind": "fragment",
+    "file_path": "greeter.h",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Includes its own sibling by bare name. */",
+    "line_start": 23,
+    "line_end": 23
+  },
+  {
+    "name": "#include \"shop.h\"",
+    "kind": "import",
+    "file_path": "shop/shop.c",
+    "scope": "",
+    "language": "c",
     "line_start": 1,
     "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "0754ac7dd958f3ae"
+    "imports": [
+      {
+        "module": "shop.h",
+        "names": "*",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "util/text.c",
-    "kind": "import",
-    "name": "#include \"text.h\"",
+    "name": "valid",
+    "kind": "function",
+    "file_path": "shop/shop.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "#include \"text.h\"\n",
+    "line_start": 3,
+    "line_end": 5
+  },
+  {
+    "name": "shop_total",
+    "kind": "function",
+    "file_path": "shop/shop.c",
+    "scope": "",
+    "language": "c",
+    "line_start": 7,
+    "line_end": 9
+  },
+  {
+    "name": "shop_total",
+    "kind": "function",
+    "file_path": "shop/shop.h",
+    "scope": "",
+    "language": "c",
+    "line_start": 1,
+    "line_end": 2
+  },
+  {
+    "name": "#include \"shop.h\"",
+    "kind": "import",
+    "file_path": "shop/use.c",
+    "scope": "",
+    "language": "c",
+    "line_start": 1,
+    "line_end": 1,
+    "imports": [
+      {
+        "module": "shop.h",
+        "names": "*",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
+  },
+  {
+    "name": "use_shop",
+    "kind": "function",
+    "file_path": "shop/use.c",
+    "scope": "",
+    "language": "c",
+    "line_start": 3,
+    "line_end": 5
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "util/text.c",
+    "scope": "",
+    "language": "c",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "#include \"text.h\"",
+    "kind": "import",
+    "file_path": "util/text.c",
+    "scope": "",
+    "language": "c",
     "line_start": 2,
     "line_end": 2,
-    "metadata": {
-      "module": "text.h",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "94415905fb20f19f"
+    "imports": [
+      {
+        "module": "text.h",
+        "names": "*",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "util/text.c",
-    "kind": "function",
     "name": "text_length",
+    "kind": "function",
+    "file_path": "util/text.c",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "int text_length(const char *s) {\n  int n = 0;\n  while (s[n] != '\\0') {\n    n++;\n  }\n  return n;\n}",
     "line_start": 4,
-    "line_end": 10,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9de16b293ce6c7f8"
+    "line_end": 10
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "util/text.h",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "util/text.h",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "/* Included by util/text.c as a bare sibling, which only resolves relative\n   to this directory. */",
     "line_start": 1,
-    "line_end": 2,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9ff3e5ac780a7e90"
+    "line_end": 2
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "util/text.h",
-    "kind": "variable",
-    "name": "GREETER_UTIL_TEXT_H",
     "scope": "",
     "language": "c",
-    "file_language": "c",
-    "content": "#define GREETER_UTIL_TEXT_H\n",
+    "line_start": 3,
+    "line_end": 3
+  },
+  {
+    "name": "GREETER_UTIL_TEXT_H",
+    "kind": "variable",
+    "file_path": "util/text.h",
+    "scope": "",
+    "language": "c",
     "line_start": 4,
-    "line_end": 4,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "46c2713ca66abfa3"
+    "line_end": 4
+  },
+  {
+    "name": "text_length",
+    "kind": "function",
+    "file_path": "util/text.h",
+    "scope": "",
+    "language": "c",
+    "line_start": 6,
+    "line_end": 6
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "util/text.h",
+    "scope": "",
+    "language": "c",
+    "line_start": 8,
+    "line_end": 8
   }
 ]

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
-from typing import Literal
+from enum import IntEnum, StrEnum
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
+    Discriminator,
     Field,
     TypeAdapter,
     computed_field,
@@ -19,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-from rbtr.domain.identity import compose_scope
+from rbtr.domain.identity import chunk_id, compose_scope
 
 
 class ChunkKind(StrEnum):
@@ -37,11 +38,33 @@ class ChunkKind(StrEnum):
     TEST_FUNCTION = "test_function"
     API_ENDPOINT = "api_endpoint"
     RAW_CHUNK = "raw_chunk"
+    FRAGMENT = "fragment"
+    STATEMENT = "statement"
 
 
 CODE_KINDS: frozenset[ChunkKind] = frozenset(
     {ChunkKind.FUNCTION, ChunkKind.CLASS, ChunkKind.METHOD},
 )
+
+
+def narrows(kind: ChunkKind, other: ChunkKind) -> bool:
+    """Whether a span captured as *kind* and *other* is a *kind* chunk: the only statement of kind precedence.
+
+    Every kind but `import` narrows `import`, as a key or section that
+    imports is that key or section, and `statement`, as a declared
+    statement that is also a test is that test; a test narrows the
+    function or method it is. Two kinds neither narrows take the first in
+    `ChunkKind` order, and the overlap is the plugin's to fix.
+    """
+    if kind is other or kind is ChunkKind.IMPORT:
+        return False
+    match other:
+        case ChunkKind.IMPORT | ChunkKind.STATEMENT:
+            return True
+        case ChunkKind.FUNCTION | ChunkKind.METHOD:
+            return kind is ChunkKind.TEST_FUNCTION
+        case _:
+            return False
 
 
 class QueryKind(StrEnum):
@@ -91,49 +114,242 @@ class EdgeKind(StrEnum):
     CONFIGURES = "configures"
 
 
+class ModuleStyle(StrEnum):
+    """How a language writes a module: as a path (`./b`, `b.css`), dotted (`pkg.b`) or scoped (`pkg::b`)."""
+
+    PATH = "path"
+    DOTTED = "dotted"
+    SCOPED = "scoped"
+
+
+class MemberOrder(StrEnum):
+    """The order a language searches a class's bases for a member it does not define.
+
+    `LISTED` and `REVERSED` walk the bases depth first, keeping each
+    ancestor's last visit, so a base shared by two comes after both:
+    `LISTED` takes them as written (Python, Java, C++, JavaScript, Rust),
+    `REVERSED` last written first (Ruby, whose latest `include` precedes
+    earlier ones and its superclass). `NEAREST` takes the shallowest, ties
+    alike (Go's embedding).
+    """
+
+    LISTED = "listed"
+    REVERSED = "reversed"
+    NEAREST = "nearest"
+
+
+class SectionNames(StrEnum):
+    """How an import compares with a section's name.
+
+    `EXACT` compares the name as written (an HTML `id`). `FOLDED` ignores
+    case, accents, punctuation and leading digits, as renderers do when
+    they make a heading's anchor (`Getting Started` → `#getting-started`).
+    """
+
+    EXACT = "exact"
+    FOLDED = "folded"
+
+
+class EmbeddingState(StrEnum):
+    """Whether a chunk has an embedding, and whether its text was cut to make it.
+
+    `TRUNCATED` is an embedding of the text's first part only: the
+    chunk was longer than the model's context.
+    """
+
+    NONE = "none"
+    FULL = "full"
+    TRUNCATED = "truncated"
+
+
+class Binding(BaseModel, frozen=True):
+    """A name an import binds in the importing file, and what it names there.
+
+    `local` is the name the file's code uses. `name` is what it names: for
+    an import listing names, one of them (`from m import Chunk as C` binds
+    `C` to `Chunk`); for one listing none, a module path (`import numpy as
+    np` binds `np` to `numpy`).
+    """
+
+    name: str
+    local: str
+
+
 class ImportMeta(BaseModel):
     """Structured import data extracted by tree-sitter.
 
     All fields default to empty — different import styles
-    populate different subsets.  `edges.py` reads these fields
-    without knowing the source language.
+    populate different subsets.  Edge inference and module
+    resolution read these fields without knowing the source language.
     """
 
     module: str = ""
-    """Module path after stripping relative prefixes."""
+    """Module path; a relative one starts with `./` (the file's directory) or `../`."""
     names: str = ""
     """Comma-separated imported symbol names."""
-    dots: str = ""
-    """Relative import depth as a string (empty for absolute)."""
     language_hint: str = ""
     """Target language when known from structure (e.g. HTML
     `<script src>` → `'javascript'`).  Empty means unknown —
     resolver uses `import_targets`."""
+    bindings: list[Binding] = Field(default_factory=list)
+    """Every name it binds in the importing file; empty when its language records none."""
+
+
+class NameTier(IntEnum):
+    """How well a request names a chunk; the lower, the better."""
+
+    EXACT = 1
+    CASELESS = 2
+    PREFIX = 3
+    SUBSTRING = 4
+    EVERY_WORD = 5
+
+
+class Lookup(StrEnum):
+    """Where a reference's path is looked up, from how it starts: name lookup, as language standards call it."""
+
+    UNQUALIFIED = "unqualified"
+    """In the enclosing scopes, then the file's imports: `foo()`, `models.CharField()`."""
+    MEMBER = "member"
+    """In the enclosing class's members: `self.save()`, `this.render()`."""
+    BASE = "base"
+    """In the enclosing class's bases: `super().__init__()`."""
+    TYPE = "type"
+    """In the written type of a function's local: `order.save()` with `order: Order`."""
+
+
+class Definition(BaseModel, frozen=True):
+    """A construct the code defines: a function, class, method or variable.
+
+    `name` is empty for one written without a name, such as an arrow
+    function assigned nowhere.
+    """
+
+    kind: Literal[
+        ChunkKind.FUNCTION,
+        ChunkKind.CLASS,
+        ChunkKind.METHOD,
+        ChunkKind.VARIABLE,
+        ChunkKind.MIGRATION,
+        ChunkKind.TEST_FUNCTION,
+        ChunkKind.API_ENDPOINT,
+    ]
+    name: str
+
+
+class Section(BaseModel, frozen=True):
+    """A part of a document or a data file: a heading's section, a key.
+
+    `name` is empty for one with no title, such as a heading-less
+    paragraph or a CSS `@media` block.
+    """
+
+    kind: Literal[ChunkKind.DOC_SECTION, ChunkKind.CONFIG_KEY]
+    name: str
+
+
+class Import(BaseModel, frozen=True):
+    """A statement or link bringing in another file, module or symbol."""
+
+    kind: Literal[ChunkKind.IMPORT] = ChunkKind.IMPORT
+    name: str
+    meta: ImportMeta
+
+
+class Comment(BaseModel, frozen=True):
+    """A comment or docstring standing on its own, with nothing to name."""
+
+    kind: Literal[ChunkKind.COMMENT] = ChunkKind.COMMENT
+
+    @property
+    def name(self) -> str:
+        return ""
+
+
+class RawSlice(BaseModel, frozen=True):
+    """A run of lines cut from a file no grammar reads, with nothing to name."""
+
+    kind: Literal[ChunkKind.RAW_CHUNK] = ChunkKind.RAW_CHUNK
+
+    @property
+    def name(self) -> str:
+        return ""
+
+
+class FragmentMeta(BaseModel, frozen=True):
+    """The syntax a fragment holds, its named nodes' types in order once each."""
+
+    node_types: tuple[str, ...]
+    """Diagnostic: nothing in search or the edge graph reads it. rbtr-eval's
+    index report tallies it to find syntax no query captures."""
+
+
+class Fragment(BaseModel, frozen=True):
+    """A run of a file's code that no query pattern names."""
+
+    kind: Literal[ChunkKind.FRAGMENT] = ChunkKind.FRAGMENT
+    meta: FragmentMeta
+
+    @property
+    def name(self) -> str:
+        return ""
+
+
+type Role = Annotated[
+    Definition | Section | Import | Comment | RawSlice | Fragment,
+    Discriminator("kind"),
+]
+"""What a chunk is, carrying exactly the data that kind of chunk has."""
+
+
+class Span(BaseModel, frozen=True):
+    """Where a chunk is in its file: its bytes, `start_byte` up to `end_byte`, and the lines they fall on.
+
+    Lines are 1-based and inclusive; neither the bytes nor the lines end
+    before they start.
+    """
+
+    start: int
+    end: int
+    start_byte: int
+    end_byte: int
+
+    @model_validator(mode="after")
+    def ends_after_it_starts(self) -> Span:
+        if self.end < self.start:
+            msg = f"a span cannot end (line {self.end}) before it starts (line {self.start})"
+            raise ValueError(msg)
+        if self.end_byte < self.start_byte:
+            msg = (
+                f"a span cannot end (byte {self.end_byte}) before it starts"
+                f" (byte {self.start_byte})"
+            )
+            raise ValueError(msg)
+        return self
 
 
 class Chunk(BaseModel, frozen=True):
-    """A single indexed unit of code, documentation, or configuration.
+    """A single indexed unit of code, documentation, or configuration, as a chunker yields it.
 
     The model owns its identity: `scope` is composed from enclosing-scope
     segments (a list is joined into a `::` address; a string passes
-    through), and `id` is *computed* from the fields it hashes, so a
-    chunk cannot carry an id that disagrees with its own content. Every one of those fields is a stored column, so a chunk
-    read back from storage recomputes the id it was stored under.
+    through), and `id` is *computed* from the fields it hashes, the ones
+    staging hashes for its row, so a chunk cannot carry an id that
+    disagrees with the one it is stored under.
 
-    `file_path` is where this chunk was found, and is *not* part of its
-    identity: it comes from `file_snapshots` on read, and one chunk can
-    be reached at several paths.
+    `file_path` is where the chunker read it, and is *not* part of its
+    identity: one chunk can be reached at several paths, which
+    `file_snapshots` records.
 
-    Frozen, because a chunk *is* its content: two with the same content
-    are the same chunk, and changing one of the fields that says so makes
-    it a different chunk rather than the same one altered. Labelling one
-    therefore returns a copy.
+    Frozen, because a chunk *is* a span of a blob read as one language:
+    changing one of the fields that says so makes it a different chunk
+    rather than the same one altered. Labelling one therefore returns a
+    copy.
     """
 
     blob_sha: str
     file_path: str
-    kind: ChunkKind
-    name: str
+    role: Role
     scope: str = ""
     language: str = ""
     file_language: str = ""
@@ -141,19 +357,32 @@ class Chunk(BaseModel, frozen=True):
 
     Distinct from `language`, which is the chunk's own: a python fence in
     a markdown document has `language="python"` and
-    `file_language="markdown"`. Stamped by `extract_file`, the only place
-    that knows it — a chunker is passed the language it is extracting,
+    `file_language="markdown"`. Stamped from the file's row by the
+    extraction rules (`rbtr.domain.rules`), the only place that knows it — a chunker is passed the language it is extracting,
     which for an embedded block is the block's, not the file's.
     """
     content: str
-    line_start: int
-    line_end: int
-    metadata: ImportMeta = Field(default_factory=ImportMeta)
-    has_embedding: bool = Field(default=False, exclude=True)
+    span: Span
+
+    @property
+    def kind(self) -> ChunkKind:
+        return self.role.kind
+
+    @property
+    def name(self) -> str:
+        return self.role.name
+
+    @property
+    def line_start(self) -> int:
+        return self.span.start
+
+    @property
+    def line_end(self) -> int:
+        return self.span.end
 
     @field_validator("scope", mode="before")
     @classmethod
-    def _compose_scope(cls, value: str | Sequence[str]) -> str:
+    def composed_scope(cls, value: str | Sequence[str]) -> str:
         """Join enclosing-scope segments into the `::` address.
 
         A plain string (storage read, scope-less chunk) passes through;
@@ -167,40 +396,8 @@ class Chunk(BaseModel, frozen=True):
     @computed_field  # type: ignore[prop-decorator]  # pydantic needs the property last
     @property
     def id(self) -> str:
-        """A hash of what this chunk is: content, language, role, span.
-
-        Byte-identical files share every chunk, so a copy of an indexed
-        file resolves to the row already there. Location is the province
-        of `file_snapshots`, which holds every path a chunk is reachable
-        at.
-
-        `file_language` — the language the file was read as — is part of
-        it because the same bytes read as two languages are two
-        extractions: the empty blob is one chunk under python and
-        another under html, and the dedup gate asks after each
-        separately. `kind` and `line_end` are part of it because a chunk
-        is a span with a role, and an rst `doc_section` and a `:mod:`
-        reference can share a name and a starting line while spanning
-        different lines and meaning different things.
-        """
-        raw = (
-            f"{self.blob_sha}:{self.file_language}:{self.kind}:"
-            f"{self.name}:{self.line_start}:{self.line_end}"
-        )
-        return hashlib.blake2b(raw.encode(), digest_size=8).hexdigest()
-
-    @model_validator(mode="after")
-    def _check_unnamed_kinds(self) -> Chunk:
-        """Reject a name on a kind with no identifier to hold one.
-
-        A remark and a slice of lines have nothing to name. Every other
-        kind *may* be unnamed — an arrow function, a CSS `@media` block, a
-        `@charset` rule, a heading-less paragraph — so this runs one way.
-        """
-        if self.kind in {ChunkKind.COMMENT, ChunkKind.RAW_CHUNK} and self.name:
-            msg = f"{self.kind} carries no name, got {self.name!r}"
-            raise ValueError(msg)
-        return self
+        """This chunk's `chunk_id`, from its blob, file language and byte span; its paths are `file_snapshots`'."""
+        return chunk_id(self.blob_sha, self.file_language, self.span.start_byte, self.span.end_byte)
 
 
 class ScoredChunk(BaseModel, frozen=True):
@@ -229,8 +426,9 @@ class ScoredChunk(BaseModel, frozen=True):
     content: str
     line_start: int
     line_end: int
-    metadata: ImportMeta = Field(default_factory=ImportMeta)
-    has_embedding: bool = Field(default=False, exclude=True)
+    imports: list[ImportMeta] = Field(default_factory=list)
+    """The imports the chunk makes, empty when it makes none."""
+    embedding_state: EmbeddingState = Field(default=EmbeddingState.NONE, exclude=True)
     score: float
     lexical: float
     semantic: float
@@ -255,23 +453,6 @@ class FileSnapshot(BaseModel, frozen=True):
     file_path: str
     blob_sha: str
     detected_language: str = ""
-
-
-class Edge(BaseModel, frozen=True):
-    """A directed relationship between content at two locations.
-
-    A chunk is content and sits at as many paths as hold those bytes, so
-    the paths are part of the relationship: `docx/helpers.py` importing
-    its sibling and `xlsx/helpers.py` importing a different one are two
-    edges from a single import chunk, distinguished by where each end
-    sits. `find-refs` reports the location that did the referring.
-    """
-
-    source_id: str
-    target_id: str
-    kind: EdgeKind
-    source_path: str
-    target_path: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -312,8 +493,7 @@ class SnapshotCounts:
 
     Counts chunks: content held at several paths counts once, because
     embedding it writes the one content-addressed row every path
-    shares.  A snapshot with no chunks reads as fully embedded, having
-    no work outstanding.  `kw_only` forbids positional / tuple-style
+    shares.  `kw_only` forbids positional / tuple-style
     construction and unpacking.
 
     `SnapshotCountsRow` establishes `embedded <= total` where the counts
@@ -327,11 +507,6 @@ class SnapshotCounts:
     def unembedded(self) -> int:
         """Chunks still awaiting an embedding."""
         return self.total - self.embedded
-
-    @property
-    def is_fully_embedded(self) -> bool:
-        """Whether every chunk carries an embedding."""
-        return self.embedded == self.total
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -352,12 +527,55 @@ class Repo:
         return SnapshotRef(repo=self, snapshot_sha=snapshot_sha)
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ChunkSplit:
-    """A gc drop set's candidate chunks: those it frees, and those another ref keeps."""
+class ReplacedIndex(BaseModel, frozen=True):
+    """An index replaced on open, because its schema is too old to migrate.
 
-    dropped: int
-    kept: int
+    `stored` is the schema version it recorded, `None` when it recorded
+    none; `replaced_at` is when this rbtr replaced it with an empty one.
+    """
+
+    stored: str | None
+    replaced_at: datetime
+
+
+class BuildWork(BaseModel):
+    """Building the snapshot `ref` of the repository at `repo_path`."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["build"] = "build"
+    repo_path: str
+    ref: str
+
+
+class EmbedWork(BaseModel):
+    """Embedding the chunks of the snapshot `ref` of the repository at `repo_path`."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["embed"] = "embed"
+    repo_path: str
+    ref: str
+
+
+class CollectWork(BaseModel):
+    """Collecting garbage, from one repository or from every one."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["collect"] = "collect"
+
+
+class MigrateWork(BaseModel):
+    """Migrating the index's files to the schema this rbtr reads."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["migrate"] = "migrate"
+
+
+type Work = Annotated[BuildWork | EmbedWork | CollectWork | MigrateWork, Discriminator("kind")]
+"""What a piece of background work does, and what it does it to.
+
+Work on a snapshot names its repository; other work names none and
+concerns every client.
+"""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -386,7 +604,6 @@ class Scope(StrEnum):
 Chunks = TypeAdapter(list[Chunk])
 ScoredChunks = TypeAdapter(list[ScoredChunk])
 FileSnapshots = TypeAdapter(list[FileSnapshot])
-Edges = TypeAdapter(list[Edge])
 
 
 class FileOutcome(StrEnum):
@@ -448,7 +665,6 @@ class GcMode(StrEnum):
 
     HEAD_ONLY = "head_only"  # keep current HEAD, drop the rest
     KEEP = "keep"  # keep only listed refs
-    ORPHANS = "orphans"  # sweep residue only, drop no commits
     WATCHED = "watched"  # default: HEAD + local branches/tags/notes + watched
     WATCHED_ONLY = "watched_only"  # HEAD + resolved watched_refs only
 
@@ -483,9 +699,29 @@ class GcCounts:
         )
 
 
+class KindOverlap(BaseModel, frozen=True):
+    """Captures of more than one kind on one span of a file, and the kind its chunk took.
+
+    `narrowed` is whether `narrows` decided it; one it did not took the
+    first of `kinds` in `ChunkKind` order, and is a defect of the language's
+    patterns.
+    """
+
+    path: str
+    line: int
+    kinds: tuple[ChunkKind, ...]
+    kept: ChunkKind
+    narrowed: bool
+
+
 @dataclass
 class IndexResult:
-    """Outcome of an index build or update."""
+    """Outcome of an index build or update.
+
+    `kind_overlaps` are the spans its extraction captured as more than one
+    kind (`KindOverlap`).
+    """
 
     stats: IndexStats = field(default_factory=IndexStats)
     errors: list[str] = field(default_factory=list)
+    kind_overlaps: list[KindOverlap] = field(default_factory=list)

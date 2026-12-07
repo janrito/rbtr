@@ -1,173 +1,230 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "Greeting.svelte",
-    "kind": "doc_section",
-    "name": "Greeting",
-    "scope": "",
-    "language": "svelte",
-    "file_language": "svelte",
-    "content": "<h1 class=\"greeting\">{shout()}</h1>",
-    "line_start": 28,
-    "line_end": 28,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d9707b44a8167bb9"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "Greeting.svelte",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "Greeting.svelte",
     "scope": "",
     "language": "svelte",
-    "file_language": "svelte",
-    "content": "<!--\n  Svelte single-file component.\n\n  The SFC plugin delegates the <script> block to TypeScript and the\n  <style> block to SCSS; their symbols carry those languages and their\n  imports resolve through the matching resolver. The markup template is\n  not extracted.\n-->",
     "line_start": 1,
-    "line_end": 8,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "5f2bbd1d04760dc6"
+    "line_end": 8
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "Greeting.svelte",
-    "kind": "import",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 9,
+    "line_end": 9
+  },
+  {
     "name": "import { greet } from \"./greeter\";",
+    "kind": "import",
+    "file_path": "Greeting.svelte",
     "scope": "",
     "language": "typescript",
-    "file_language": "svelte",
-    "content": "import { greet } from \"./greeter\";",
     "line_start": 10,
     "line_end": 10,
-    "metadata": {
-      "module": "greeter",
-      "names": "greet",
-      "dots": "1",
-      "language_hint": ""
-    },
-    "id": "9e08409ab07d56f2"
+    "imports": [
+      {
+        "module": "./greeter",
+        "names": "greet",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "greet",
+            "local": "greet"
+          }
+        ]
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
+    "name": "import { Greeter } from \"./greeter\";",
+    "kind": "import",
     "file_path": "Greeting.svelte",
-    "kind": "variable",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 11,
+    "line_end": 11,
+    "imports": [
+      {
+        "module": "./greeter",
+        "names": "Greeter",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "Greeter",
+            "local": "Greeter"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "name": "name",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "svelte",
-    "content": "name: string = \"world\"",
-    "line_start": 12,
-    "line_end": 12,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "030615b8d1bfaaf0"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "Greeting.svelte",
-    "kind": "function",
-    "name": "shout",
-    "scope": "",
-    "language": "typescript",
-    "file_language": "svelte",
-    "content": "function shout(): string {\n    return greet(name).toUpperCase();\n  }",
-    "line_start": 14,
-    "line_end": 16,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "ca91fc7dc3b14adc"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "Greeting.svelte",
     "kind": "variable",
-    "name": "$accent",
-    "scope": "",
-    "language": "scss",
-    "file_language": "svelte",
-    "content": "$accent: #00aa77;",
-    "line_start": 20,
-    "line_end": 20,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "83127d65b9be4d63"
-  },
-  {
-    "blob_sha": "sha1",
     "file_path": "Greeting.svelte",
-    "kind": "class",
-    "name": ".greeting",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 13,
+    "line_end": 13
+  },
+  {
+    "name": "shout",
+    "kind": "function",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 15,
+    "line_end": 17
+  },
+  {
+    "name": "welcome",
+    "kind": "function",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 19,
+    "line_end": 21
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 22,
+    "line_end": 22
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 24,
+    "line_end": 24
+  },
+  {
+    "name": "$accent",
+    "kind": "variable",
+    "file_path": "Greeting.svelte",
     "scope": "",
     "language": "scss",
-    "file_language": "svelte",
-    "content": ".greeting {\n    color: $accent;\n    font-weight: bold;\n  }",
-    "line_start": 22,
-    "line_end": 25,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d263e499d49e38f4"
+    "line_start": 25,
+    "line_end": 25
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "greeter.ts",
-    "kind": "comment",
+    "name": ".greeting",
+    "kind": "class",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "scss",
+    "line_start": 27,
+    "line_end": 30
+  },
+  {
     "name": "",
+    "kind": "fragment",
+    "file_path": "Greeting.svelte",
     "scope": "",
-    "language": "typescript",
-    "file_language": "typescript",
-    "content": "// Imported by Greeting.svelte's <script> block.",
-    "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b0eec444d8e60c22"
+    "language": "svelte",
+    "line_start": 31,
+    "line_end": 31
   },
   {
-    "blob_sha": "sha1",
+    "name": "Greeting",
+    "kind": "doc_section",
+    "file_path": "Greeting.svelte",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 33,
+    "line_end": 33
+  },
+  {
+    "name": "",
+    "kind": "comment",
     "file_path": "greeter.ts",
-    "kind": "function",
-    "name": "greet",
     "scope": "",
     "language": "typescript",
-    "file_language": "typescript",
-    "content": "function greet(name: string): string {\n  return `Hello, ${name}`;\n}",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "greet",
+    "kind": "function",
+    "file_path": "greeter.ts",
+    "scope": "",
+    "language": "typescript",
     "line_start": 3,
-    "line_end": 5,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "babbec3806fb9d96"
+    "line_end": 5
+  },
+  {
+    "name": "Greeter",
+    "kind": "class",
+    "file_path": "greeter.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 7,
+    "line_end": 11
+  },
+  {
+    "name": "say",
+    "kind": "method",
+    "file_path": "greeter.ts",
+    "scope": "Greeter",
+    "language": "typescript",
+    "line_start": 8,
+    "line_end": 10
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "src/A.svelte",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "import { helper } from './b.js';",
+    "kind": "import",
+    "file_path": "src/A.svelte",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 2,
+    "line_end": 2,
+    "imports": [
+      {
+        "module": "./b",
+        "names": "helper",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "helper",
+            "local": "helper"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "",
+    "kind": "fragment",
+    "file_path": "src/A.svelte",
+    "scope": "",
+    "language": "svelte",
+    "line_start": 3,
+    "line_end": 3
+  },
+  {
+    "name": "helper",
+    "kind": "function",
+    "file_path": "src/b.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 1
   }
 ]

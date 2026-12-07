@@ -1,325 +1,197 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "#!/usr/bin/env bash\n# Greeter — print greetings for named recipients.\n#\n# Bash has no classes or methods; the plugin extracts functions,\n# top-level variable assignments (including export/declare/readonly),\n# aliases, and source/. imports.",
     "line_start": 1,
-    "line_end": 6,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "e4307a2c6ea35a81"
+    "line_end": 6
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "import",
     "name": "source ./lib/colours.sh",
+    "kind": "import",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "source ./lib/colours.sh",
     "line_start": 8,
     "line_end": 8,
-    "metadata": {
-      "module": "./lib/colours.sh",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9265bcd393cdbfc7"
+    "imports": [
+      {
+        "module": "./lib/colours.sh",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "import",
     "name": ". /etc/greeter.conf",
+    "kind": "import",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": ". /etc/greeter.conf",
     "line_start": 9,
     "line_end": 9,
-    "metadata": {
-      "module": "/etc/greeter.conf",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9e439113ee561e27"
+    "imports": [
+      {
+        "module": "/etc/greeter.conf",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "variable",
-    "name": "DEFAULT_GREETING",
-    "scope": "",
-    "language": "bash",
-    "file_language": "bash",
-    "content": "DEFAULT_GREETING=\"Hello\"",
-    "line_start": 11,
-    "line_end": 11,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "38cfd35861b45035"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
+    "name": "",
     "kind": "comment",
-    "name": "",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "# trailing comment: its own chunk",
     "line_start": 11,
-    "line_end": 11,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c8b87f6c0550268b"
+    "line_end": 11
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
+    "name": "DEFAULT_GREETING",
     "kind": "variable",
+    "file_path": "bash.sh",
+    "scope": "",
+    "language": "bash",
+    "line_start": 11,
+    "line_end": 11
+  },
+  {
     "name": "LOCALE",
+    "kind": "variable",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "# Standalone note, separated by blank lines from any definition.\n# Second line of the same block.\nLOCALE=\"${LANG:-en}\"",
     "line_start": 13,
-    "line_end": 15,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "d74e7f5621a74641"
+    "line_end": 15
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "variable",
     "name": "API_URL",
+    "kind": "variable",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "export API_URL=\"https://example.com\"",
     "line_start": 16,
-    "line_end": 16,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "1139af1e903fa001"
+    "line_end": 16
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "variable",
     "name": "MAX_RETRIES",
+    "kind": "variable",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "readonly MAX_RETRIES=3",
     "line_start": 17,
-    "line_end": 17,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b892bc4e4a150620"
+    "line_end": 17
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "variable",
     "name": "COUNTER",
+    "kind": "variable",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "declare -i COUNTER=0",
     "line_start": 18,
-    "line_end": 18,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "2a9cfb0b1658749c"
+    "line_end": 18
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "variable",
     "name": "greet",
+    "kind": "variable",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "alias greet=\"format_greeting\"",
     "line_start": 19,
-    "line_end": 19,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "2b5409aa288fb92c"
+    "line_end": 19
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "function",
     "name": "format_greeting",
-    "scope": "",
-    "language": "bash",
-    "file_language": "bash",
-    "content": "# Format a greeting for a single recipient.\nformat_greeting() {\n    local name=\"$1\"\n    echo \"${DEFAULT_GREETING}, ${name} (${LOCALE})\"\n}",
-    "line_start": 21,
-    "line_end": 25,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b57d1fd8270452eb"
-  },
-  {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
     "kind": "function",
+    "file_path": "bash.sh",
+    "scope": "",
+    "language": "bash",
+    "line_start": 21,
+    "line_end": 25
+  },
+  {
     "name": "greet_all",
+    "kind": "function",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "# Greet every argument in turn.\ngreet_all() {\n    for name in \"$@\"; do\n        format_greeting \"$name\"\n    done\n}",
     "line_start": 27,
-    "line_end": 32,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "938eaca775c955f0"
+    "line_end": 32
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "doc_section",
     "name": "",
+    "kind": "doc_section",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "greet_all \"$@\"",
     "line_start": 34,
-    "line_end": 34,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "28fef2e3cc81696c"
+    "line_end": 34
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "doc_section",
     "name": "",
+    "kind": "doc_section",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "mkdir -p \"${HOME}/.greeter\"",
     "line_start": 36,
-    "line_end": 36,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "3b9dadb425a9561b"
+    "line_end": 36
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "bash.sh",
-    "kind": "doc_section",
     "name": "",
+    "kind": "doc_section",
+    "file_path": "bash.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "if [ -z \"${GREETER_QUIET:-}\" ]; then\n  greet \"$DEFAULT_GREETING\"\nfi",
     "line_start": 38,
-    "line_end": 40,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "1c837acadf784a90"
+    "line_end": 40
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "lib/colours.sh",
-    "kind": "variable",
-    "name": "RED",
+    "name": "source ./b.sh",
+    "kind": "import",
+    "file_path": "bin/a.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "#!/usr/bin/env bash\n# Terminal colour codes.\nRED='\\033[0;31m'",
     "line_start": 1,
-    "line_end": 3,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "a0e8a338025ec509"
+    "line_end": 1,
+    "imports": [
+      {
+        "module": "./b.sh",
+        "names": "",
+        "language_hint": "",
+        "bindings": []
+      }
+    ]
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "lib/colours.sh",
-    "kind": "variable",
-    "name": "RESET",
+    "name": "helper",
+    "kind": "function",
+    "file_path": "bin/b.sh",
     "scope": "",
     "language": "bash",
-    "file_language": "bash",
-    "content": "RESET='\\033[0m'",
+    "line_start": 1,
+    "line_end": 3
+  },
+  {
+    "name": "RED",
+    "kind": "variable",
+    "file_path": "lib/colours.sh",
+    "scope": "",
+    "language": "bash",
+    "line_start": 1,
+    "line_end": 3
+  },
+  {
+    "name": "RESET",
+    "kind": "variable",
+    "file_path": "lib/colours.sh",
+    "scope": "",
+    "language": "bash",
     "line_start": 4,
-    "line_end": 4,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "19e70f62367c0169"
+    "line_end": 4
   }
 ]

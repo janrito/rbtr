@@ -1,10 +1,9 @@
 """Result-row schemas and read transforms for the index query path.
 
 Schemas here validate the columns DuckDB projects back to Python
-(`*ResultRow`), the cursor-registered join views (`_snapshot_refs`,
-`_file_paths`, `_serial_map`), and the fusion/ranking frames.  The `*_view`
-builders produce those join inputs; the `*_to_*` transforms map a validated
-frame to domain models.  The write/staging schemas live in `staging.py`; the
+(`*ResultRow`), the frames a read registers as views (`_readings`,
+`_edge_weights`), and the fusion/ranking frames.  The `*_to_*`
+transforms map a validated frame to domain models.  The write/staging schemas live in `staging.py`; the
 two are kept independent (see the import-linter CQRS contracts).
 
 These are pure functions -- they never touch DuckDB directly.
@@ -19,27 +18,27 @@ import polars as pl
 
 from rbtr.domain.models import (
     ChangeKind,
-    Chunk,
     ChunkKind,
-    Chunks,
     EdgeKind,
-    ImportMeta,
+    EmbeddingState,
+    NameTier,
     Repo,
     SnapshotCounts,
     SnapshotRef,
 )
+from rbtr.domain.opinion import OpinionState, Origin
+from rbtr.domain.rules import ChunkRow, binding_list
 
 
-class SnapshotRefRow(dy.Schema):
-    """Backs the cursor-registered `_snapshot_refs` join view.
+class IndexedSnapshotRow(dy.Schema):
+    """An indexed snapshot and when it was marked indexed.
 
-    Not an insert target: search/edge SQL joins against this view
-    to scope rows to one or more `(repo_id, snapshot_sha)` snapshots.
-    `repo_id` is `Int32` to match the column on `file_snapshots`/`edges`.
+    `repo_id` is `Int32` to match the column on `file_snapshots`.
     """
 
-    repo_id = dy.Int32(nullable=False)
-    snapshot_sha = dy.String(nullable=False)
+    repo_id = dy.Int32(primary_key=True)
+    snapshot_sha = dy.String(primary_key=True)
+    indexed_at = dy.Datetime(nullable=False)
 
 
 class SnapshotCountsRow(dy.Schema):
@@ -61,25 +60,47 @@ class SnapshotCountsRow(dy.Schema):
         return cls.embedded.col <= cls.total.col
 
 
-class FilePathRow(dy.Schema):
-    """Backs the cursor-registered `_file_paths` join view.
+class NameReadingRow(dy.Schema):
+    """Backs the cursor-registered `_readings` view: one reading of a requested name.
 
-    Not an insert target: the diff SQL inner-joins against this view
-    to scope changed symbols to a caller-supplied set of files.
+    Not an insert target: `name_tiers.sql` matches `needle` against chunk
+    names.  A row with no scope admits a chunk anywhere; one with a scope
+    and no file, a chunk whose scope ends with `scope`; one with a file (in
+    `repo_id`), a chunk in that file with exactly `scope`.
     """
 
+    needle = dy.String(nullable=False)
+    repo_id = dy.Int32(nullable=True)
+    file_path = dy.String(nullable=True)
+    scope = dy.String(nullable=True)
+
+
+class SnapshotFileRow(dy.Schema):
+    """Projected by `snapshot_file_paths.sql`: a file in a snapshot, and its language."""
+
+    repo_id = dy.Int32(nullable=False)
     file_path = dy.String(nullable=False)
+    detected_language = dy.String(nullable=False)
 
 
-class ChunkIdRow(dy.Schema):
-    """Backs the cursor-registered `_chunk_ids` join view.
+class OpinionRow(dy.Schema):
+    """Projected by `list_opinions.sql` and `get_opinions_by_id.sql`: an opinion and its state.
 
-    Not an insert target: the embed path registers one page of its work
-    list here and joins chunks against it by id.  `id` is `String` to
-    match the column on `chunks`.
+    `repo_path` is null for an opinion recorded outside a repo.
+    `superseded_by` is set exactly when `state` is
+    `superseded`.  `created_at` is stored as UTC without a zone; validating
+    with `cast=True` gives it the zone.
     """
 
-    id = dy.String(nullable=False)
+    id = dy.String(primary_key=True)
+    language = dy.String(nullable=False)
+    statement = dy.String(nullable=False)
+    example = dy.String(nullable=False)
+    origin = dy.Enum(o.value for o in Origin)
+    repo_path = dy.String(nullable=True)
+    state = dy.Enum(s.value for s in OpinionState)
+    superseded_by = dy.String(nullable=True)
+    created_at = dy.Datetime(nullable=False, time_zone="UTC")
 
 
 class _ChunkIdentity(dy.Schema):
@@ -96,14 +117,11 @@ class _ChunkIdentity(dy.Schema):
     content = dy.String(nullable=False)
     line_start = dy.Int32(nullable=False)
     line_end = dy.Int32(nullable=False)
-    metadata = dy.Struct(
-        {
-            "module": dy.String(nullable=False),
-            "names": dy.String(nullable=False),
-            "dots": dy.String(nullable=False),
-        },
-        nullable=False,
-    )
+    # Where the chunk is in its blob: `content` is the bytes between.
+    start_byte = dy.Int64(nullable=False)
+    end_byte = dy.Int64(nullable=False)
+    # The role's payload, as `ChunkStagingRow` writes it.
+    metadata = ChunkRow.metadata
 
 
 class _SignalColumns(dy.Schema):
@@ -111,8 +129,50 @@ class _SignalColumns(dy.Schema):
 
     lexical = dy.Float64(nullable=False)
     semantic = dy.Float64(nullable=False)
+    name_match = dy.Float64(nullable=False)
     importance = dy.Float64(nullable=False)
     proximity = dy.Float64(nullable=False)
+
+
+class EmbedTextRow(dy.Schema):
+    """A chunk to embed: its id and the text the model reads."""
+
+    id = dy.String(nullable=False)
+    text = dy.String(nullable=False)
+
+
+class SymbolRefRow(dy.Schema):
+    """A chunk as a reply names and places it, without its body.
+
+    The read model behind `list-symbols` and `changed-symbols`; a
+    chunk-result frame takes this shape with `reply_imports()`.
+    """
+
+    name = dy.String(nullable=False)
+    kind = dy.Enum(k.value for k in ChunkKind)
+    file_path = dy.String(nullable=False)
+    scope = dy.String(nullable=False)
+    language = dy.String(nullable=False)
+    line_start = dy.Int32(nullable=False)
+    line_end = dy.Int32(nullable=False)
+    # The imports the chunk makes, empty when it makes none.
+    imports = dy.List(
+        dy.Struct(
+            {
+                "module": dy.String(nullable=False),
+                "names": dy.String(nullable=False),
+                "language_hint": dy.String(nullable=False),
+                "bindings": binding_list(nullable=False),
+            }
+        ),
+        nullable=False,
+    )
+
+
+class SymbolRow(SymbolRefRow):
+    """A chunk as `read-symbol` returns it: a `SymbolRefRow` with its body."""
+
+    content = dy.String(nullable=False)
 
 
 class ChunkResultRow(_ChunkIdentity):
@@ -120,53 +180,63 @@ class ChunkResultRow(_ChunkIdentity):
 
     Sources `repo_id` from the `file_snapshots` join (so a chunk
     shared by several repos stays a distinct row in cross-repo search)
-    and `has_embedding` — whether the chunk has a stored embedding, a
-    boolean existence check so reads need not load the full 1024-float
-    vector.
+    and `embedding_state` — whether the chunk has a stored embedding,
+    and whether its text was truncated to make it, so reads need not
+    load the full vector.
     """
 
     repo_id = dy.Int32(nullable=False)
-    has_embedding = dy.Bool(nullable=False)
+    embedding_state = dy.Enum(s.value for s in EmbeddingState)
 
 
-class ChunkContentRow(dy.Schema):
-    """A subset of chunk columns for content-only lookups.
+class NameTierRow(dy.Schema):
+    """Projected by `name_tiers.sql`: how well a request names a chunk at a path.
 
-    `chunk_contents` returns this shape so callers that
-    only need identity + source text skip the full
-    `ChunkResultRow` round-trip through `list[Chunk]`.
-
-    Addressing a chunk needs the whole span and the kind, not just
-    where it starts: a fenced shell line is a `doc_section` for the
-    command and a `comment` for the trailing comment, both anonymous
-    and both beginning on that line, and a SQL statement takes the name
-    of the CTE it selects from, which starts where it does.
+    Also backs the `_chunk_paths` view `get_chunks_at_paths.sql` reads.
     """
 
+    id = dy.String(primary_key=True)
+    repo_id = dy.Int32(primary_key=True)
     file_path = dy.String(primary_key=True)
-    scope = dy.String(primary_key=True)
-    name = dy.String(primary_key=True)
-    line_start = dy.UInt32(primary_key=True)
-    line_end = dy.UInt32(primary_key=True)
-    kind = dy.Enum((k.value for k in ChunkKind), primary_key=True)
-    language = dy.String()
-    content = dy.String()
-
-
-class NameMatchRow(ChunkResultRow):
-    """Columns projected by `search_by_name.sql`: a chunk and its match tier.
-
-    `match_tier` ranks how the name matched, 1 (exact) to 4 (substring);
-    each file returns its best tier only.
-    """
-
-    match_tier = dy.Int32(nullable=False)
+    name_tier = dy.Int32(nullable=False, min=NameTier.EXACT, max=NameTier.EVERY_WORD)
 
 
 class ScoredChunkResultRow(ChunkResultRow):
     """Chunk projection plus a `score` float from search_* queries."""
 
     score = dy.Float64(nullable=False)
+
+
+class CandidateRow(ChunkResultRow):
+    """Returned by `Index.search_candidates`: a search candidate, scored on every channel.
+
+    `lexical` and `semantic` are null for a chunk with none of the query's
+    terms, or with no embedding; `degree` is the chunk's inbound edges
+    weighted by kind, summed over every project file the search spans.
+    """
+
+    lexical = dy.Float64(nullable=True)
+    semantic = dy.Float64(nullable=True)
+    degree = dy.Float64(nullable=False)
+
+
+class FileCandidateRow(CandidateRow):
+    """Projected by `search_candidates.sql`: one project file's candidate.
+
+    `by_keyword`, `by_meaning` and `named` say which channels chose the
+    row among that file's rows; `degree` counts that file's edges only.
+    """
+
+    by_keyword = dy.Bool(nullable=False)
+    by_meaning = dy.Bool(nullable=False)
+    named = dy.Bool(nullable=False)
+
+
+class EdgeWeightRow(dy.Schema):
+    """Backs the cursor-registered `_edge_weights` view: how much an edge of each kind counts."""
+
+    kind = dy.String(primary_key=True)
+    weight = dy.Float64(nullable=False)
 
 
 class ChangedSymbolRow(ChunkResultRow):
@@ -192,13 +262,6 @@ class EdgeResultRow(dy.Schema):
     target_path = dy.String(nullable=False)
 
 
-class InboundDegreeResultRow(dy.Schema):
-    """Columns projected by `inbound_degree.sql`."""
-
-    chunk_id = dy.String(nullable=False)
-    degree = dy.Int64(nullable=False)
-
-
 class InboundRefResultRow(dy.Schema):
     """Columns projected by `inbound_refs.sql`: a referrer + edge kind."""
 
@@ -216,85 +279,83 @@ class ChunkPathResultRow(dy.Schema):
     file_path = dy.String(nullable=False)
 
 
+class ChunkIdRow(dy.Schema):
+    """Projected by `unembedded_chunk_ids.sql`: a chunk still lacking a vector."""
+
+    id = dy.String(nullable=False)
+
+
+class WatchedRefRow(dy.Schema):
+    """Projected by `list_watched_refs.sql`: a ref a repo watches."""
+
+    ref = dy.String(nullable=False)
+
+
+class CountRow(dy.Schema):
+    """A count: of one file's orphan chunks, a gc's freed chunks, a snapshot's file snapshots or edges, or its completion row."""
+
+    n = dy.Int64(nullable=False)
+
+
+class LanguageRow(dy.Schema):
+    """Projected by `distinct_chunk_languages.sql`: a language a file's chunks are in."""
+
+    language = dy.String(nullable=False)
+
+
 class FusionInputRow(ChunkResultRow, _SignalColumns):
     """Retrieval output: DB chunk columns plus signal scores."""
 
 
 class FusedRow(_ChunkIdentity, _SignalColumns):
-    """Fusion output: identity, signals, and scoring.
+    """Fusion output: identity, signals, and scoring, one row per chunk per repo.
 
-    `has_embedding` marks whether the chunk has a stored embedding.
+    `file_path` is the chunk's best-scoring path, whose signals the row
+    carries; `file_paths` every path it was found at in that repo.
+    `embedding_state` says whether the chunk has a stored embedding.
     `repo_id` is carried through so results can be attributed to their
     repo in cross-repo search.
     """
 
     repo_id = dy.Int32(nullable=False)
-    has_embedding = dy.Bool(nullable=False)
+    file_paths = dy.List(dy.String(nullable=False), nullable=False, min_length=1)
+    embedding_state = dy.Enum(s.value for s in EmbeddingState)
     score = dy.Float64(nullable=False)
-    name_match = dy.Float64(nullable=False)
     kind_boost = dy.Float64(nullable=False)
     file_penalty = dy.Float64(nullable=False)
     fusion = dy.Float64(nullable=False)
     reranker = dy.Float64(nullable=False)
 
 
-def snapshot_refs_view(refs: list[SnapshotRef]) -> dy.DataFrame[SnapshotRefRow]:
-    """Build the `_snapshot_refs` join view from a list of `SnapshotRef`."""
-    if not refs:
-        return SnapshotRefRow.create_empty()
+def best_name_match() -> pl.Expr:
+    """Whether a `NameTierRow` is among the chunks a lookup by name returns.
+
+    Those of the best tier any row has, the every-word tier aside: a
+    lookup by name does not guess.
+    """
+    tier = pl.col("name_tier")
+    return tier == tier.filter(tier < NameTier.EVERY_WORD).min()
+
+
+def edge_weights_view(edge_weights: Mapping[EdgeKind, float]) -> dy.DataFrame[EdgeWeightRow]:
+    """Build the `_edge_weights` join view: each edge kind's weight, 1 for a kind not given."""
     return pl.DataFrame(
         {
-            "repo_id": [r.repo.repo_id for r in refs],
-            "snapshot_sha": [r.snapshot_sha for r in refs],
+            "kind": [kind.value for kind in EdgeKind],
+            "weight": [edge_weights.get(kind, 1.0) for kind in EdgeKind],
         }
-    ).pipe(SnapshotRefRow.validate, cast=True)
+    ).pipe(EdgeWeightRow.validate, cast=True)
 
 
-def file_paths_view(file_paths: list[str]) -> dy.DataFrame[FilePathRow]:
-    """Build the `_file_paths` join view from a list of file paths."""
-    if not file_paths:
-        return FilePathRow.create_empty()
-    return pl.DataFrame({"file_path": file_paths}).pipe(FilePathRow.validate, cast=True)
-
-
-def chunk_ids_view(chunk_ids: list[str]) -> dy.DataFrame[ChunkIdRow]:
-    """Build the `_chunk_ids` join view from a page of chunk ids."""
-    frame = pl.DataFrame({"id": chunk_ids}, schema={"id": pl.String})
-    return ChunkIdRow.validate(frame, cast=True)
-
-
-# Polars Struct dtype matching ImportMeta's fields.  Derived from
-# the model so it stays in sync when fields are added.
-_IMPORT_META_DTYPE = pl.Struct(dict.fromkeys(ImportMeta.model_fields, pl.String))
-
-
-def _decode_metadata(frame: pl.DataFrame) -> pl.DataFrame:
-    """Decode the `metadata` TEXT column from DuckDB to a Struct.
-
-    Returns plain `pl.DataFrame`: in-place dtype coercion on an
-    intermediate frame, not a data boundary.
-    """
-    if "metadata" not in frame.columns:
-        return frame
-    if frame["metadata"].dtype == pl.String:
-        return frame.with_columns(
-            pl.col("metadata").fill_null("{}").str.json_decode(_IMPORT_META_DTYPE)
-        )
-    return frame
-
-
-def frame_to_chunks(frame: dy.DataFrame[ChunkResultRow]) -> list[Chunk]:
-    """Convert a validated chunk-result frame to `Chunk` models."""
-    return Chunks.validate_python(frame.to_dicts())
-
-
-def scored_to_chunks(
-    frame: dy.DataFrame[ScoredChunkResultRow],
-) -> list[tuple[Chunk, float]]:
-    """Pair every chunk in *frame* with its `score` column."""
-    scores = frame["score"].to_list()
-    chunks = frame_to_chunks(frame.drop("score").pipe(ChunkResultRow.validate, cast=True))
-    return list(zip(chunks, scores, strict=True))
+def reply_imports() -> pl.Expr:
+    """A row's imports with the fields a reply shows (`SymbolRefRow.imports`), any kind of chunk's."""
+    fields = ("module", "names", "language_hint", "bindings")
+    return (
+        pl.col("metadata")
+        .struct.field("imports")
+        .list.eval(pl.struct(pl.element().struct.field(name) for name in fields))
+        .alias("imports")
+    )
 
 
 def frame_to_snapshot_counts(
@@ -312,12 +373,3 @@ def frame_to_snapshot_counts(
         for row in frame.iter_rows(named=True)
         if (repo := repos.get(row["repo_id"])) is not None
     }
-
-
-def changed_to_symbols(
-    frame: dy.DataFrame[ChangedSymbolRow],
-) -> list[tuple[Chunk, ChangeKind]]:
-    """Pair every chunk in *frame* with its `change_kind` label."""
-    changes = [ChangeKind(value) for value in frame["change_kind"].to_list()]
-    chunks = frame_to_chunks(frame.drop("change_kind").pipe(ChunkResultRow.validate, cast=True))
-    return list(zip(chunks, changes, strict=True))

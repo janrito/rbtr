@@ -7,9 +7,11 @@
  * `./generated/protocol.ts` — Python is the source of truth.
  */
 
-import { readFile, realpath } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { isAbsolute, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import type { Usage } from "@earendil-works/pi-ai";
 import type {
   AgentToolResult,
   AgentToolUpdateCallback,
@@ -18,24 +20,42 @@ import type {
   ToolAnnotations,
   ToolNamespace,
 } from "@earendil-works/pi-coding-agent";
-import { getSettingsListTheme, isBashToolResult, isReadToolResult } from "@earendil-works/pi-coding-agent";
+import {
+  getSettingsListTheme,
+  isBashToolResult,
+  isEditToolResult,
+  isReadToolResult,
+  isWriteToolResult,
+} from "@earendil-works/pi-coding-agent";
 import { Container, type SettingItem, SettingsList } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
-import { classifyDaemonFailure, decideStartupDecision } from "./classify.js";
-import type { ResponseFor } from "./daemon-client.js";
+import { classifyDaemonFailure, decideStartupDecision, notificationRepo } from "./classify.js";
+import type { HandledRequest, ResponseFor } from "./daemon-client.js";
 import { DaemonSession, DaemonUnavailableError, type ReconcileResult } from "./daemon-session.js";
-import { errorReply, type ResolvedCommand, resolveCommand, runRbtrJson, statusReport } from "./exec.js";
+import {
+  errorReply,
+  PROBE_TIMEOUT_MS,
+  type ResolvedCommand,
+  resolveCommand,
+  runRbtrJson,
+  statusReport,
+} from "./exec.js";
 import { Footer } from "./footer.js";
 import type {
   ChangedSymbolsResponse,
+  ErrorResponse,
   FindRefsResponse,
   GcMode,
   GcResponse,
   ListSymbolsResponse,
+  OpinionListResponse,
+  OpinionRecordResponse,
+  OpinionRetractResponse,
+  OpinionState,
+  Origin,
   ProgressNotification,
   ReadSymbolResponse,
-  Request,
   Response,
   SearchResponse,
   StatusResponse,
@@ -58,6 +78,9 @@ const { version: EXTENSION_VERSION } = require("../../package.json") as { versio
  */
 const READ_CLI_TIMEOUT_MS = 150_000;
 
+/** How long a status asked of the CLI may take, as long as starting or stopping the daemon. */
+const STATUS_CLI_TIMEOUT_MS = 15_000;
+
 /** How long a read waits for a build of what it asks for before giving rbtr's "in progress" reply. */
 const BUILD_WAIT_MS = 30_000;
 
@@ -75,7 +98,11 @@ export const HEALTH_CHECK_MS = 30_000;
 
 import { block, type IndexLookups, outlinedIn, readFacts, searchesOutside, searchFacts } from "./annotate.js";
 import { commandRefs, prepareStringLists } from "./args.js";
+import { chatModel, decide, onceEach, type Report } from "./decider.js";
+import { EDIT_FEEDBACK, editHint, FEEDBACK, HINT, HINT_TYPE, lastReply } from "./feedback.js";
+import { modelText, OUTLINE_EXCLUDES, SEARCH_PREVIEW_LINES } from "./model-text.js";
 import { replySchema } from "./output-schema.js";
+import { pickQuery, similarFacts, totalUsage, WORTH_SEARCHING, WRITE_NOTE_MS, writtenCode } from "./post-write.js";
 import {
   footerLabel,
   formatElapsed,
@@ -87,6 +114,8 @@ import {
   renderIndexResult,
   renderListSymbolsCall,
   renderListSymbolsResult,
+  renderOpinionCall,
+  renderOpinionResult,
   renderReadSymbolCall,
   renderReadSymbolResult,
   renderSearchCall,
@@ -95,18 +124,23 @@ import {
   renderStatusResult,
   statusFooter,
 } from "./render.js";
-import { loadSettings, type RbtrIndexSettings, saveProjectSettings } from "./settings.js";
+import { DEFAULTS, loadSettings, type RbtrIndexSettings, saveProjectSettings } from "./settings.js";
 import { LOADER, ON_REQUEST, withOnRequest } from "./tool-set.js";
+import { type WorkingTree, workingTree, workingTreeDiff } from "./worktree.js";
 
 type ToolReturn = AgentToolResult<Record<string, unknown>>;
 
 /**
- * Pack an rbtr response: its JSON for the model, the same value as the
- * structured result for scripts, and the response for the renderer.
+ * Pack an rbtr response: its text for the model (`modelText`), the
+ * response as the structured result for scripts, and the response for
+ * the renderer.
  */
 function toolResult(response: Response): ToolReturn {
-  const text = JSON.stringify(response);
-  return { content: [{ type: "text", text }], structuredContent: JSON.parse(text), details: { response } };
+  return {
+    content: [{ type: "text", text: modelText(response) }],
+    structuredContent: JSON.parse(JSON.stringify(response)),
+    details: { response },
+  };
 }
 
 /** The group every rbtr tool belongs to, for codemode listings and tool search. */
@@ -122,6 +156,13 @@ const NAMESPACE: ToolNamespace = {
 const READS: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 /** Changes what the daemon indexes; deletes no data; repeating it changes nothing more. */
 const WATCHES: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+/** Writes the user's opinions; deletes none; recording one twice changes nothing more. */
+const RECORDS: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: true,
@@ -169,7 +210,10 @@ function notifyReconcile(ctx: ExtensionContext, result: ReconcileResult): void {
 export default function rbtrIndexExtension(pi: ExtensionAPI) {
   const session = new DaemonSession();
   let resolved: ResolvedCommand | null = null;
-  let settings: RbtrIndexSettings = { command: "rbtr", autoIndex: true, annotate: true };
+  let settings: RbtrIndexSettings = DEFAULTS;
+  // Warns, once each per session, of a model the `decider` setting names that cannot be called.
+  let reportDecider: Report = () => {};
+  let feedbackBaseline: WorkingTree | undefined;
   // What startup found out about the CLI; "unknown" until it has.
   let cli: "unknown" | "available" | "missing" = "unknown";
   let footer: Footer | null = null;
@@ -177,6 +221,12 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   // The repository's root as rbtr names it, from its status and watch
   // replies (ARCHITECTURE: "The repository root comes from rbtr").
   let repoRoot: string | null = null;
+  // Whether the session runs in a git repository; true until startup
+  // finds that it does not.
+  let inRepository = true;
+  // Whether the daemon last said it was migrating; the health check then
+  // asks again, in case this session missed `migration_ended`.
+  let migrating = false;
   // Bumped on every session start and shutdown, so a startup that
   // finishes after its session ended changes nothing.
   let generation = 0;
@@ -216,7 +266,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
    * The listener goes on before the request, so a build that ends between
    * the reply and the wait is not missed.
    */
-  async function sendWaitingOutBuild<R extends Request>(
+  async function sendWaitingOutBuild<R extends HandledRequest>(
     request: R,
     signal: AbortSignal | undefined,
     onUpdate: AgentToolUpdateCallback | undefined,
@@ -225,7 +275,12 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     let ended = false;
     let wake = () => {};
     const stop = session.onNotification((notification) => {
-      if (!("repo_path" in notification) || notification.repo_path !== repoRoot) return;
+      // Reads reply `index_in_progress` while the daemon migrates, too.
+      if (notification.kind === "migration_ended") {
+        ended = true;
+        wake();
+      }
+      if (notificationRepo(notification) !== repoRoot) return;
       if (notification.kind === "progress" && waiting) onUpdate?.(waitingFor(notification));
       if (notification.kind === "ready" || notification.kind === "index_error") {
         ended = true;
@@ -291,25 +346,27 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     throw err;
   }
 
-  async function queryIndexStatus(repo: string): Promise<StatusResponse | null> {
+  async function queryIndexStatus(repo: string): Promise<StatusResponse | ErrorResponse | null> {
     const status = await indexStatus(repo);
-    if (status) learnRepoRoot(status);
+    if (status?.kind === "status") learnRepoRoot(status);
     return status;
   }
 
-  async function indexStatus(repo: string): Promise<StatusResponse | null> {
+  /** The index status of *repo*: rbtr's error when it answered with one, `null` when it did not answer. */
+  async function indexStatus(repo: string): Promise<StatusResponse | ErrorResponse | null> {
     if (session.available) {
       try {
         return await session.send({ kind: "status", repo_path: repo });
       } catch (err) {
-        if (err instanceof RbtrReplyError) return null;
+        if (err instanceof RbtrReplyError) return { kind: "error", code: err.code, message: err.message };
         // transport — fall through to CLI
       }
     }
     if (!resolved) return null;
     try {
-      return await runRbtrJson<StatusResponse>(pi, resolved, ["status"], { timeout: 5000 });
-    } catch {
+      return await runRbtrJson(pi, resolved, ["status"], ["status"], { timeout: STATUS_CLI_TIMEOUT_MS });
+    } catch (err) {
+      if (err instanceof RbtrReplyError) return { kind: "error", code: err.code, message: err.message };
       return null;
     }
   }
@@ -341,6 +398,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     // not to the model.
     if (!settings.annotate || event.isError || event.parentToolCallId) return;
     let lines: string[] = [];
+    let usage: Usage | undefined;
     try {
       await untilStarted(ctx.signal);
       if (!session.available) return;
@@ -365,17 +423,47 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         const lineCount =
           event.details?.truncation?.totalLines ?? (await readFile(absolute, "utf8")).split("\n").length;
         lines = await readFacts(lookups(ctx.cwd, ctx.signal), filePath, lineCount);
+      } else if ((isWriteToolResult(event) || isEditToolResult(event)) && typeof path === "string") {
+        const absolute = await realpath(resolve(cwd, path));
+        const filePath = relative(root, absolute);
+        if (filePath.startsWith("..") || isAbsolute(filePath)) return;
+        // The write's result waits for its note; past `WRITE_NOTE_MS` it goes back without one.
+        const limit = AbortSignal.timeout(WRITE_NOTE_MS);
+        const signal = ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit;
+        const code = writtenCode(event.input);
+        if (code === null) return;
+        const decision = await decide(
+          ctx.modelRegistry,
+          settings.decider,
+          ctx.model,
+          WORTH_SEARCHING,
+          { path: filePath, code },
+          reportDecider,
+          signal,
+        );
+        if (!decision?.yes) return decision ? { usage: decision.usage } : undefined;
+        const model = await chatModel(ctx.modelRegistry, settings.decider, ctx.model, reportDecider);
+        const picked = model ? await pickQuery(ctx.modelRegistry, model, code, signal) : null;
+        usage = totalUsage([decision.usage, picked?.usage]);
+        if (picked !== null) {
+          const hits = await session.send(
+            { kind: "search", repo_path: ctx.cwd, query: picked.query, limit: 6 },
+            signal,
+          );
+          lines = similarFacts(hits, filePath, code);
+        }
       }
     } catch {
       return;
     }
     const text = block(lines);
-    if (text === null) return;
+    if (text === null) return usage ? { usage } : undefined;
     // pi drops a tool's details and structured result unless the handler returns them.
     return {
       content: [...event.content, { type: "text", text: `\n\n${text}` }],
       details: event.details,
       structuredContent: event.structuredContent,
+      ...(usage ? { usage } : {}),
     };
   });
 
@@ -386,8 +474,14 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   // Session lifecycle
 
   pi.on("session_start", (_event, ctx) => {
-    settings = loadSettings(ctx.cwd, ctx.isProjectTrusted());
+    const loaded = loadSettings(ctx.cwd, ctx.isProjectTrusted());
+    settings = loaded.settings;
+    for (const problem of loaded.problems) ctx.ui.notify(problem, "warning");
+    reportDecider = onceEach((message) => ctx.ui.notify(message, "warning"));
+    feedbackBaseline = undefined;
     repoRoot = null;
+    inRepository = true;
+    migrating = false;
     footer = new Footer(ctx);
     footer.setSpinner("muted", (frame) => `rbtr: ${frame} starting…`);
     const current = ++generation;
@@ -409,15 +503,17 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     // tools run the CLI.
     const found = await resolveCommand(pi, settings.command);
     if (!isCurrent()) return;
-    if (found.kind === "failed") {
-      // Why rbtr did not run is unknown here; not being installed is the
-      // likeliest cause, so the hint says so.
+    if (found.kind !== "found") {
       cli = "missing";
       footer?.setStatic("error", "rbtr: cannot run");
+      // Why rbtr did not run is unknown here; not being installed is the
+      // likeliest cause, so the hint says so.
       ctx.ui.notify(
-        `rbtr could not be run (${found.command.description}: ${found.reason}). ` +
-          "It may not be installed: uv tool install rbtr\n" +
-          'Or set command in .pi/rbtr-index.json to "uvx" or "uvx --from <path>"',
+        found.kind === "silent"
+          ? `rbtr did not answer within ${PROBE_TIMEOUT_MS / 1000} s (${found.command.description}).`
+          : `rbtr could not be run (${found.command.description}: ${found.reason}). ` +
+              "It may not be installed: uv tool install rbtr\n" +
+              'Or set command in .pi/pi-rbtr.json to "uvx" or "uvx --from <path>"',
         "warning",
       );
       return;
@@ -467,14 +563,17 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
 
     cli = "available";
 
-    if (decision.kind === "indexed") {
+    if (decision.kind === "no-repo") inRepository = false;
+    migrating = decision.kind === "migrating";
+    // While the daemon migrates, the footer says so; its end decides on indexing.
+    if (decision.kind === "indexed" || decision.kind === "no-repo" || decision.kind === "migrating") {
       const shown = statusFooter(status, session.available);
       footer?.setStatic(shown.color, shown.text);
       return;
     }
 
     if (decision.kind === "transient") {
-      ctx.ui.notify("rbtr index temporarily unavailable (database busy); will retry.", "warning");
+      ctx.ui.notify(decision.message, "warning");
     }
 
     // empty or transient: index if enabled (the CLI auto-starts /
@@ -483,7 +582,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     if (decision.index) {
       void triggerIndex(ctx);
     } else if (decision.kind === "transient") {
-      footer?.setStatic("muted", "rbtr: index unavailable — retrying");
+      footer?.setStatic("muted", "rbtr: index unavailable");
     } else {
       const shown = statusFooter(status, session.available);
       footer?.setStatic(shown.color, shown.text);
@@ -491,6 +590,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   }
 
   pi.on("session_shutdown", async () => {
+    feedbackBaseline = undefined;
     generation++;
     if (healthTimer !== null) {
       clearInterval(healthTimer);
@@ -524,15 +624,30 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         const shown = statusFooter(status, true);
         footer?.setStatic(shown.color, shown.text);
         startSubscription(ctx);
-        // A daemon back without this repository, as after an index
-        // replaced on a schema change, indexes it as session start does.
+        // A daemon back without this repository, as after replacing an index
+        // too old to migrate, indexes it as session start does.
         const decision = decideStartupDecision(status, settings.autoIndex);
         if (decision.kind === "empty" && decision.index) void triggerIndex(ctx);
         break;
       }
       case "unchanged":
+        if (migrating) await afterMigration(ctx, isCurrent);
         break;
     }
+  }
+
+  /**
+   * Once the daemon's migration has ended, show the index and, with
+   * autoIndex on, index this repository if it has none.
+   */
+  async function afterMigration(ctx: ExtensionContext, isCurrent: () => boolean): Promise<void> {
+    const status = await queryIndexStatus(ctx.cwd);
+    if (!isCurrent() || (status?.kind === "status" && status.state === "migrating")) return;
+    migrating = false;
+    const shown = statusFooter(status, true);
+    footer?.setStatic(shown.color, shown.text);
+    const decision = decideStartupDecision(status, settings.autoIndex);
+    if (decision.kind === "empty" && decision.index) void triggerIndex(ctx);
   }
 
   /**
@@ -543,6 +658,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
    */
   function startSubscription(ctx: ExtensionContext): void {
     let buildStartedAt: number | null = null;
+    const subscribedIn = generation;
 
     const elapsedSuffix = (): string => {
       if (buildStartedAt === null) return "";
@@ -552,14 +668,18 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     try {
       session.subscribe((notification) => {
         if (!footer) return;
-        // One gc covers every repo the daemon watches, so its notifications name none.
-        if (notification.kind === "gc_started") {
-          footer.setSpinner("muted", (frame) => `rbtr: ${frame} collecting…`);
+        // A gc or a migration covers every repo the daemon watches, so its notifications name none.
+        if (notification.kind === "progress" && notificationRepo(notification) === null) {
+          const { current, total } = notification;
+          if (notification.work.kind === "migrate") migrating = true;
+          const doing = notification.work.kind === "migrate" ? "migrating index files" : "collecting";
+          footer.setSpinner("muted", (frame) =>
+            total > 0 ? `rbtr: ${frame} ${doing} ${current}/${total}…` : `rbtr: ${frame} ${doing}…`,
+          );
           return;
         }
-        if (notification.kind === "gc_progress") {
-          const { current, total } = notification;
-          footer.setSpinner("muted", (frame) => `rbtr: ${frame} collecting ${current}/${total}…`);
+        if (notification.kind === "migration_ended") {
+          void afterMigration(ctx, () => subscribedIn === generation);
           return;
         }
         if (notification.kind === "gc_ended") {
@@ -569,7 +689,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
           });
           return;
         }
-        if (notification.repo_path !== repoRoot) return;
+        if (notificationRepo(notification) !== repoRoot) return;
         switch (notification.kind) {
           case "progress": {
             const { phase, current, total } = notification;
@@ -619,12 +739,53 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   // pi's `rbtr` prompt section (ARCHITECTURE: "What the model reads first").
   pi.on("before_agent_start", async (event) => {
     const { sections } = event.systemPromptOptions;
-    if (cli === "missing") {
+    if (cli === "missing" || !inRepository) {
       delete sections.rbtr;
       return;
     }
     sections.rbtr =
       "This repository has an rbtr code index. Use the rbtr_* tools to find code by meaning, structure or name; use grep for exact strings.";
+  });
+
+  pi.on("agent_settled", async (_event, ctx) => {
+    feedbackBaseline = settings.captureOpinions && inRepository ? await workingTree(pi, ctx.cwd) : undefined;
+  });
+
+  pi.on("session_tree", () => {
+    feedbackBaseline = undefined;
+  });
+
+  // Judge the message and any edits made since the agent settled separately.
+  // Only a yes about the edits puts their diff in the same-turn hint.
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!settings.captureOpinions || event.messageType !== "user") return;
+    const reply = lastReply(ctx.sessionManager.getBranch());
+    if (reply === undefined) return;
+    const state = { message: event.prompt, last_reply: reply };
+    const messageDecision = decide(
+      ctx.modelRegistry,
+      settings.decider,
+      ctx.model,
+      FEEDBACK,
+      state,
+      reportDecider,
+      ctx.signal,
+    );
+    const diff = feedbackBaseline ? await workingTreeDiff(pi, ctx.cwd, feedbackBaseline, ctx.signal) : "";
+    const editDecision = diff
+      ? await decide(
+          ctx.modelRegistry,
+          settings.decider,
+          ctx.model,
+          EDIT_FEEDBACK,
+          { ...state, diff },
+          reportDecider,
+          ctx.signal,
+        )
+      : null;
+    const message = await messageDecision;
+    const content = editDecision?.yes ? editHint(diff) : message?.yes ? HINT : undefined;
+    if (content) return { message: { customType: HINT_TYPE, content, display: false } };
   });
 
   /**
@@ -649,7 +810,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         () => session.send({ kind: "watch", repo_path: ctx.cwd, refs: targetRefs }, signal),
         () => {
           if (!resolved) throw new Error("rbtr CLI not available");
-          return runRbtrJson<WatchSetResponse | WatchResponse>(pi, resolved, ["watch", ...targetRefs], {
+          return runRbtrJson(pi, resolved, ["watch", ...targetRefs], ["watch_set", "watch"], {
             signal,
             timeout: 600_000,
           });
@@ -686,7 +847,81 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       () => session.send({ kind: "unwatch", repo_path: ctx.cwd, refs }, signal),
       () => {
         if (!resolved) throw new Error("rbtr CLI not available");
-        return runRbtrJson<UnwatchResponse>(pi, resolved, ["unwatch", ...refs], { signal, timeout: 60_000 });
+        return runRbtrJson(pi, resolved, ["unwatch", ...refs], ["unwatch"], { signal, timeout: 60_000 });
+      },
+      signal,
+    );
+  }
+
+  /** An opinion to record: what it says, what it responded to, and what it replaces. */
+  type OpinionRecord = {
+    language: string;
+    statement: string;
+    example: string;
+    origin: Origin;
+    supersedes: string[];
+  };
+
+  // Recorded in the repository rbtr named for the session, or in none
+  // outside one; the CLI takes it from its working directory.
+  function recordOpinion(record: OpinionRecord, signal?: AbortSignal): Promise<OpinionRecordResponse> {
+    return withFallback<OpinionRecordResponse>(
+      () => session.send({ kind: "opinion_record", ...record, repo_path: repoRoot }, signal),
+      async () => {
+        if (!resolved) throw new Error("rbtr CLI not available");
+        // pi runs a command without stdin, so the CLI reads the example from a file.
+        const dir = await mkdtemp(join(tmpdir(), "rbtr-opinion-"));
+        try {
+          const example = join(dir, "example.diff");
+          await writeFile(example, record.example);
+          const args = [
+            "opinion",
+            "record",
+            "--language",
+            record.language,
+            "--statement",
+            record.statement,
+            "--example-file",
+            example,
+            "--origin",
+            record.origin,
+          ];
+          if (record.supersedes.length > 0) args.push("--supersedes", record.supersedes.join(","));
+          return await runRbtrJson(pi, resolved, args, ["opinion_record"], { signal, timeout: 60_000 });
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      },
+      signal,
+    );
+  }
+
+  function retractOpinions(ids: [string, ...string[]], signal?: AbortSignal): Promise<OpinionRetractResponse> {
+    return withFallback<OpinionRetractResponse>(
+      () => session.send({ kind: "opinion_retract", ids }, signal),
+      () => {
+        if (!resolved) throw new Error("rbtr CLI not available");
+        return runRbtrJson(pi, resolved, ["opinion", "retract", ...ids], ["opinion_retract"], {
+          signal,
+          timeout: 60_000,
+        });
+      },
+      signal,
+    );
+  }
+
+  function listOpinions(
+    states: [OpinionState, ...OpinionState[]],
+    language: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<OpinionListResponse> {
+    return withFallback<OpinionListResponse>(
+      () => session.send({ kind: "opinion_list", states, ...(language !== undefined ? { language } : {}) }, signal),
+      () => {
+        if (!resolved) throw new Error("rbtr CLI not available");
+        const args = ["opinion", "list", "--states", states.join(",")];
+        if (language !== undefined) args.push("--language", language);
+        return runRbtrJson(pi, resolved, args, ["opinion_list"], { signal, timeout: READ_CLI_TIMEOUT_MS });
       },
       signal,
     );
@@ -700,7 +935,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       () => session.send({ kind: "unwatch_stale", repo_path: ctx.cwd }, signal),
       () => {
         if (!resolved) throw new Error("rbtr CLI not available");
-        return runRbtrJson<UnwatchResponse>(pi, resolved, ["unwatch", "--stale"], { signal, timeout: 60_000 });
+        return runRbtrJson(pi, resolved, ["unwatch", "--stale"], ["unwatch"], { signal, timeout: 60_000 });
       },
       signal,
     );
@@ -719,7 +954,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         const args = ["gc"];
         if (opts.watchedOnly) args.push("--keep", "watched-only");
         if (opts.dryRun) args.push("--dry-run");
-        return runRbtrJson<GcResponse>(pi, resolved, args, { signal, timeout: 120_000 });
+        return runRbtrJson(pi, resolved, args, ["gc"], { signal, timeout: 120_000 });
       },
       signal,
     );
@@ -736,8 +971,8 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         return;
       }
       const status = await queryIndexStatus(ctx.cwd);
-      if (!status) {
-        ctx.ui.notify("Failed to get index status", "error");
+      if (status?.kind !== "status") {
+        ctx.ui.notify(status?.message ?? "Failed to get index status", "error");
         return;
       }
       const refs = status.indexed_refs ?? [];
@@ -785,6 +1020,12 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             currentValue: settings.autoIndex ? "on" : "off",
             values: ["on", "off"],
           },
+          {
+            id: "captureOpinions",
+            label: "Suggest opinions from feedback",
+            currentValue: settings.captureOpinions ? "on" : "off",
+            values: ["on", "off"],
+          },
         ];
 
         const container = new Container();
@@ -800,6 +1041,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
               `${theme.fg("muted", "Resolved:")} ${theme.fg("dim", desc)}`,
               `${theme.fg("muted", "CLI available:")} ${cli === "available" ? theme.fg("success", "yes") : theme.fg("error", cli === "missing" ? "no" : "checking…")}`,
               `${theme.fg("muted", "Transport:")} ${theme.fg(session.available ? "success" : "warning", daemonMode)}`,
+              `${theme.fg("muted", "Decider:")} ${settings.decider.kind} · ${settings.decider.model ?? "the session's model"}`,
               "",
             ];
           },
@@ -814,6 +1056,10 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             if (id === "autoIndex") {
               settings.autoIndex = newValue === "on";
               saveProjectSettings(ctx.cwd, { autoIndex: settings.autoIndex });
+            } else if (id === "captureOpinions") {
+              settings.captureOpinions = newValue === "on";
+              if (!settings.captureOpinions) feedbackBaseline = undefined;
+              saveProjectSettings(ctx.cwd, { captureOpinions: settings.captureOpinions });
             }
           },
           () => done(undefined),
@@ -845,7 +1091,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     namespace: NAMESPACE,
     annotations: READS,
     description:
-      "Find code by what it does or by name ('where are retries handled', 'the function that parses the config'): use it instead of grep when you don't know the exact text. It matches meaning: 'retry logic' also finds 'backoff' and 'reconnect'. Returns ranked functions, classes and methods with file, line and a preview of the source; a hit marked `clipped` has more lines, which rbtr_read_symbol returns. Pass `keywords` (synonyms) and, for a question in words, `variants` (rephrasings) to widen the match.",
+      "Find code by what it does or by name ('where are retries handled', 'the function that parses the config'): use it instead of grep when you don't know the exact text. It matches meaning: 'retry logic' also finds 'backoff' and 'reconnect'. Returns ranked functions, classes and methods with file, line and the first lines of the source; a hit ending in '… N more lines' is longer, and rbtr_read_symbol returns it whole. Pass `keywords` (synonyms) and, for a question in words, `variants` (rephrasings) to widen the match.",
     promptSnippet: "Find code by meaning or by name, when you don't know the exact text to grep for",
     promptGuidelines: [
       "Use rbtr_search instead of grep to find where something is handled or implemented; keep grep for exact strings such as error messages and config keys.",
@@ -890,6 +1136,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       }
       const query = {
         query: params.query,
+        preview_lines: SEARCH_PREVIEW_LINES,
         ...(params.limit !== undefined ? { limit: params.limit } : {}),
         ...(params.keywords !== undefined ? { keywords: params.keywords } : {}),
         ...(params.variants !== undefined ? { variants: params.variants } : {}),
@@ -911,11 +1158,11 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
                 ),
           () => {
             if (!resolved) throw new Error("rbtr CLI not available");
-            const args = ["search", params.query];
+            const args = ["search", params.query, "--preview-lines", String(SEARCH_PREVIEW_LINES)];
             if (params.ref !== undefined) args.push("--ref", params.ref);
             if (params.limit !== undefined) args.push("--limit", String(params.limit));
             if (params.scope !== undefined) args.push("--scope", params.scope);
-            return runRbtrJson<SearchResponse>(pi, resolved, args, { signal, timeout: READ_CLI_TIMEOUT_MS });
+            return runRbtrJson(pi, resolved, args, ["search"], { signal, timeout: READ_CLI_TIMEOUT_MS });
           },
           signal,
         );
@@ -981,7 +1228,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             const readArgs = ["read-symbol", params.symbol];
             if (params.ref !== undefined) readArgs.push("--ref", params.ref);
             for (const fp of params.file_paths ?? []) readArgs.push("--file-path", fp);
-            return runRbtrJson<ReadSymbolResponse>(pi, resolved, readArgs, { signal, timeout: READ_CLI_TIMEOUT_MS });
+            return runRbtrJson(pi, resolved, readArgs, ["read_symbol"], { signal, timeout: READ_CLI_TIMEOUT_MS });
           },
           signal,
         );
@@ -998,8 +1245,8 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     namespace: NAMESPACE,
     annotations: READS,
     description:
-      "Find what imports or documents a symbol, from the index's dependency graph: the files and symbols that depend on it. Use it instead of grepping for a name when you need to know what a change would affect. Returns edges (source, target, kind `imports` or `docs`), not text matches; grep finds occurrences inside strings and comments.",
-    promptSnippet: "Find what imports or documents a symbol, to see what a change would affect",
+      "Find what calls, extends, imports or documents a symbol, from the index's dependency graph: the code that depends on it. Use it instead of grepping for a name when you need to know what a change would affect. Returns edges (source, target, kind `calls`, `inherits`, `imports` or `documents`), not text matches; grep finds occurrences inside strings and comments. Calls are resolved by name: a call on a value (`obj.save()`) has no edge. A class-qualified name finds a member the class inherits. A reply lists at most 50 references, grouped by kind, and counts the rest.",
+    promptSnippet: "Find what calls, extends, imports or documents a symbol, to see what a change would affect",
     promptGuidelines: [
       "Use rbtr_find_refs instead of grep before changing a function or class, to find the code that depends on it.",
     ],
@@ -1046,7 +1293,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             const findArgs = ["find-refs", params.symbol];
             if (params.ref !== undefined) findArgs.push("--ref", params.ref);
             for (const fp of params.file_paths ?? []) findArgs.push("--file-path", fp);
-            return runRbtrJson<FindRefsResponse>(pi, resolved, findArgs, { signal, timeout: READ_CLI_TIMEOUT_MS });
+            return runRbtrJson(pi, resolved, findArgs, ["find_refs"], { signal, timeout: READ_CLI_TIMEOUT_MS });
           },
           signal,
         );
@@ -1106,7 +1353,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             if (!resolved) throw new Error("rbtr CLI not available");
             const changedArgs = ["changed-symbols", params.base, params.head];
             for (const fp of params.file_paths ?? []) changedArgs.push("--file-path", fp);
-            return runRbtrJson<ChangedSymbolsResponse>(pi, resolved, changedArgs, {
+            return runRbtrJson(pi, resolved, changedArgs, ["changed_symbols"], {
               signal,
               timeout: READ_CLI_TIMEOUT_MS,
             });
@@ -1153,6 +1400,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
                 kind: "list_symbols",
                 repo_path: ctx.cwd,
                 file_path: params.file,
+                kinds: { exclude: OUTLINE_EXCLUDES },
                 ...(params.ref !== undefined ? { ref: params.ref } : {}),
               },
               signal,
@@ -1160,9 +1408,13 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             ),
           () => {
             if (!resolved) throw new Error("rbtr CLI not available");
-            const listArgs = ["list-symbols", params.file];
+            const listArgs = [
+              "list-symbols",
+              params.file,
+              ...OUTLINE_EXCLUDES.flatMap((kind) => ["--exclude-kind", kind]),
+            ];
             if (params.ref !== undefined) listArgs.push("--ref", params.ref);
-            return runRbtrJson<ListSymbolsResponse>(pi, resolved, listArgs, {
+            return runRbtrJson(pi, resolved, listArgs, ["list_symbols"], {
               signal,
               timeout: READ_CLI_TIMEOUT_MS,
             });
@@ -1214,6 +1466,97 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         if (params.remove_stale) return toolResult(await removeStale(ctx, signal));
         if (params.remove) return toolResult(await unwatch(ctx, refs, signal));
         return toolResult(await watchRefs(ctx, refs, signal));
+      } catch (err) {
+        return mapDaemonError(err);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "rbtr_opinion",
+    label: "rbtr opinion",
+    namespace: NAMESPACE,
+    annotations: RECORDS,
+    description:
+      'Keep the user\'s opinions about code, across every repository: a statement in the user\'s words and an example diff whose `-` lines show code they objected to and whose `+` lines the code they prefer. `record` keeps one, replacing the live opinions named in `supersedes`; `retract` withdraws opinions by id; `list` shows them, the live ones by default. Record only what the user said holds beyond the task in hand ("I\'d rather", "never", "always", or a reason they gave), not a bug fix or a changed requirement. Keep the conditions they stated. Take the example from the real code, trimmed to the lines that carry the opinion, and rename nothing. Before recording, list the language\'s opinions: supersede one that says the same thing rather than adding another. Recording the same statement and example twice changes nothing.',
+    promptSnippet: "Record, supersede, retract and list the user's opinions about code",
+    promptGuidelines: [
+      "Use rbtr_opinion to record an opinion when the user states a preference about code that holds beyond the task in hand, or asks you to remember one; say in one line what you recorded.",
+      "Use rbtr_opinion with `retract`, or `record` with `supersedes`, when the user says a recorded opinion is wrong or has changed.",
+    ],
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("record"), Type.Literal("retract"), Type.Literal("list")], {
+        description: "`record` an opinion, `retract` opinions by id, or `list` them.",
+      }),
+      language: Type.Optional(
+        Type.String({
+          description: "record: the language the opinion is about (required). list: only this language's opinions.",
+        }),
+      ),
+      statement: Type.Optional(
+        Type.String({ description: "record: the opinion in the user's words, with the conditions they stated." }),
+      ),
+      example: Type.Optional(
+        Type.String({
+          description:
+            "record: a diff body; `-` lines show the code objected to, `+` lines the code preferred, lines starting with a space are context. At least one `-` line.",
+        }),
+      ),
+      origin: Type.Optional(
+        Type.Union([Type.Literal("feedback"), Type.Literal("review"), Type.Literal("stated")], {
+          description:
+            "record: what the opinion responded to: `feedback` on or a correction of your work, a `review` of code, or `stated` directly (default).",
+        }),
+      ),
+      supersedes: Type.Optional(
+        Type.Array(Type.String(), {
+          description: "record: ids of live opinions of the same language this one replaces.",
+        }),
+      ),
+      ids: Type.Optional(Type.Array(Type.String(), { description: "retract: ids of the opinions to withdraw." })),
+      states: Type.Optional(
+        Type.Array(Type.Union([Type.Literal("live"), Type.Literal("superseded"), Type.Literal("retracted")]), {
+          description: "list: the states to list (default: live).",
+        }),
+      ),
+    }),
+    prepareArguments: prepareStringLists("supersedes", "ids", "states"),
+    outputSchema: replySchema(
+      "OpinionRecordResponse",
+      "OpinionRetractResponse",
+      "OpinionListResponse",
+      "ErrorResponse",
+    ),
+    renderCall: (args, theme) => renderOpinionCall(args, theme),
+    renderResult: (result, options, theme) => renderOpinionResult(result, options, theme),
+
+    async execute(_toolCallId, params, signal) {
+      try {
+        switch (params.action) {
+          case "record": {
+            const { language, statement, example } = params;
+            if (language === undefined || statement === undefined || example === undefined) {
+              throw new Error(
+                "`record` needs `language`, `statement` and `example`. Example: {action: 'record', language: 'python', statement: 'Return early rather than nest.', example: '-    if user:\\n+    if not user:\\n'}",
+              );
+            }
+            const origin = params.origin ?? "stated";
+            const supersedes = params.supersedes ?? [];
+            return toolResult(await recordOpinion({ language, statement, example, origin, supersedes }, signal));
+          }
+          case "retract": {
+            const ids = params.ids ?? [];
+            if (ids.length === 0)
+              throw new Error("`retract` needs `ids`. Example: {action: 'retract', ids: ['a1e90b2efa2eff04']}");
+            return toolResult(await retractOpinions([ids[0], ...ids.slice(1)], signal));
+          }
+          case "list": {
+            const given = params.states ?? [];
+            const states: [OpinionState, ...OpinionState[]] =
+              given.length > 0 ? [given[0], ...given.slice(1)] : ["live"];
+            return toolResult(await listOpinions(states, params.language, signal));
+          }
+        }
       } catch (err) {
         return mapDaemonError(err);
       }
@@ -1275,7 +1618,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
           () => {
             if (!resolved) throw new Error("rbtr CLI not available");
             const args = scope === "all" ? ["status", "--scope", "all"] : ["status"];
-            return runRbtrJson<StatusResponse>(pi, resolved, args, { timeout: 5000 });
+            return runRbtrJson(pi, resolved, args, ["status"], { timeout: STATUS_CLI_TIMEOUT_MS });
           },
           signal,
         );

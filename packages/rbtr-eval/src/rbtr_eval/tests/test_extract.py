@@ -1,19 +1,19 @@
 """Behaviour tests for extract query generation.
 
-Docstring detection uses tree-sitter's `extract_doc_spans`
-on the chunk content. Tested through the observable output:
-which provenances are produced for each symbol.
+Docstring detection is `rbtr.languages.extract.docstrings` on the
+chunk content. Tested through the observable output: which
+provenances are produced for each symbol.
 """
 
 from __future__ import annotations
 
 import polars as pl
+import pytest
 from pytest_cases import parametrize_with_cases
 
 from rbtr.domain.models import SnapshotRef
 from rbtr.index.index import Index
-from rbtr_eval.extract import extract_queries, queries_for_symbol
-from rbtr_eval.shared_schemas import IDENTITY_COLUMNS
+from rbtr_eval.extract import extract_queries, symbol_queries
 
 
 @parametrize_with_cases(
@@ -25,19 +25,18 @@ def test_generates_expected_provenances(
     content: str, language: str, name: str, expected_provenances: set[str]
 ) -> None:
     """Symbol produces the expected set of provenances."""
-    queries = queries_for_symbol(
-        slug="test",
-        file_path="test.py",
-        scope="",
-        name=name,
-        symbol_kind="function",
-        line_start=1,
-        line_end=content.count("\n") + 1,
-        language=language,
-        content=content,
+    symbol = pl.DataFrame(
+        {
+            "id": ["c1"],
+            "scope": [""],
+            "name": [name],
+            "kind": ["function"],
+            "language": [language],
+            "content": [content],
+        }
     )
-    actual_provenances = {q["provenance"] for q in queries}
-    assert actual_provenances == expected_provenances
+    queries = symbol_queries(symbol, "test")
+    assert set(queries["provenance"]) == expected_provenances
 
 
 def test_extract_covers_measurable_kinds_and_excludes_import(
@@ -63,32 +62,57 @@ def test_extract_covers_measurable_kinds_and_excludes_import(
 
 
 def test_generated_queries_target_real_chunks(index: Index, mixed_kind_ref: SnapshotRef) -> None:
-    """Every query's target identity resolves to an indexed chunk.
-
-    Guarantees the generated queries are scoreable — including the
-    anonymous chunks (comment) matched by location, not name.
-    """
+    """Every query's target `id` is an indexed chunk, so every query is scoreable."""
     queries, _, _ = extract_queries(
         index,
         "test",
         mixed_kind_ref,
         min_per_language=1,
     )
-    chunk_ids = {
-        (c.file_path, c.scope, c.name, c.line_start, c.line_end, c.kind.value)
-        for c in index.chunks(at=mixed_kind_ref)
-    }
-    for row in queries.iter_rows(named=True):
-        assert tuple(row[c] for c in IDENTITY_COLUMNS) in chunk_ids
+    unresolved = queries.join(index.chunks(at=mixed_kind_ref), on="id", how="anti")
+    assert unresolved.is_empty(), unresolved
 
 
-def test_two_chunks_on_one_line_are_two_targets(index: Index, mixed_kind_ref: SnapshotRef) -> None:
-    """A shared location yields a query each, not one colliding key.
+def test_a_name_query_is_the_bare_name(index: Index, mixed_kind_ref: SnapshotRef) -> None:
+    """A scoped symbol's `name` query is its name alone, as agents search for a name."""
+    queries, _, _ = extract_queries(
+        index,
+        "test",
+        mixed_kind_ref,
+        min_per_language=1,
+    )
+
+    named = queries.filter(pl.col("provenance") == "name").join(
+        index.chunks(at=mixed_kind_ref).select("id", "scope").unique("id"), on="id"
+    )
+    assert (named["scope"] != "").any()
+    assert named["text"].to_list() == named["name"].to_list()
+
+
+@pytest.mark.parametrize(
+    ("file_path", "provenance", "expected"),
+    [
+        ("guide.md", "body", [("comment", ""), ("doc_section", "")]),
+        (
+            "widgets.js",
+            "name",
+            [("method", "write"), ("method", "write"), ("variable", "a"), ("variable", "b")],
+        ),
+    ],
+)
+def test_chunks_alike_in_every_shown_field_are_separate_targets(
+    index: Index,
+    mixed_kind_ref: SnapshotRef,
+    file_path: str,
+    provenance: str,
+    expected: list[tuple[str, str]],
+) -> None:
+    """Chunks a search hit shows alike are each their own target.
 
     A fenced bash line is both an anonymous `doc_section` (the command)
-    and an anonymous `comment` (its trailing comment), at one
-    `line_start`. Each is separately searchable, so each is its own
-    target and the span and kind are what tell them apart.
+    and an anonymous `comment` (its trailing comment); a minified line
+    holds two methods named `write`. Each is separately searchable, so
+    each is a target with its own `id`.
     """
     queries, _, _ = extract_queries(
         index,
@@ -97,9 +121,12 @@ def test_two_chunks_on_one_line_are_two_targets(index: Index, mixed_kind_ref: Sn
         min_per_language=1,
     )
 
-    fenced = queries.filter(
-        (pl.col("file_path") == "guide.md")
-        & (pl.col("line_start") == 4)
-        & (pl.col("provenance") == "body")
+    located = (
+        queries.filter(pl.col("provenance") == provenance)
+        .join(index.chunks(at=mixed_kind_ref).select("id", "file_path"), on="id")
+        .filter(pl.col("file_path") == file_path)
     )
-    assert set(fenced["symbol_kind"].cast(pl.String).to_list()) == {"comment", "doc_section"}
+    assert (
+        sorted(zip(located["symbol_kind"].cast(pl.String), located["name"], strict=True))
+        == expected
+    )

@@ -1,25 +1,24 @@
-"""Request handlers for the daemon server.
+"""Request handlers for the daemon server and the CLI.
 
-Each handler takes a typed request and returns the success
-response directly. Errors are signalled by raising `RbtrError`
-(or subclasses like `IndexNotBuiltError`).
+Each handler is a frozen dataclass: its fields are what it uses, its
+`resource` is what the daemon holds while it runs, and calling it with
+its request returns the success response. Errors are signalled by
+raising `RbtrError` (or subclasses like `IndexNotBuiltError`).
 
-The daemon's `_dispatch` wraps every handler call in
-`try/except Exception` and converts unhandled errors to
-`ErrorResponse` for the protocol. CLI callers let exceptions
-propagate to `main()`, which prints them.
-
-Every handler takes the index as `index` (an `Index`); the
-writing ones (`gc`, `forget`, `index`) open a session on it, which
-the daemon runs in a thread under its write lock.
+The daemon's `_respond` converts errors to `ErrorResponse` for the
+protocol. CLI callers let exceptions propagate to `main()`, which prints
+them.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, ClassVar
 
+import dataframely as dy
+import polars as pl
 import structlog
 
 from rbtr import get_version
@@ -29,12 +28,13 @@ from rbtr.daemon.dto import (
     RefOuts,
     ResolvedRef,
     SearchHitOut,
-    SymbolOut,
-    SymbolRefOut,
+    opinions,
+    symbol_refs,
+    symbols,
 )
 from rbtr.daemon.messages import (
     ActiveJob,
-    ChangedSymbol,
+    ChangedSymbols,
     ChangedSymbolsRequest,
     ChangedSymbolsResponse,
     DaemonConfigRequest,
@@ -51,6 +51,12 @@ from rbtr.daemon.messages import (
     IndexState,
     ListSymbolsRequest,
     ListSymbolsResponse,
+    OpinionListRequest,
+    OpinionListResponse,
+    OpinionRecordRequest,
+    OpinionRecordResponse,
+    OpinionRetractRequest,
+    OpinionRetractResponse,
     ReadSymbolRequest,
     ReadSymbolResponse,
     SearchAllRequest,
@@ -68,8 +74,12 @@ from rbtr.daemon.messages import (
     WatchRequest,
     WatchSetResponse,
 )
+from rbtr.daemon.rpc import RpcResource
 from rbtr.domain.models import (
-    Chunk,
+    BuildWork,
+    ChunkKind,
+    CollectWork,
+    EmbedWork,
     GcCounts,
     QueryKind,
     RefSource,
@@ -78,17 +88,18 @@ from rbtr.domain.models import (
     SnapshotRange,
     SnapshotRef,
 )
-from rbtr.errors import RbtrError
+from rbtr.domain.opinion import Opinion
+from rbtr.errors import ForgetRefusedError, RbtrError
 from rbtr.git import (
     HEAD_REF,
     names_for_commits,
     resolve_ref,
     untracked_file_count,
 )
+from rbtr.index.activity import Activity
 from rbtr.index.gc import run_gc, run_gc_all
-from rbtr.index.progress import RepoProgressCallback, _noop_repo_progress
 from rbtr.index.refs import ensure_indexed, latest_refs, resolve_read_ref
-from rbtr.index.results import changed_to_symbols, frame_to_chunks
+from rbtr.index.results import ChunkResultRow, SymbolRefRow, reply_imports
 from rbtr.index.search import search
 from rbtr.index.watch import forget_stale_repos, remove_stale_refs, unwatch_refs
 from rbtr.languages.manager import get_manager
@@ -101,49 +112,53 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 
-def handle_search(
-    request: SearchRequest,
-    index: Index,
-    *,
-    embedder: Embedder | None = None,
-    reranker: Reranker | None = None,
-) -> SearchResponse:
+@dataclass(frozen=True)
+class SearchHandler:
     """Search the repo at `request.repo_path` for `request.query`.
 
     Propagates `IndexNotBuiltError` from the store; the daemon's
-    `_dispatch` turns it into an "index is building" message when a
+    `_respond` turns it into an "index is building" message when a
     build is active.
     """
-    repo = index.repo(request.repo_path)
-    read = resolve_read_ref(index, repo, request.ref, require_indexed=True)
-    return _search(
-        request,
-        index,
-        [read.at],
-        resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
-        attribute_repos=False,
-        embedder=embedder,
-        reranker=reranker,
-    )
+
+    resource: ClassVar[RpcResource] = RpcResource.GPU
+    index: Index
+    embedder: Embedder | None = None
+    reranker: Reranker | None = None
+
+    def __call__(self, request: SearchRequest) -> SearchResponse:
+        repo = self.index.repo(request.repo_path)
+        read = resolve_read_ref(self.index, repo, request.ref, require_indexed=True)
+        return _search(
+            request,
+            self.index,
+            [read.at],
+            resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
+            attribute_repos=False,
+            embedder=self.embedder,
+            reranker=self.reranker,
+        )
 
 
-def handle_search_all(
-    request: SearchAllRequest,
-    index: Index,
-    *,
-    embedder: Embedder | None = None,
-    reranker: Reranker | None = None,
-) -> SearchResponse:
+@dataclass(frozen=True)
+class SearchAllHandler:
     """Search every indexed repo, attributing each result with its `repo_path`."""
-    return _search(
-        request,
-        index,
-        latest_refs(index),
-        resolved=None,
-        attribute_repos=True,
-        embedder=embedder,
-        reranker=reranker,
-    )
+
+    resource: ClassVar[RpcResource] = RpcResource.GPU
+    index: Index
+    embedder: Embedder | None = None
+    reranker: Reranker | None = None
+
+    def __call__(self, request: SearchAllRequest) -> SearchResponse:
+        return _search(
+            request,
+            self.index,
+            latest_refs(self.index),
+            resolved=None,
+            attribute_repos=True,
+            embedder=self.embedder,
+            reranker=self.reranker,
+        )
 
 
 def _search(
@@ -175,88 +190,142 @@ def _search(
     )
     query_kind = override or (results[0].query_kind if results else None)
     return SearchResponse(
-        results=[SearchHitOut.from_scored(r, explain=request.explain) for r in results],
+        results=[
+            SearchHitOut.from_scored(
+                r, explain=request.explain, preview_lines=request.preview_lines
+            )
+            for r in results
+        ],
         resolved=resolved,
         query_kind=query_kind if request.explain else None,
     )
 
 
-def _scope_chunks(chunks: list[Chunk], file_paths: list[str] | None) -> list[Chunk]:
-    """Filter chunks to *file_paths*; a no-op when it is empty or `None`."""
+def _scope_chunks(
+    frame: dy.DataFrame[ChunkResultRow], file_paths: list[str] | None
+) -> dy.DataFrame[ChunkResultRow]:
+    """*frame*'s rows at *file_paths*; all of them when it is empty or `None`."""
     if not file_paths:
-        return chunks
-    allowed = set(file_paths)
-    return [c for c in chunks if c.file_path in allowed]
-
-
-def handle_read_symbol(request: ReadSymbolRequest, index: Index) -> ReadSymbolResponse:
-    repo = index.repo(request.repo_path)
-    read = resolve_read_ref(index, repo, request.ref, require_indexed=True)
-    named = frame_to_chunks(index.name_matches(request.symbol, within=[read.at]))
-    scoped = _scope_chunks(named, request.file_paths)
-    return ReadSymbolResponse(
-        chunks=[SymbolOut.from_chunk(c) for c in scoped],
-        resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
-        file_paths=request.file_paths,
+        return frame
+    return frame.filter(pl.col("file_path").is_in(file_paths)).pipe(
+        ChunkResultRow.validate, cast=True
     )
 
 
-def handle_list_symbols(request: ListSymbolsRequest, index: Index) -> ListSymbolsResponse:
-    repo = index.repo(request.repo_path)
-    read = resolve_read_ref(index, repo, request.ref, require_indexed=True)
-    chunks = index.chunks(at=read.at, file_path=request.file_path)
-    return ListSymbolsResponse(
-        chunks=[SymbolRefOut.from_chunk(c) for c in chunks],
-        resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
-        file_path=request.file_path,
-    )
+@dataclass(frozen=True)
+class ReadSymbolHandler:
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+
+    def __call__(self, request: ReadSymbolRequest) -> ReadSymbolResponse:
+        repo = self.index.repo(request.repo_path)
+        read = resolve_read_ref(self.index, repo, request.ref, require_indexed=True)
+        named = self.index.name_matches(request.symbol, within=[read.at])
+        return ReadSymbolResponse(
+            chunks=symbols(_scope_chunks(named, request.file_paths)),
+            resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
+            file_paths=request.file_paths,
+        )
 
 
-def handle_find_refs(request: FindRefsRequest, index: Index) -> FindRefsResponse:
-    repo = index.repo(request.repo_path)
-    read = resolve_read_ref(index, repo, request.ref, require_indexed=True)
-    named = frame_to_chunks(index.name_matches(request.symbol, within=[read.at]))
-    chunks = _scope_chunks(named, request.file_paths)
-    frame = index.inbound_refs([chunk.id for chunk in chunks], at=read.at)
-    refs = RefOuts.validate_python(frame.to_dicts())
-    return FindRefsResponse(
-        refs=refs,
-        resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
-        file_paths=request.file_paths,
-    )
+@dataclass(frozen=True)
+class ListSymbolsHandler:
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+
+    def __call__(self, request: ListSymbolsRequest) -> ListSymbolsResponse:
+        repo = self.index.repo(request.repo_path)
+        read = resolve_read_ref(self.index, repo, request.ref, require_indexed=True)
+        frame = self.index.chunks(at=read.at, file_path=request.file_path)
+        kinds = request.kinds
+        if kinds is not None:
+            admitted = [kind for kind in ChunkKind if kinds.admits(kind)]
+            frame = frame.filter(pl.col("kind").is_in(admitted)).pipe(
+                ChunkResultRow.validate, cast=True
+            )
+        return ListSymbolsResponse(
+            chunks=symbol_refs(frame),
+            resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
+            file_path=request.file_path,
+        )
 
 
-def handle_changed_symbols(request: ChangedSymbolsRequest, index: Index) -> ChangedSymbolsResponse:
+@dataclass(frozen=True)
+class FindRefsHandler:
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+
+    def __call__(self, request: FindRefsRequest) -> FindRefsResponse:
+        repo = self.index.repo(request.repo_path)
+        read = resolve_read_ref(self.index, repo, request.ref, require_indexed=True)
+        named = self.index.name_matches(request.symbol, within=[read.at])
+        chunks = _scope_chunks(named, request.file_paths)
+        frame = self.index.inbound_refs(chunks["id"].to_list(), at=read.at)
+        refs = RefOuts.validate_python(frame.to_dicts())
+        return FindRefsResponse(
+            refs=refs,
+            resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
+            file_paths=request.file_paths,
+        )
+
+
+@dataclass(frozen=True)
+class ChangedSymbolsHandler:
     """Diff two indexed refs at the symbol level.
 
     Both refs must already be indexed; an unindexed side is an
     error rather than an empty diff (the symbol-level comparison
     reads chunks from both commits).
     """
-    repo = index.repo(request.repo_path)
-    base = resolve_ref(
-        request.repo_path, request.base, max_untracked_files=config.max_untracked_files
-    )
-    head = resolve_ref(
-        request.repo_path, request.head, max_untracked_files=config.max_untracked_files
-    )
-    ensure_indexed(index, repo.at(base), request.base)
-    ensure_indexed(index, repo.at(head), request.head)
-    frame = index.changed_symbols(
-        between=SnapshotRange(repo=repo, base_sha=base, head_sha=head),
-        file_paths=request.file_paths,
-    )
-    changes = [
-        ChangedSymbol(chunk=SymbolRefOut.from_chunk(chunk), change=change)
-        for chunk, change in changed_to_symbols(frame)
+
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+
+    def __call__(self, request: ChangedSymbolsRequest) -> ChangedSymbolsResponse:
+        repo = self.index.repo(request.repo_path)
+        base = resolve_ref(
+            request.repo_path, request.base, max_untracked_files=config.max_untracked_files
+        )
+        head = resolve_ref(
+            request.repo_path, request.head, max_untracked_files=config.max_untracked_files
+        )
+        ensure_indexed(self.index, repo.at(base), request.base)
+        ensure_indexed(self.index, repo.at(head), request.head)
+        frame = self.index.changed_symbols(
+            between=SnapshotRange(repo=repo, base_sha=base, head_sha=head),
+            file_paths=request.file_paths,
+        )
+        changes = ChangedSymbols.validate_python(
+            frame.with_columns(reply_imports())
+            .select(
+                pl.struct(SymbolRefRow.column_names()).alias("chunk"),
+                pl.col("change_kind").alias("change"),
+            )
+            .to_dicts()
+        )
+        return ChangedSymbolsResponse(
+            changes=changes, base_sha=base, head_sha=head, file_paths=request.file_paths
+        )
+
+
+def _active_jobs(activity: Activity, path: str | None) -> list[ActiveJob]:
+    """The work running for the repository at *path*, or every one at `None`, and work naming none.
+
+    Work on a snapshot names its repository; other work concerns every one.
+    """
+    return [
+        ActiveJob(
+            work=run.work,
+            phase=run.phase,
+            current=run.current,
+            total=run.total,
+            elapsed_seconds=run.elapsed_seconds,
+        )
+        for run in activity.running()
+        if path is None
+        or not isinstance(run.work, BuildWork | EmbedWork)
+        or run.work.repo_path == path
     ]
-    return ChangedSymbolsResponse(
-        changes=changes, base_sha=base, head_sha=head, file_paths=request.file_paths
-    )
-
-
-# The active build and embed of the repo at a path, or of any repo for `None`.
-type SnapshotStatusFn = Callable[[str | None], tuple[ActiveJob | None, ActiveJob | None]]
 
 
 def _indexed_refs(counted: Mapping[SnapshotRef, SnapshotCounts]) -> list[IndexedRef]:
@@ -308,56 +377,68 @@ def _watched_for_repo(index: Index, repo: Repo) -> list[WatchedRef]:
     return out
 
 
-def handle_status(
-    request: StatusRequest,
-    index: Index,
-    snapshot_status: SnapshotStatusFn | None = None,
-) -> StatusResponse:
-    """Report index status for the repo at `request.repo_path`."""
-    repo = index.find_repo(request.repo_path)
-    if repo is None:
-        return StatusResponse(
-            state=IndexState.REPO_NOT_INDEXED if index.repos() else IndexState.NO_INDEX,
-            repo_path=request.repo_path,
-            db_path=index.db_path,
-            db_size_bytes=index.disk_size_bytes(),
-            indexed_refs=[],
-            watched=[],
-            active_build=None,
-            active_embed=None,
+@dataclass(frozen=True)
+class StatusHandler:
+    """Report index status for the repo at `request.repo_path`.
+
+    While the index's files are migrated, nothing they hold is read.
+    """
+
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+    activity: Activity
+
+    def __call__(self, request: StatusRequest) -> StatusResponse:
+        repos: list[Repo] = []
+        counted: Mapping[SnapshotRef, SnapshotCounts] = {}
+        if self.index.migrating:
+            state = IndexState.MIGRATING
+        elif (repo := self.index.find_repo(request.repo_path)) is None:
+            state = IndexState.REPO_NOT_INDEXED if self.index.repos() else IndexState.NO_INDEX
+        else:
+            state = _read_state(self.index, repo)
+            repos = [repo]
+            counted = self.index.chunk_counts_by_snapshot(repo=repo)
+        return _status(
+            self.index,
+            state,
+            request.repo_path,
+            repos,
+            counted,
+            _active_jobs(self.activity, request.repo_path),
         )
-    return _status(
-        index,
-        _read_state(index, repo),
-        request.repo_path,
-        [repo],
-        index.chunk_counts_by_snapshot(repo=repo),
-        snapshot_status(request.repo_path) if snapshot_status is not None else (None, None),
-    )
 
 
-def handle_status_all(
-    _request: StatusAllRequest,
-    index: Index,
-    snapshot_status: SnapshotStatusFn | None = None,
-) -> StatusResponse:
-    """Report index status for every indexed repo."""
-    repos = index.repos()
-    counted = index.chunk_counts_by_snapshot()
-    if not repos:
-        state = IndexState.NO_INDEX
-    elif counted:
-        state = IndexState.INDEXED
-    else:
-        state = IndexState.REPO_NOT_INDEXED
-    return _status(
-        index,
-        state,
-        None,
-        repos,
-        counted,
-        snapshot_status(None) if snapshot_status is not None else (None, None),
-    )
+@dataclass(frozen=True)
+class StatusAllHandler:
+    """Report index status for every indexed repo.
+
+    While the index's files are migrated, nothing they hold is read.
+    """
+
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+    activity: Activity
+
+    def __call__(self, _request: StatusAllRequest) -> StatusResponse:
+        repos: list[Repo] = []
+        counted: Mapping[SnapshotRef, SnapshotCounts] = {}
+        if self.index.migrating:
+            state = IndexState.MIGRATING
+        elif not (repos := self.index.repos()):
+            state = IndexState.NO_INDEX
+        elif counted := self.index.chunk_counts_by_snapshot():
+            state = IndexState.INDEXED
+        else:
+            state = IndexState.REPO_NOT_INDEXED
+        return _status(
+            self.index,
+            state,
+            None,
+            repos,
+            counted,
+            _active_jobs(self.activity, None),
+        )
 
 
 def _read_state(index: Index, repo: Repo) -> IndexState:
@@ -377,7 +458,7 @@ def _status(
     repo_path: str | None,
     repos: list[Repo],
     counted: Mapping[SnapshotRef, SnapshotCounts],
-    active: tuple[ActiveJob | None, ActiveJob | None],
+    active: list[ActiveJob],
 ) -> StatusResponse:
     """The status of *repos*, given their *counted* snapshots and the *active* jobs."""
     return StatusResponse(
@@ -392,85 +473,101 @@ def _status(
             for repo in repos
             if (count := untracked_file_count(repo.repo_path)) > config.max_untracked_files
         },
-        active_build=active[0],
-        active_embed=active[1],
+        active=active,
     )
 
 
-def handle_daemon_config(_request: DaemonConfigRequest) -> DaemonConfigResponse:
+@dataclass(frozen=True)
+class DaemonConfigHandler:
     """Report the daemon's live config and the language plugins it loaded.
 
     Independent of any repo or index — answers from the daemon process's
     own `config` and `LanguageManager`. Each plugin joins its registration
     (for `extraction_serial`) with its distribution (for package/version).
     """
-    mgr = get_manager()
-    plugins: list[PluginInfo] = []
-    for language in sorted(mgr.all_language_ids()):
-        dist = mgr.distribution(language)
-        reg = mgr.get_registration(language)
-        if dist is None or reg is None:
-            continue
-        package, version = dist
-        plugins.append(
-            PluginInfo(
-                language=language,
-                package=package,
-                version=version,
-                extraction_serial=reg.extraction_serial,
+
+    resource: ClassVar[RpcResource] = RpcResource.READ
+
+    def __call__(self, _request: DaemonConfigRequest) -> DaemonConfigResponse:
+        mgr = get_manager()
+        plugins: list[PluginInfo] = []
+        for language in sorted(mgr.all_language_ids()):
+            dist = mgr.distribution(language)
+            reg = mgr.get_registration(language)
+            if dist is None or reg is None:
+                continue
+            package, version = dist
+            plugins.append(
+                PluginInfo(
+                    language=language,
+                    package=package,
+                    version=version,
+                    extraction_serial=reg.extraction_serial,
+                )
             )
+        return DaemonConfigResponse(
+            rbtr_version=get_version(),
+            config=config.model_dump(mode="json"),
+            plugins=plugins,
         )
-    return DaemonConfigResponse(
-        rbtr_version=get_version(),
-        config=config.model_dump(mode="json"),
-        plugins=plugins,
-    )
 
 
-def handle_gc(
-    request: GcRequest,
-    index: Index,
-    *,
-    allow_compact: bool = False,
-) -> GcResponse:
+@dataclass(frozen=True)
+class GcHandler:
     """Reclaim index storage in the repo at `request.repo_path`."""
-    t0 = time.monotonic()
-    size_before = index.disk_size_bytes()
-    # Compaction switches the repo's project to a rewritten file, which a
-    # write committing to the old file meanwhile would miss; only a caller
-    # that holds the writes passes `allow_compact=True`: the inline
-    # no-daemon path, and the daemon under `_write_sem`.
-    counts = run_gc(
-        index,
-        request.repo_path,
-        mode=request.mode,
-        refs=request.refs,
-        dry_run=request.dry_run,
-        compact=request.compact and allow_compact and not request.dry_run,
-    )
-    return _gc_response(request, index, counts, repos_collected=1, t0=t0, size_before=size_before)
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+    activity: Activity
+
+    def __call__(self, request: GcRequest) -> GcResponse:
+        with self.activity.track(CollectWork(), "collecting"):
+            t0 = time.monotonic()
+            size_before = self.index.disk_size_bytes()
+            # Compaction switches the repo's project to a rewritten file, which a
+            # write committing to the old file meanwhile would miss: the daemon
+            # runs this under the writer (`resource`), and the CLI runs it only
+            # with no daemon, alone with the index.
+            counts = run_gc(
+                self.index,
+                request.repo_path,
+                mode=request.mode,
+                refs=request.refs,
+                dry_run=request.dry_run,
+                compact=request.compact and not request.dry_run,
+            )
+            return _gc_response(
+                request, self.index, counts, repos_collected=1, t0=t0, size_before=size_before
+            )
 
 
-def handle_gc_all(
-    request: GcAllRequest,
-    index: Index,
-    *,
-    allow_compact: bool = False,
-    on_progress: RepoProgressCallback = _noop_repo_progress,
-) -> GcResponse:
+@dataclass(frozen=True)
+class GcAllHandler:
     """Reclaim index storage across every indexed repo, reporting each repo collected."""
-    t0 = time.monotonic()
-    size_before = index.disk_size_bytes()
-    counts, repos_collected = run_gc_all(
-        index,
-        mode=request.mode,
-        dry_run=request.dry_run,
-        compact=request.compact and allow_compact and not request.dry_run,  # as in `handle_gc`
-        on_progress=on_progress,
-    )
-    return _gc_response(
-        request, index, counts, repos_collected=repos_collected, t0=t0, size_before=size_before
-    )
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+    activity: Activity
+
+    def __call__(self, request: GcAllRequest) -> GcResponse:
+        with self.activity.track(CollectWork(), "collecting") as progress:
+            t0 = time.monotonic()
+            size_before = self.index.disk_size_bytes()
+            counts, repos_collected = run_gc_all(
+                self.index,
+                mode=request.mode,
+                dry_run=request.dry_run,
+                compact=request.compact and not request.dry_run,
+                on_progress=progress,
+            )
+            return _gc_response(
+                request,
+                self.index,
+                counts,
+                repos_collected=repos_collected,
+                t0=t0,
+                size_before=size_before,
+            )
 
 
 def _gc_response(
@@ -515,31 +612,51 @@ def _gc_response(
     )
 
 
-def handle_unwatch(request: UnwatchRequest, index: Index) -> UnwatchResponse:
+@dataclass(frozen=True)
+class UnwatchHandler:
     """Drop the refs the request names."""
-    removed = unwatch_refs(
-        index, repo_path=request.repo_path, refs=request.refs, dry_run=request.dry_run
-    )
-    log.info(
-        "watched_refs_removed",
-        repo=request.repo_path,
-        refs=request.refs,
-        dry_run=request.dry_run,
-    )
-    return UnwatchResponse(removed=removed, dry_run=request.dry_run)
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: UnwatchRequest) -> UnwatchResponse:
+        removed = unwatch_refs(
+            self.index, repo_path=request.repo_path, refs=request.refs, dry_run=request.dry_run
+        )
+        log.info(
+            "watched_refs_removed",
+            repo=request.repo_path,
+            refs=request.refs,
+            dry_run=request.dry_run,
+        )
+        return UnwatchResponse(removed=removed, dry_run=request.dry_run)
 
 
-def handle_unwatch_stale(request: UnwatchStaleRequest, index: Index) -> UnwatchResponse:
+@dataclass(frozen=True)
+class UnwatchStaleHandler:
     """Drop the refs git can no longer resolve in the repo at `request.repo_path`.
 
     Raises `RbtrError` if that repo was never indexed.
     """
-    return _unwatch_stale([index.repo(request.repo_path)], index, dry_run=request.dry_run)
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: UnwatchStaleRequest) -> UnwatchResponse:
+        return _unwatch_stale(
+            [self.index.repo(request.repo_path)], self.index, dry_run=request.dry_run
+        )
 
 
-def handle_unwatch_stale_all(request: UnwatchStaleAllRequest, index: Index) -> UnwatchResponse:
+@dataclass(frozen=True)
+class UnwatchStaleAllHandler:
     """Drop the refs git can no longer resolve in every indexed repo."""
-    return _unwatch_stale(index.repos(), index, dry_run=request.dry_run)
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: UnwatchStaleAllRequest) -> UnwatchResponse:
+        return _unwatch_stale(self.index.repos(), self.index, dry_run=request.dry_run)
 
 
 def _unwatch_stale(repos: list[Repo], index: Index, *, dry_run: bool) -> UnwatchResponse:
@@ -554,44 +671,112 @@ def _unwatch_stale(repos: list[Repo], index: Index, *, dry_run: bool) -> Unwatch
     return UnwatchResponse(removed=removed, dry_run=dry_run)
 
 
-def handle_forget_stale(request: ForgetStaleRequest, index: Index) -> ForgetResponse:
+@dataclass(frozen=True)
+class ForgetStaleHandler:
     """Forget the repos whose checkout is gone."""
-    gone = forget_stale_repos(index, dry_run=request.dry_run)
-    return ForgetResponse(forgotten=[repo.repo_path for repo in gone], dry_run=request.dry_run)
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: ForgetStaleRequest) -> ForgetResponse:
+        gone = forget_stale_repos(self.index, dry_run=request.dry_run)
+        return ForgetResponse(forgotten=[repo.repo_path for repo in gone], dry_run=request.dry_run)
 
 
-def handle_forget(request: ForgetRequest, index: Index) -> ForgetResponse:
+@dataclass(frozen=True)
+class ForgetHandler:
     """Forget one repo (metadata-only; GC reclaims the chunks).
 
     Only when its watch set is exactly `{HEAD}` — trim other refs
     first. `dry_run` reports without deleting.
     """
-    target = index.find_repo(request.repo_path)
-    if target is None:
-        return ForgetResponse(forgotten=[], dry_run=request.dry_run)
-    # Forget only when nothing beyond HEAD is watched (an empty watch set —
-    # e.g. an inline `--no-daemon` index — also qualifies).
-    if set(index.watched_refs(target)) - {HEAD_REF}:
-        msg = "refusing to forget a repo watching refs beyond HEAD; remove them first"
-        raise RbtrError(msg)
-    if not request.dry_run:
-        index.forget(target)
-    return ForgetResponse(forgotten=[request.repo_path], dry_run=request.dry_run)
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: ForgetRequest) -> ForgetResponse:
+        target = self.index.find_repo(request.repo_path)
+        if target is None:
+            return ForgetResponse(forgotten=[], dry_run=request.dry_run)
+        # Forget only when nothing beyond HEAD is watched (an empty watch set —
+        # e.g. an inline `--no-daemon` index — also qualifies).
+        if set(self.index.watched_refs(target)) - {HEAD_REF}:
+            msg = "refusing to forget a repo watching refs beyond HEAD; remove them first"
+            raise ForgetRefusedError(msg)
+        if not request.dry_run:
+            self.index.forget(target)
+        return ForgetResponse(forgotten=[request.repo_path], dry_run=request.dry_run)
 
 
-def handle_watch(
-    request: WatchRequest,
-    index: Index,
-) -> WatchSetResponse:
+@dataclass(frozen=True)
+class WatchHandler:
     """Record the request's refs in the repo's watch set, and return the set.
 
     The worker derives and runs the actual build from `watched_refs`
     on its next poll.  `HEAD` is always included, so a repo first seen
     here watches it as one seen at startup does.  Dropping refs is
-    `handle_unwatch`.
+    `UnwatchHandler`.
     """
-    repo = index.register(request.repo_path)
-    with index.session(repo) as ws:
-        ws.add_watched_refs([HEAD_REF, *request.refs])
-    log.info("watched_refs_added", repo=request.repo_path, refs=request.refs)
-    return WatchSetResponse(watched=_watched_for_repo(index, repo))
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: WatchRequest) -> WatchSetResponse:
+        repo = self.index.register(request.repo_path)
+        with self.index.session(repo) as ws:
+            ws.add_watched_refs([HEAD_REF, *request.refs])
+        log.info("watched_refs_added", repo=request.repo_path, refs=request.refs)
+        return WatchSetResponse(watched=_watched_for_repo(self.index, repo))
+
+
+@dataclass(frozen=True)
+class OpinionRecordHandler:
+    """Record the request's opinion, superseding the ones it names.
+
+    Raises `OpinionConflictError` when a supersede breaks a rule.
+    """
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: OpinionRecordRequest) -> OpinionRecordResponse:
+        opinion = Opinion(
+            language=request.language, statement=request.statement, example=request.example
+        )
+        recorded_id = self.index.record_opinion(
+            opinion,
+            origin=request.origin,
+            repo_path=request.repo_path,
+            supersedes=request.supersedes,
+        )
+        log.info("opinion_recorded", id=recorded_id, superseded=request.supersedes)
+        [recorded] = opinions(self.index.opinions_by_id([recorded_id]))
+        return OpinionRecordResponse(opinion=recorded, superseded=request.supersedes)
+
+
+@dataclass(frozen=True)
+class OpinionRetractHandler:
+    """Retract the opinions the request names.
+
+    Raises `OpinionConflictError` when one does not exist.
+    """
+
+    resource: ClassVar[RpcResource] = RpcResource.WRITE
+    index: Index
+
+    def __call__(self, request: OpinionRetractRequest) -> OpinionRetractResponse:
+        self.index.retract_opinions(request.ids)
+        log.info("opinions_retracted", ids=request.ids)
+        return OpinionRetractResponse(retracted=request.ids)
+
+
+@dataclass(frozen=True)
+class OpinionListHandler:
+    """List the opinions in the request's states and language, oldest first."""
+
+    resource: ClassVar[RpcResource] = RpcResource.READ
+    index: Index
+
+    def __call__(self, request: OpinionListRequest) -> OpinionListResponse:
+        frame = self.index.opinions(states=request.states, language=request.language)
+        return OpinionListResponse(opinions=opinions(frame))

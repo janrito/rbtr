@@ -30,6 +30,16 @@ awkward".
 - Configuration lives in a central, transparent location.
   No hidden state scattered across the codebase.
 - Styling is defined centrally. No ad-hoc formatting.
+- **rbtr is independent of any agent platform.** Its
+  requests, replies and stored data name nothing of pi or
+  any other harness. A platform's plugin (pi-rbtr, and
+  later others, such as one for Claude Code) adapts that
+  platform to rbtr; what only one platform can supply, such
+  as its session ids, stays in its plugin.
+- **Language plugins never touch polars or dataframely**, in
+  their code or their tests. A plugin speaks core's domain
+  types and registration helpers; frames, row schemas and
+  rules are core's own. See the **`rbtr-languages`** skill.
 
 ## Style
 
@@ -66,6 +76,14 @@ awkward".
   Only suppress when the type system genuinely cannot express
   the situation. Every suppression must include the error code
   and a reason: `# type: ignore[code]  # why`.
+
+### Names
+
+- **A plain word that is both a noun and a verb is the noun.**
+  For the verb, use a conjugated form: `import` is an import,
+  `imported` the verb; `reference` is a reference, `referenced`
+  the verb. This holds for every name: functions, variables,
+  columns, types and prose.
 
 ### Design
 
@@ -130,6 +148,17 @@ Boundary rules:
   the figure, if it was measured), and what would justify
   revisiting. "We used to do X" is history; "X does not
   work here, because…" is rationale.
+- **A figure has two places, and no others.** A
+  measurement the project keeps alongside its code, which
+  reruns it (the eval packages). Or the argument against an
+  approach that was dismissed, stated as the comparison
+  that dismissed it: what was measured, on what, and how
+  each approach fared ("on home-assistant's calls, polars
+  and recursive SQL gave the same edges, in 0.22 s against
+  4–6 s"). A figure about the current system ("resolution
+  takes 0.05 s", "3 of 2,413 imports differ") is neither:
+  it stops holding after the next change, and commits the
+  docs to re-measuring it.
 - **State what a thing does, not what it is not.**
   Negative definitions ("no shell commands, no file
   paths, no…") and vague honorifics ("the full gate",
@@ -160,12 +189,13 @@ Language-plugin conventions (queries, chunkers, captures,
 
 ## Git
 
-- **Never rewrite history.** No `git commit --amend`,
-  no `git rebase`, no `git push --force`. Every commit
-  is final. If a commit is wrong, fix it in a new commit.
 - **Commit messages are short.** One summary sentence;
   optional body of ≤ 5 sentences. Describe _what_ changed
   and _why_. Never reference TODO files or plan content.
+- **Check a rebase only at its breakpoints.** Never run
+  `just ci` on each rebased commit. Run it once where it
+  means something: the tip of each rebased branch and the
+  final head.
 
 ## Dependencies & tooling
 

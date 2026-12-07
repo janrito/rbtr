@@ -20,6 +20,7 @@ import type {
   ActiveJob,
   ChangedSymbol,
   ChangedSymbolsResponse,
+  ErrorResponse,
   FindRefsResponse,
   IndexedRef,
   ListSymbolsResponse,
@@ -431,6 +432,47 @@ export function renderIndexResult(result: ToolResult, options: { isPartial: bool
   return new Text(theme.fg("dim", getContentText(result)), 0, 0);
 }
 
+export function renderOpinionCall(args: Record<string, unknown>, theme: Theme): Text {
+  const action = typeof args.action === "string" ? args.action : "";
+  const subject =
+    action === "record" && typeof args.statement === "string"
+      ? args.statement
+      : action === "retract"
+        ? decodeStringList(args.ids).join(", ")
+        : typeof args.language === "string"
+          ? args.language
+          : "";
+  return new Text(theme.fg("toolTitle", theme.bold(`rbtr_opinion ${action} `)) + theme.fg("accent", subject), 0, 0);
+}
+
+/** One line saying what was recorded, retracted or listed: the user's announcement. */
+export function renderOpinionResult(result: ToolResult, options: { isPartial: boolean }, theme: Theme): Text {
+  if (options.isPartial) return new Text(theme.fg("muted", "Recording…"), 0, 0);
+
+  const response = responseOf(result);
+  switch (response?.kind) {
+    case "opinion_record": {
+      const superseded = response.superseded ?? [];
+      const replaced = superseded.length > 0 ? `, replacing ${superseded.join(", ")}` : "";
+      return new Text(
+        theme.fg("success", `✓ opinion recorded: ${response.opinion.statement}`) + theme.fg("dim", replaced),
+        0,
+        0,
+      );
+    }
+    case "opinion_retract":
+      return new Text(theme.fg("success", `✓ opinions retracted: ${response.retracted.join(", ")}`), 0, 0);
+    case "opinion_list": {
+      const lines = [`${response.opinions.length} opinions`];
+      for (const opinion of response.opinions) {
+        lines.push(theme.fg("muted", `  ${opinion.id}  ${opinion.language}  ${opinion.state}  ${opinion.statement}`));
+      }
+      return new Text(lines.join("\n"), 0, 0);
+    }
+  }
+  return new Text(theme.fg("dim", getContentText(result)), 0, 0);
+}
+
 export function renderStatusCall(_args: Record<string, unknown>, theme: Theme): Text {
   return new Text(theme.fg("toolTitle", theme.bold("rbtr_status")), 0, 0);
 }
@@ -446,6 +488,10 @@ export function renderStatusResult(result: ToolResult, options: { isPartial: boo
   const crossRepo = new Set(indexed.map((ref) => ref.repo_path)).size > 1;
   if (response?.state === undefined || response.state === "no_index") {
     lines.push(theme.fg("error", "✗ the index does not exist"));
+  } else if (response.state === "migrating") {
+    lines.push(
+      theme.fg("warning", `! migrating the index's files; reads wait until it ends${formatSizeSuffix(response)}`),
+    );
   } else if (response.state === "repo_not_indexed") {
     const subject = response.repo_path == null ? "no repo is" : "this repo is not";
     lines.push(theme.fg("error", `✗ ${subject} indexed${formatSizeSuffix(response)}`));
@@ -492,10 +538,9 @@ export function renderStatusResult(result: ToolResult, options: { isPartial: boo
     );
   }
 
-  const job = response?.active_build;
-  if (job) lines.push(theme.fg("muted", `⟳ ${formatActiveBuild(job)}`));
-  const ej = response?.active_embed;
-  if (ej) lines.push(theme.fg("muted", `\u21BB ${formatActiveEmbed(ej)}`));
+  for (const job of response?.active ?? []) {
+    lines.push(theme.fg("muted", formatActiveJob(job)));
+  }
 
   return new Text(lines.join("\n"), 0, 0);
 }
@@ -506,15 +551,19 @@ export function formatJobCounts(job: ActiveJob): string {
   return `${job.current}/${job.total}${pct}`;
 }
 
-/** Render the running build as one line: ref, phase, progress, elapsed. */
-function formatActiveBuild(job: ActiveJob): string {
-  const progress = `${job.phase} ${formatJobCounts(job)}`;
-  return `Building: ${shortSha(job.ref)} — ${progress} — ${formatElapsed(job.elapsed_seconds)}`;
-}
-
-/** Render the running embed pass as one line: ref, progress, elapsed. */
-function formatActiveEmbed(job: ActiveJob): string {
-  return `Embedding: ${shortSha(job.ref)} — ${formatJobCounts(job)} — ${formatElapsed(job.elapsed_seconds)}`;
+/** Render one piece of running work as one line: what, progress, elapsed. */
+function formatActiveJob(job: ActiveJob): string {
+  const elapsed = formatElapsed(job.elapsed_seconds);
+  switch (job.work.kind) {
+    case "build":
+      return `⟳ Building: ${shortSha(job.work.ref)} — ${job.phase} ${formatJobCounts(job)} — ${elapsed}`;
+    case "embed":
+      return `\u21BB Embedding: ${shortSha(job.work.ref)} — ${formatJobCounts(job)} — ${elapsed}`;
+    case "collect":
+      return `⟳ Collecting: ${formatJobCounts(job)} — ${elapsed}`;
+    case "migrate":
+      return `⟳ Migrating index files: ${formatJobCounts(job)} — ${elapsed}`;
+  }
 }
 
 /** Format a duration for humans: `45s`, `1m05s`. */
@@ -565,17 +614,25 @@ export function footerLabel(counts: EmbedCounts, daemon: boolean): string {
 
 /**
  * The footer for *status*, what the index holds for the session's
- * repository; *daemon* says whether a daemon answered. An indexed repo
- * shows its symbols whether or not the daemon runs.
+ * repository, or rbtr's error reading it; *daemon* says whether a daemon
+ * answered. An indexed repo shows its symbols whether or not the daemon
+ * runs.
  */
 export function statusFooter(
-  status: StatusResponse | null,
+  status: StatusResponse | ErrorResponse | null,
   daemon: boolean,
 ): { color: "success" | "warning" | "muted"; text: string } {
+  if (status?.kind === "error") {
+    return status.code === "repo_not_found"
+      ? { color: "muted", text: "rbtr: not a git repository" }
+      : statusFooter(null, daemon);
+  }
   const top = status?.indexed_refs?.[0];
   if (top && (status?.state === "indexed" || !daemon)) return { color: "success", text: footerLabel(top, daemon) };
   if (!daemon) return { color: "muted", text: "rbtr: not running" };
   switch (status?.state) {
+    case "migrating":
+      return { color: "muted", text: "rbtr: migrating index files…" };
     case "ref_not_indexed":
       return { color: "warning", text: "rbtr: ref not indexed" };
     case "repo_not_indexed":

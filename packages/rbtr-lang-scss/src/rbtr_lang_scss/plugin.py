@@ -15,7 +15,7 @@ Extracted chunks::
     %card { ... }                → class "%card"
     .btn { ... }                 → class ".btn"
     @keyframes slide { ... }     → class "slide"
-    @use "config";               → import, metadata {module: "config"}
+    @use "config";               → import, imports [{module: "config"}]
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from __future__ import annotations
 from rbtr.languages.registration import (
     LanguageRegistration,
     QueryExtraction,
-    build_quoted_import,
     load_query,
 )
 from rbtr_lang_css.plugin import css_nesting_scope
@@ -36,8 +35,7 @@ scss = LanguageRegistration(
         query=load_query(__package__, "scss"),
     ),
     import_targets=frozenset({"css", "scss", "less"}),
-    extraction_serial=3,
+    extraction_serial=5,
 )
 
 scss.scope_extractor(css_nesting_scope)
-scss.import_extractor(build_quoted_import)

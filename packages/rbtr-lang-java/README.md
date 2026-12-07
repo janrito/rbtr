@@ -25,12 +25,22 @@ public class Formatter {           // class "Formatter"
   Formatter(int w) { … }           //   method "Formatter", scope "Formatter"
   String format(String s) { … }    //   method "format", scope "Formatter"
 }
-import java.util.List;             // import, metadata {module: java.util.List}
+import java.util.List;             // import, imports [{module: java.util.List, names: List}]
 ```
 
 ## Embedded / injected chunks
 
 None. Java does not embed other languages.
+
+## Limitations
+
+rbtr resolves calls by the names they are written with, without types
+or control flow. These are what that gets wrong in this language; each
+is a strict expected failure, so fixing one fails its test.
+
+- A call on a call's result (`Store.create().load()`) reaches nothing: a method's
+  written return type is not recorded. Pinned by
+  `test_a_factorys_return_reaches_the_method`.
 
 ## Grammar & dependencies
 

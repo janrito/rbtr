@@ -21,6 +21,7 @@ from rbtr.daemon.messages import (
     EmbedEndedNotification,
     ErrorCode,
     ErrorResponse,
+    ExcludeKinds,
     FindRefsRequest,
     FindRefsResponse,
     ForgetRequest,
@@ -28,11 +29,15 @@ from rbtr.daemon.messages import (
     GcAllRequest,
     GcRequest,
     GcResponse,
+    IncludeKinds,
     IndexErrorNotification,
     ListSymbolsRequest,
     ListSymbolsResponse,
     Notification,
     OkResponse,
+    OpinionListRequest,
+    OpinionRecordRequest,
+    OpinionRetractRequest,
     ProgressNotification,
     ReadSymbolRequest,
     ReadSymbolResponse,
@@ -56,7 +61,8 @@ from rbtr.daemon.messages import (
     request_adapter,
     response_adapter,
 )
-from rbtr.domain.models import GcMode
+from rbtr.domain.models import ChunkKind, GcMode
+from rbtr.domain.opinion import OpinionState, Origin
 from rbtr.index.progress import EmbedOutcome
 
 
@@ -223,6 +229,26 @@ def case_list_symbols() -> MessageScenario:
         adapter=request_adapter,
         expected_type=ListSymbolsRequest,
         checks={"file_path": "src/app.py"},
+    )
+
+
+@case(tags=["request"])
+def case_list_symbols_including_kinds() -> MessageScenario:
+    return MessageScenario(
+        raw=b'{"kind":"list_symbols","repo_path":"/r","file_path":"a.py","kinds":{"include":["class","method"]}}',
+        adapter=request_adapter,
+        expected_type=ListSymbolsRequest,
+        checks={"kinds": IncludeKinds(include=[ChunkKind.CLASS, ChunkKind.METHOD])},
+    )
+
+
+@case(tags=["request"])
+def case_list_symbols_excluding_kinds() -> MessageScenario:
+    return MessageScenario(
+        raw=b'{"kind":"list_symbols","repo_path":"/r","file_path":"a.py","kinds":{"exclude":["import"]}}',
+        adapter=request_adapter,
+        expected_type=ListSymbolsRequest,
+        checks={"kinds": ExcludeKinds(exclude=[ChunkKind.IMPORT])},
     )
 
 
@@ -512,7 +538,7 @@ def case_forget_response() -> MessageScenario:
 @case(tags=["notification"])
 def case_progress() -> MessageScenario:
     return MessageScenario(
-        raw=b'{"kind":"progress","repo_path":"/r","phase":"parsing","current":5,"total":10}',
+        raw=b'{"kind":"progress","work":{"kind":"build","repo_path":"/r","ref":"abc"},"phase":"parsing","current":5,"total":10}',
         adapter=notification_adapter,
         expected_type=ProgressNotification,
         checks={"phase": "parsing", "current": 5, "total": 10},
@@ -559,4 +585,44 @@ def case_index_error() -> MessageScenario:
         adapter=notification_adapter,
         expected_type=IndexErrorNotification,
         checks={"message": "parse failed"},
+    )
+
+
+@case(tags=["request"])
+def case_opinion_record_defaults() -> MessageScenario:
+    """An opinion recorded with no origin was stated directly, in no repo, and supersedes nothing."""
+    return MessageScenario(
+        raw=(
+            b'{"kind":"opinion_record","language":"python",\
+"statement":"  Return early.  ","example":"-    if user:\\n+    if not user:\\n"}'
+        ),
+        adapter=request_adapter,
+        expected_type=OpinionRecordRequest,
+        checks={
+            "statement": "Return early.",
+            "origin": Origin.STATED,
+            "repo_path": None,
+            "supersedes": [],
+        },
+    )
+
+
+@case(tags=["request"])
+def case_opinion_retract() -> MessageScenario:
+    return MessageScenario(
+        raw=b'{"kind":"opinion_retract","ids":["a1b2c3d4e5f60718"]}',
+        adapter=request_adapter,
+        expected_type=OpinionRetractRequest,
+        checks={"ids": ["a1b2c3d4e5f60718"]},
+    )
+
+
+@case(tags=["request"])
+def case_opinion_list_defaults() -> MessageScenario:
+    """A listing with no states lists the live opinions of every language."""
+    return MessageScenario(
+        raw=b'{"kind":"opinion_list"}',
+        adapter=request_adapter,
+        expected_type=OpinionListRequest,
+        checks={"states": [OpinionState.LIVE], "language": None},
     )

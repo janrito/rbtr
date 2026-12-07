@@ -2,17 +2,17 @@
 
 | metric     | value            |
 | ---------- | ---------------- |
-| chunks     | 161,928          |
-| embedded   | 161,928 (100.0%) |
-| truncated  | 1,350            |
-| index size | 1.3 GB           |
+| chunks     | 173,470          |
+| embedded   | 173,470 (100.0%) |
+| truncated  | 1,444            |
+| index size | 940.8 MiB        |
 
 ## Repos
 
 | repo               | chunks | embedded |
 | ------------------ | ------ | -------- |
-| anthropics__skills | 4824   | 4824     |
-| astral-sh__uv      | 34703  | 34703    |
-| badlogic__pi-mono  | 27991  | 27991    |
-| django__django     | 87350  | 87350    |
-| rbtr__rbtr         | 7071   | 7071     |
+| anthropics__skills | 5418   | 5418     |
+| astral-sh__uv      | 35794  | 35794    |
+| badlogic__pi-mono  | 30143  | 30143    |
+| django__django     | 94864  | 94864    |
+| rbtr__rbtr         | 7251   | 7251     |

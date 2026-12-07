@@ -8,9 +8,10 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expect, inject } from "vitest";
 
-import { send } from "../extensions/rbtr/daemon-client.js";
+import { type HandledRequest, send } from "../extensions/rbtr/daemon-client.js";
 import { DaemonSession } from "../extensions/rbtr/daemon-session.js";
-import type { Notification, Request } from "../extensions/rbtr/generated/protocol.js";
+import type { Notification, Response } from "../extensions/rbtr/generated/protocol.js";
+import { startFakeDaemon } from "./helpers/fake-daemon.js";
 import { test, until } from "./session.fixtures.js";
 
 // Every test here needs a daemon started for it, and most freeze it.
@@ -45,7 +46,7 @@ test("a late reply is waited for, and the daemon is asked once", async ({
 });
 
 test("simultaneous requests receive their own response from the real daemon", async ({ repo, runningDaemon }) => {
-  const requests: Request[] = [
+  const requests: HandledRequest[] = [
     { kind: "status", repo_path: repo },
     { kind: "read_symbol", repo_path: repo, symbol: inject("corpus").subject.name },
     { kind: "daemon_config" },
@@ -120,4 +121,16 @@ test("a second subscription to the daemon adds no second handler", async ({ rbtr
     session.stopSubscribing();
     session.stopSubscribing();
   }
+});
+
+// Replies the protocol does not allow for a status request, as a daemon of
+// another version or with a bug could send them.
+test.for([
+  { what: "a reply of another kind", reply: { kind: "ok" } },
+  { what: "a status reply without its state", reply: { kind: "status" } },
+])("a status request refuses $what", async ({ reply }) => {
+  await using daemon = await startFakeDaemon({ reply: reply as Response });
+  await expect(send({ kind: "status", repo_path: "/repo" }, { rpcEndpoint: daemon.endpoint })).rejects.toThrow(
+    "not a status reply",
+  );
 });

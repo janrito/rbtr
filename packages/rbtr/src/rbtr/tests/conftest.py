@@ -18,9 +18,10 @@ from pytest_mock import MockerFixture
 
 from rbtr.config import config
 from rbtr.git import normalise_repo_path
+from rbtr.index.activity import Activity, ActivityEvent, EmbeddingEnded
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
-from rbtr.index.indexer import EmbeddingEnded, Indexer, IndexerOutput
+from rbtr.index.indexer import Indexer
 
 
 class StubModel:
@@ -28,11 +29,24 @@ class StubModel:
 
     Satisfies the `llama_cpp.Llama` interface the `Reranker` uses
     and the concurrency-detection subclass in
-    `test_embed_search_contention`.  Returns `[0.1] * EMBED_DIM` for
-    every embedding call.
+    `test_embed_search_contention`.
+
+    *vectors* maps a chunk name to the vector its embedding text gets;
+    the name is the text's first line, as `embedding_text` writes it.
+    Any other text gets a constant vector as long as the table's
+    vectors (`EMBED_DIM` long when the table is empty), so one batch
+    never mixes lengths.
     """
 
     EMBED_DIM = 8
+
+    def __init__(self, vectors: dict[str, list[float]] | None = None) -> None:
+        self._vectors = vectors or {}
+        dim = len(next(iter(self._vectors.values()))) if self._vectors else self.EMBED_DIM
+        self._constant = [0.1] * dim
+
+    def _vector(self, text: str) -> list[float]:
+        return self._vectors.get(text.split("\n", 1)[0], self._constant)
 
     def n_ctx(self) -> int:
         return 2048
@@ -48,8 +62,8 @@ class StubModel:
         truncate: bool = False,
     ) -> list[float] | list[list[float]]:
         if isinstance(text, list):
-            return [[0.1] * self.EMBED_DIM for _ in text]
-        return [0.1] * self.EMBED_DIM
+            return [self._vector(t) for t in text]
+        return self._vector(text)
 
     def close(self) -> None:
         pass
@@ -106,7 +120,8 @@ def make_commit(
     Pure projection over caller-supplied arguments.
     """
     tree_oid = build_tree(repo, files)
-    sig = pygit2.Signature(author, "test@test.com")
+    # A fixed time, so a commit's sha follows from its content alone.
+    sig = pygit2.Signature(author, "test@test.com", 1_700_000_000, 0)
     return repo.create_commit(ref, sig, sig, message, tree_oid, parents or [])
 
 
@@ -264,6 +279,25 @@ def repo_path(git_repo: pygit2.Repository) -> str:
     return normalise_repo_path(git_repo.workdir)
 
 
+@pytest.fixture(scope="module")
+def module_index() -> Generator[Index]:
+    """In-memory writable Index shared by one module's tests.
+
+    For snapshots every test in a module only reads: built once, not
+    once per test.  A test that writes uses `index`.
+    """
+    s = Index(writable=True)
+    yield s
+    s.close()
+
+
+@pytest.fixture(scope="module")
+def module_repo(tmp_path_factory: pytest.TempPathFactory) -> pygit2.Repository:
+    """Empty git repo shared by one module's tests, for `module_index` builds."""
+    path = tmp_path_factory.mktemp("module-repo")
+    return pygit2.init_repository(str(path), bare=False, initial_head="main")
+
+
 @pytest.fixture(autouse=True)
 def _test_dirs() -> None:
     """Validate and create the dirs set by ``[tool.pytest_env]``, and check
@@ -313,7 +347,27 @@ def _configure_structlog(log_output: structlog.testing.LogCapture) -> Generator[
 
 
 @pytest.fixture
-def stub_embedding_model(mocker: MockerFixture) -> None:
+def chains(tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> Path:
+    """An empty root of migration chains, standing in for the ones rbtr ships.
+
+    A test writes a kind's migrations under `<root>/<kind>/`.
+    """
+    root = tmp_path_factory.mktemp("migrations")
+    mocker.patch("rbtr.index.migrations._CHAINS", root)
+    return root
+
+
+@pytest.fixture
+def stub_vectors() -> dict[str, list[float]]:
+    """The vectors `stub_embedding_model` gives chosen chunks, by name.
+
+    Empty here; a module whose tests need chosen vectors overrides it.
+    """
+    return {}
+
+
+@pytest.fixture
+def stub_embedding_model(mocker: MockerFixture, stub_vectors: dict[str, list[float]]) -> None:
     """Opt-in: replace the embedding model loader with the deterministic stub.
 
     By default tests load the real (tiny, env-configured) embedding
@@ -321,40 +375,86 @@ def stub_embedding_model(mocker: MockerFixture) -> None:
     for tests that drive the model from multiple threads — the native
     `llama_cpp` model aborts under concurrent access (it is not
     thread-safe the way this pure-Python stub is), and such tests are
-    exercising concurrency, not embedding quality.
+    exercising concurrency, not embedding quality — and for tests that
+    need chosen vectors (`stub_vectors`).
     """
-    mocker.patch("rbtr.index.embeddings._load_model", return_value=StubModel())
+    mocker.patch("rbtr.index.embeddings._load_model", return_value=StubModel(stub_vectors))
 
 
 @pytest.fixture
-def indexer_outputs() -> list[IndexerOutput]:
+def stubbed_embedder(stub_embedding_model: None) -> Generator[Embedder]:
+    """An `Embedder` over `StubModel`: `stub_vectors`' chunks get their chosen vectors."""
+    instance = Embedder()
+    try:
+        yield instance
+    finally:
+        instance.close()
+
+
+@pytest.fixture
+def indexer_outputs() -> list[ActivityEvent]:
     return []
+
+
+@pytest.fixture
+def indexer_stop() -> threading.Event:
+    return threading.Event()
+
+
+@pytest.fixture
+def indexer_activity(
+    indexer_outputs: list[ActivityEvent], indexer_stop: threading.Event
+) -> Activity:
+    """Records every event in `indexer_outputs`; the end of an embedding run stops the indexer."""
+
+    def report(event: ActivityEvent) -> None:
+        indexer_outputs.append(event)
+        if isinstance(event, EmbeddingEnded):
+            indexer_stop.set()
+
+    return Activity(report=report)
+
+
+@pytest.fixture
+def indexer_loop() -> Generator[asyncio.AbstractEventLoop]:
+    """An event loop running on a thread of its own, to own a test's `Indexer`.
+
+    A test runs the indexer's coroutines on it with
+    `asyncio.run_coroutine_threadsafe`.
+    """
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever)
+    thread.start()
+    yield loop
+    loop.call_soon_threadsafe(loop.stop)
+    thread.join(timeout=10)
+    assert not thread.is_alive(), "indexer loop did not stop"
+    loop.close()
 
 
 @pytest.fixture
 def indexer(
     index_for_indexer: Index,
-    indexer_outputs: list[IndexerOutput],
+    indexer_activity: Activity,
+    indexer_stop: threading.Event,
+    indexer_loop: asyncio.AbstractEventLoop,
     stub_embedding_model: None,
 ) -> Generator[Indexer]:
-    """A standalone service over the caller's dataset, stopping after one embed run."""
-    stop = threading.Event()
+    """A standalone service over the caller's dataset, on `indexer_loop`, stopping after one embed run."""
     gpu_lock = asyncio.Lock()
-    embedder = Embedder(gpu_lock=gpu_lock, abort=stop)
+    embedder = Embedder(gpu_lock=gpu_lock, abort=indexer_stop)
 
-    async def output(event: IndexerOutput) -> None:
-        indexer_outputs.append(event)
-        if isinstance(event, EmbeddingEnded):
-            service.request_shutdown()
+    async def build() -> Indexer:
+        return Indexer(
+            index_for_indexer,
+            embedder=embedder,
+            gpu_lock=gpu_lock,
+            write_sem=asyncio.Semaphore(1),
+            stop=indexer_stop,
+            activity=indexer_activity,
+        )
 
-    service = Indexer(
-        index_for_indexer,
-        embedder=embedder,
-        gpu_lock=gpu_lock,
-        write_sem=asyncio.Semaphore(1),
-        stop=stop,
-        on_output=output,
-    )
+    service = asyncio.run_coroutine_threadsafe(build(), indexer_loop).result(timeout=10)
     try:
         yield service
     finally:

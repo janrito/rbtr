@@ -54,11 +54,12 @@ produces a test that passes and proves nothing. Two traps in
 this codebase have cost hours each:
 
 - **Cache and dedup bugs need two builds, or two commits.**
-  `add_chunk` buffers, so within a single build the chunks of
-  an earlier file are not yet committed and a gate that reads
-  committed state cannot see them. Anything about "the second
-  occurrence is skipped" must put the first occurrence in a
-  *previous* build — which is also what a real repo does.
+  A write session buffers chunks (`replace_chunks`), so within a
+  single build the chunks of an earlier batch are not yet
+  committed and a check that reads committed state cannot see
+  them. Anything about "the second occurrence is skipped" must
+  put the first occurrence in a *previous* build — which is also
+  what a real repo does.
 - **Ranking tests need candidate spread.** `_normalise_col`
   min-max normalises each signal and *returns 0.0 when every
   candidate ties*. A fixture with only the two chunks under
@@ -94,6 +95,61 @@ encoding the use-case tests already prove.
 - This is the *no-overlapping-tests* rule applied across layers:
   if the build test already proves `make_chunk_id` behaves, a
   separate `make_chunk_id` unit test is overlap.
+- **Build the index the way production does.** A test that reads
+  the index — search, find-refs, edges, status, gc, the embed work
+  list, a handler — gets its data from `build_index` over a small
+  git repo (`make_commit`), and its vectors from `embed_index` over
+  `StubModel` (`stub_vectors`, `stubbed_embedder`). No test writes
+  chunks, file lists or edges through a `WriteSession`: the session
+  and storage are tested through builds, gc and embedding too, a
+  failure is injected into a build (one of its SQL statements
+  patched to fail), and a test of a state no build makes is
+  deleted. Watched refs are written with `add_watched_refs`, as the
+  watch handler writes them. A build that stops or fails rolls back
+  the snapshot. A snapshot every test in a module only reads is built
+  once, into `module_index` from `module_repo`.
+
+### Logic in a test means it starts too low
+
+A test that needs code of its own to set up or read its subject
+usually starts below the level that produces the behaviour, and
+does that level's work itself. The work then drifts from
+production, and every change to an internal shape ripples through
+the tests. Work at these levels:
+
+- **Use cases, the bulk.** Input as files or arguments, results read back through
+  `Index` reads, or through the daemon's handlers where a reply shape exists. A
+  language test builds its files with `with indexed(files) as build:`, reads them with
+  `rbtr.testing.reads` (`outline`, `read`) and checks them with
+  `rbtr.testing.assertions` (`assert_reached`, and on a sample
+  `assert_every_line_in_a_chunk` and `assert_no_undecided_kind_overlaps`, which core's
+  conformance test runs over every plugin here), so every language test reads and
+  checks the same way; an edge case is a set of files and
+  what reaches each target, not chunks written by hand.
+- **A small low-level core.** Only for a rule a use case cannot
+  isolate, such as the order rows reach inference in, or one that
+  would need too many builds, such as module resolution's steps.
+  It takes primitives, or literal rows of the read schema the
+  function consumes.
+- **Delete the overlap.** Once a use-case test covers a low-level
+  test's behaviour, delete the low-level test.
+
+Four checks on any code in a test:
+
+- **No harness doing a use case's work.** If a fixture detects
+  languages, extracts, resolves or infers, call the use case.
+- **No crossing from the write model to the read model.** A test
+  never turns `Chunk` objects into read-model rows; it writes
+  through a use case and reads through the read model.
+- **No oracle that repeats the algorithm it checks.** A check built
+  the same way as the code agrees with it whatever it does. Check
+  an independent fact, such as the lines no chunk spans.
+- **Snapshots record a read shape.** A reply DTO where one exists,
+  never the write model, so a change to how chunks are written or
+  stored changes no snapshot.
+
+Small reshapers of values a test already has are fine:
+the eval's row builders.
 
 ## Test structure
 
@@ -178,10 +234,12 @@ types, makes it worse while appearing to address the note.
   a function nested inside a fixture, which hides its captured
   state. If a fixture body is too long, decompose into *smaller
   fixtures*.
-- **Prefer independent fixtures to factory fixtures.** Factories
-  hide the dependency graph. Reach for one only when the test
-  truly needs many instances parametrised by caller-supplied
-  arguments.
+- **No factory fixtures.** A fixture returns a value, never a
+  callable that makes one: factories hide the dependency graph.
+  Where several fixtures need the same kind of setup, each does it
+  itself — three lines repeated beat a builder passed around.
+  One fixture is a purposeful exception: `indexed` in `rbtr.testing`,
+  for language tests (see the note above it).
 - **Helpers belong in cases or conftest.** If a helper
   function is needed to build test data, call it from case
   functions or define it in `conftest.py`. Don't scatter
@@ -193,18 +251,18 @@ types, makes it worse while appearing to address the note.
    frozen values belong in fixtures.
 2. **No module-level setup functions.** Long fixture bodies
    decompose into smaller fixtures, never into helpers.
-3. **Pure projections are allowed.** Small module-level
-   functions that transform values the test *already has*
-   (e.g. `rank(results, chunk_id) -> int`) are fine — they
-   don't hide dependencies.
+3. **No module-level functions but tests, fixtures and cases.**
+   Reshaping a reply is written in the test that reads it; a
+   check every test makes the same way is an `assert_*` in
+   `rbtr.testing.assertions`.
 4. **Shared values go in `conftest.py` fixtures.**
 5. **Exception:** values the *production code* also uses
    (e.g. `SCHEMA_VERSION` imported for assertion) are not
    test data.
-6. **Parametrize-time values may be module-level.** Pytest
-   needs them at collection time (before fixtures run).
-   Prefer inline literals; use module-level only when the
-   data is large enough to hurt readability.
+6. **Parametrize-time values are written in the decorator.**
+   Pytest needs them at collection time, before fixtures run, so
+   they are the `parametrize` argument itself, never a module
+   constant; data large enough to hurt readability is cases.
 
 ## Multi-line source fixtures
 

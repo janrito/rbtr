@@ -1,4 +1,4 @@
-"""Behaviour of `handle_forget` — the daemon's forget-repo handler.
+"""Behaviour of `ForgetHandler` — the daemon's forget-repo handler.
 
 Forget is metadata-only: it removes a repo's references and the `repos`
 row, leaving chunk reclamation to GC. Repos whose checkout is gone are
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from rbtr.daemon.handlers import handle_forget
+from rbtr.daemon.handlers import ForgetHandler
 from rbtr.daemon.messages import ForgetRequest
 from rbtr.errors import RbtrError
 from rbtr.index.index import Index
@@ -25,7 +25,7 @@ def test_forget_repo_when_nothing_beyond_head_watched(index: Index, watched: lis
         if watched:
             ws.add_watched_refs(watched)
 
-    resp = handle_forget(ForgetRequest(repo_path="/repo"), index)
+    resp = ForgetHandler(index)(ForgetRequest(repo_path="/repo"))
 
     assert resp.forgotten == ["/repo"]
     assert index.find_repo("/repo") is None
@@ -38,7 +38,9 @@ def test_forget_refuses_repo_watching_extra_refs(index: Index) -> None:
     with index.session(repo) as ws:
         ws.add_watched_refs(["HEAD", "main"])
 
-    with pytest.raises(RbtrError, match="HEAD"):
-        handle_forget(ForgetRequest(repo_path="/repo"), index)
+    with pytest.raises(RbtrError, match="HEAD") as refused:
+        ForgetHandler(index)(ForgetRequest(repo_path="/repo"))
+
+    assert refused.value.error_code == "invalid_request"
 
     assert index.find_repo("/repo") == repo  # untouched

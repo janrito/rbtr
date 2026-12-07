@@ -1,59 +1,38 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "sql_clickhouse.sql",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "sql_clickhouse.sql",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "-- ClickHouse dialect sample — MergeTree engine, ORDER BY, special types.",
     "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "0202263c4558210b"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "sql_clickhouse.sql",
-    "kind": "class",
     "name": "events",
+    "kind": "class",
+    "file_path": "sql_clickhouse.sql",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE TABLE events (\n    event_date Date,\n    user_id UInt64,\n    name LowCardinality(String),\n    props Array(String),\n    value Nullable(Float64)\n)\nENGINE = MergeTree\nPARTITION BY toYYYYMM(event_date)",
     "line_start": 3,
-    "line_end": 11,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b7a5c7af04875e96"
+    "line_end": 11
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "sql_clickhouse.sql",
-    "kind": "class",
-    "name": "events_mv",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE MATERIALIZED VIEW events_mv\nENGINE = SummingMergeTree\nORDER BY user_id\nAS SELECT user_id, count() AS c FROM events GROUP BY user_id",
+    "line_start": 12,
+    "line_end": 12
+  },
+  {
+    "name": "events_mv",
+    "kind": "class",
+    "file_path": "sql_clickhouse.sql",
+    "scope": "",
+    "language": "sql",
     "line_start": 14,
-    "line_end": 17,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "b6ef13e06c2afd39"
+    "line_end": 17
   }
 ]

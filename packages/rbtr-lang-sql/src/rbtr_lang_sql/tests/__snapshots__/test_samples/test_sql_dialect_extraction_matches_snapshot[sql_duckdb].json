@@ -1,78 +1,56 @@
 [
   {
-    "blob_sha": "sha1",
-    "file_path": "sql_duckdb.sql",
-    "kind": "comment",
     "name": "",
+    "kind": "comment",
+    "file_path": "sql_duckdb.sql",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "-- DuckDB dialect sample — LIST/STRUCT types, CTAS, CREATE MACRO.",
     "line_start": 1,
-    "line_end": 1,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "0202263c4558210b"
+    "line_end": 1
   },
   {
-    "blob_sha": "sha1",
-    "file_path": "sql_duckdb.sql",
-    "kind": "class",
     "name": "users",
+    "kind": "class",
+    "file_path": "sql_duckdb.sql",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE TABLE users (\n    id BIGINT PRIMARY KEY,\n    email VARCHAR NOT NULL,\n    tags VARCHAR[],\n    profile STRUCT(name VARCHAR, age INTEGER)",
     "line_start": 3,
-    "line_end": 7,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "bbc0c1d3c758c83c"
+    "line_end": 7
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "sql_duckdb.sql",
-    "kind": "class",
+    "scope": "",
+    "language": "sql",
+    "line_start": 8,
+    "line_end": 8
+  },
+  {
     "name": "recent",
+    "kind": "class",
+    "file_path": "sql_duckdb.sql",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE TABLE recent AS SELECT * FROM users LIMIT 10",
     "line_start": 10,
-    "line_end": 10,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "9a7eceaf6e76be85"
+    "line_end": 10
   },
   {
-    "blob_sha": "sha1",
+    "name": "",
+    "kind": "fragment",
     "file_path": "sql_duckdb.sql",
-    "kind": "class",
-    "name": "emails",
     "scope": "",
     "language": "sql",
-    "file_language": "sql",
-    "content": "CREATE VIEW emails AS SELECT email FROM users",
+    "line_start": 12,
+    "line_end": 12
+  },
+  {
+    "name": "emails",
+    "kind": "class",
+    "file_path": "sql_duckdb.sql",
+    "scope": "",
+    "language": "sql",
     "line_start": 14,
-    "line_end": 14,
-    "metadata": {
-      "module": "",
-      "names": "",
-      "dots": "",
-      "language_hint": ""
-    },
-    "id": "c401891794cc2bc1"
+    "line_end": 14
   }
 ]

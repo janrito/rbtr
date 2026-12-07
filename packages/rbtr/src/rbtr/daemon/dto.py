@@ -1,24 +1,34 @@
 """Output DTOs for the read commands.
 
 These are the API/wire shape returned by the daemon and printed by the
-CLI's `--json`. They are deliberately distinct from the storage models
-in `rbtr.domain.models`: storage rows carry identity hashes (`id`,
-`blob_sha`), an embedding, ranking internals, and an always-present
-`metadata` bag, none of which a caller needs. Projecting to a DTO keeps
-the public contract minimal and low-noise — agents read these payloads
-straight into their context.
+CLI's `--json`. They are deliberately distinct from the index's rows:
+those carry identity hashes (`id`, `blob_sha`), the embedding flag,
+ranking internals and every role's payload, none of which a caller
+needs. Each is validated straight from a read's frame rows, which
+keeps the public contract flat, minimal and low-noise — agents read
+these payloads straight into their context.
 
 Being output-only, a DTO never flows into the write/staging path, so it
-is free to omit empty fields (which a storage model cannot — the same
-`model_dump` builds its insert frame).
+is free to omit empty fields.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
+
+import dataframely as dy
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from rbtr.config import config
-from rbtr.domain.models import Chunk, ChunkKind, EdgeKind, ImportMeta, RefSource, ScoredChunk
+from rbtr.domain.models import ChunkKind, EdgeKind, ImportMeta, RefSource, ScoredChunk
+from rbtr.domain.opinion import OpinionState, Origin
+from rbtr.index.results import (
+    ChunkResultRow,
+    OpinionRow,
+    SymbolRefRow,
+    SymbolRow,
+    reply_imports,
+)
 
 _STRICT = ConfigDict(extra="forbid")
 
@@ -41,21 +51,7 @@ class SymbolRefOut(BaseModel):
     language: str = ""
     line_start: int
     line_end: int
-    metadata: ImportMeta | None = Field(default=None, exclude_if=lambda v: v is None)
-
-    @classmethod
-    def from_chunk(cls, chunk: Chunk) -> SymbolRefOut:
-        meta = chunk.metadata if chunk.metadata != ImportMeta() else None
-        return cls(
-            name=chunk.name,
-            kind=chunk.kind,
-            file_path=chunk.file_path,
-            scope=chunk.scope,
-            language=chunk.language,
-            line_start=chunk.line_start,
-            line_end=chunk.line_end,
-            metadata=meta,
-        )
+    imports: list[ImportMeta] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class SymbolOut(BaseModel):
@@ -76,22 +72,7 @@ class SymbolOut(BaseModel):
     content: str
     line_start: int
     line_end: int
-    metadata: ImportMeta | None = Field(default=None, exclude_if=lambda v: v is None)
-
-    @classmethod
-    def from_chunk(cls, chunk: Chunk) -> SymbolOut:
-        meta = chunk.metadata if chunk.metadata != ImportMeta() else None
-        return cls(
-            name=chunk.name,
-            kind=chunk.kind,
-            file_path=chunk.file_path,
-            scope=chunk.scope,
-            language=chunk.language,
-            content=chunk.content,
-            line_start=chunk.line_start,
-            line_end=chunk.line_end,
-            metadata=meta,
-        )
+    imports: list[ImportMeta] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class Preview(BaseModel):
@@ -168,10 +149,14 @@ class SearchHitOut(BaseModel):
     the query, and a flag when there is more. A result set is a dozen
     hits, so whole bodies here cost an agent more context than the
     answer is worth.
+
+    `id` is the chunk's identity (`rbtr.domain.identity.chunk_id`), so
+    a client can tell two hits apart when every other field agrees.
     """
 
     model_config = _STRICT
 
+    id: str
     name: str
     kind: ChunkKind
     file_paths: list[str]
@@ -182,26 +167,30 @@ class SearchHitOut(BaseModel):
     line_end: int
     match_line_offset: int | None = Field(default=None, exclude_if=lambda v: v is None)
     matched_terms: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
-    metadata: ImportMeta | None = Field(default=None, exclude_if=lambda v: v is None)
+    imports: list[ImportMeta] = Field(default_factory=list, exclude_if=lambda v: not v)
     repo_path: str | None = Field(default=None, exclude_if=lambda v: v is None)
     score: float
     signals: SearchSignals | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
-    def from_scored(cls, sc: ScoredChunk, *, explain: bool = False) -> SearchHitOut:
-        meta = sc.metadata if sc.metadata != ImportMeta() else None
+    def from_scored(
+        cls, sc: ScoredChunk, *, explain: bool = False, preview_lines: int | None = None
+    ) -> SearchHitOut:
+        """The hit for *sc*, previewing *preview_lines* lines (default: the config's)."""
+        limit = config.search_preview_lines if preview_lines is None else preview_lines
         return cls(
+            id=sc.id,
             name=sc.name,
             kind=sc.kind,
             file_paths=sc.file_paths,
             scope=sc.scope,
             language=sc.language,
-            preview=Preview.from_content(sc.content, limit=config.search_preview_lines),
+            preview=Preview.from_content(sc.content, limit=limit),
             line_start=sc.line_start,
             line_end=sc.line_end,
             match_line_offset=sc.match_line_offset,
             matched_terms=sc.matched_terms,
-            metadata=meta,
+            imports=sc.imports,
             repo_path=sc.repo_path,
             score=sc.score,
             signals=SearchSignals.from_scored(sc) if explain else None,
@@ -237,6 +226,48 @@ class RefOut(BaseModel):
 
 RefOuts = TypeAdapter(list[RefOut])
 """Bulk validator for a `find-refs` result frame (one call, not per row)."""
+SymbolRefOuts = TypeAdapter(list[SymbolRefOut])
+SymbolOuts = TypeAdapter(list[SymbolOut])
+
+
+def symbol_refs(frame: dy.DataFrame[ChunkResultRow]) -> list[SymbolRefOut]:
+    """Each row of a chunk-result frame as a `SymbolRefOut`."""
+    rows = frame.with_columns(reply_imports()).pipe(SymbolRefRow.validate, cast=True)
+    return SymbolRefOuts.validate_python(rows.to_dicts())
+
+
+def symbols(frame: dy.DataFrame[ChunkResultRow]) -> list[SymbolOut]:
+    """Each row of a chunk-result frame as a `SymbolOut`, body included."""
+    rows = frame.with_columns(reply_imports()).pipe(SymbolRow.validate, cast=True)
+    return SymbolOuts.validate_python(rows.to_dicts())
+
+
+class OpinionOut(BaseModel):
+    """An opinion as a reply carries it: what it says, its state, what it responded to and where.
+
+    `superseded_by` names the opinion that replaced it, and is present
+    only when `state` is `superseded`.
+    """
+
+    model_config = _STRICT
+
+    id: str
+    language: str
+    statement: str
+    example: str
+    state: OpinionState
+    superseded_by: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    created_at: datetime
+    origin: Origin
+    repo_path: str | None
+
+
+OpinionOuts = TypeAdapter(list[OpinionOut])
+
+
+def opinions(frame: dy.DataFrame[OpinionRow]) -> list[OpinionOut]:
+    """Each row of an opinion frame as an `OpinionOut`."""
+    return OpinionOuts.validate_python(frame.to_dicts())
 
 
 class PluginInfo(BaseModel):

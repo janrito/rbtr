@@ -22,7 +22,6 @@ import polars as pl
 import pytest
 
 from rbtr.errors import RbtrError
-from rbtr.index.results import ChunkContentRow
 from rbtr_eval.queries import load_all_queries, subsample
 from rbtr_eval.shared_schemas import QueryRow
 
@@ -41,11 +40,8 @@ def queries() -> dy.DataFrame[QueryRow]:
                 rows.append(
                     {
                         "slug": slug,
-                        "file_path": f"{lang}/{kind}_{i}.py",
-                        "scope": "",
+                        "id": f"{lang}_{kind}_{i}",
                         "name": f"fn_{kind}_{i}",
-                        "line_start": i + 1,
-                        "line_end": i + 1,
                         "symbol_kind": "function",
                         "language": lang,
                         "provenance": kind,
@@ -99,8 +95,6 @@ def test_load_all_queries(tmp_path: Path) -> None:
     concept_dir.mkdir()
 
     base_row = {
-        "scope": "",
-        "line_end": 1,
         "symbol_kind": "function",
         "language": "python",
     }
@@ -111,9 +105,8 @@ def test_load_all_queries(tmp_path: Path) -> None:
             {
                 **base_row,
                 "slug": "repo_a",
-                "file_path": "a.py",
+                "id": "a",
                 "name": "fn_a",
-                "line_start": 1,
                 "provenance": "name",
                 "text": "fn_a",
             },
@@ -124,9 +117,8 @@ def test_load_all_queries(tmp_path: Path) -> None:
             {
                 **base_row,
                 "slug": "repo_b",
-                "file_path": "b.py",
+                "id": "b",
                 "name": "fn_b",
-                "line_start": 1,
                 "provenance": "docstring",
                 "text": "does something",
             },
@@ -142,9 +134,8 @@ def test_load_all_queries(tmp_path: Path) -> None:
                 {
                     **base_row,
                     "slug": slug,
-                    "file_path": path,
+                    "id": path,
                     "name": fn,
-                    "line_start": 1,
                     "provenance": "concept",
                     "text": "a concept query",
                 },
@@ -176,39 +167,21 @@ def test_a_repo_without_concept_queries_is_refused(tmp_path: Path) -> None:
     concept_dir.mkdir()
 
     base_row = {
-        "scope": "",
         "name": "fn",
-        "line_start": 1,
-        "line_end": 1,
         "symbol_kind": "function",
         "language": "python",
         "text": "a query",
     }
 
+    pl.DataFrame([{**base_row, "slug": "repo_a", "id": "a", "provenance": "name"}]).write_parquet(
+        per_repo_dir / "repo_a.parquet"
+    )
+    pl.DataFrame([{**base_row, "slug": "repo_b", "id": "b", "provenance": "name"}]).write_parquet(
+        per_repo_dir / "repo_b.parquet"
+    )
     pl.DataFrame(
-        [{**base_row, "slug": "repo_a", "file_path": "a.py", "provenance": "name"}]
-    ).write_parquet(per_repo_dir / "repo_a.parquet")
-    pl.DataFrame(
-        [{**base_row, "slug": "repo_b", "file_path": "b.py", "provenance": "name"}]
-    ).write_parquet(per_repo_dir / "repo_b.parquet")
-    pl.DataFrame(
-        [{**base_row, "slug": "repo_a", "file_path": "a.py", "provenance": "concept"}]
+        [{**base_row, "slug": "repo_a", "id": "a", "provenance": "concept"}]
     ).write_parquet(concept_dir / "repo_a.parquet")
 
     with pytest.raises(RbtrError, match="repo_b"):
         load_all_queries(per_repo_dir, concept_dir)
-
-
-def test_target_kind_dtype_matches_the_index_store() -> None:
-    """A query's `symbol_kind` shares the dtype of a stored chunk's `kind`.
-
-    `paraphrase` joins sampled queries against chunk frames read from the
-    store.  A `pl.Enum` is identified by its categories *in order*, so the
-    two sides join only while both list `ChunkKind` in declaration order,
-    and reordering either one fails the join rather than this assertion.
-    Pinning the dtypes equal here names the coupling where it can be read.
-    """
-    assert (
-        QueryRow.create_empty().schema["symbol_kind"]
-        == ChunkContentRow.create_empty().schema["kind"]
-    )

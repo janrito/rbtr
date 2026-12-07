@@ -37,9 +37,8 @@ from rbtr.domain.models import CODE_KINDS, ChunkKind, Repo
 from rbtr.git import read_head
 from rbtr.index.index import Index
 from rbtr.index.refs import latest_refs
-from rbtr.index.results import ChunkContentRow
 from rbtr_eval.formatting import heading_label, md_table
-from rbtr_eval.shared_schemas import IDENTITY_COLUMNS, QueryRow
+from rbtr_eval.shared_schemas import QueryRow
 
 
 class ConceptQuery(BaseModel):
@@ -164,30 +163,12 @@ def _check_excluded(ctx: RunContext[SymbolContext], data: ConceptQuery) -> Conce
     return data
 
 
-def _load_symbol_content(
-    index: Index,
-    repo: Repo,
-) -> dy.DataFrame[ChunkContentRow]:
-    """Load symbol content from the index.
-
-    Returns all chunks at HEAD as a content-only frame.
-    The caller (``paraphrase_symbols``) joins against
-    ``QueryRow`` on primary-key columns, so only chunks that
-    were sampled by extract survive.
-    """
-    sha = read_head(repo.repo_path)
-    if sha is None:
-        msg = f"no HEAD in {repo.repo_path}"
-        raise SystemExit(msg)
-    return index.chunk_contents(at=repo.at(sha))
-
-
-def _excluded_identifiers(name: str, scope: str) -> list[str]:
+def excluded_identifiers(name: str, scope: str) -> list[str]:
     """Build the list of identifiers the LLM must not use.
 
     The symbol's name and the parts of its scope — what search can
     match a query against directly. The full-text index covers
-    `name_tokens` and `content_tokens`, and the embedding is the name
+    `name_tokens` and `content_tokens`, and the embedding is the names
     followed by the content, so withholding the name is what stops a
     concept query being answered by an exact match on it.
 
@@ -216,19 +197,17 @@ async def _paraphrase_one(
     total: int,
     on_progress: ProgressCallback | None,
     slug: str,
-    file_path: str,
+    chunk_id: str,
     scope: str,
     name: str,
     symbol_kind: ChunkKind,
-    line_start: int,
-    line_end: int,
     language: str,
     content: str,
-    model: str | Model,
+    model: str | Model[None],
     semaphore: asyncio.Semaphore,
 ) -> None:
     """Call the LLM for one symbol; append a QueryRow dict on success."""
-    excluded = _excluded_identifiers(name, scope)
+    excluded = excluded_identifiers(name, scope)
     deps = SymbolContext(language=language, symbol_kind=symbol_kind, excluded_identifiers=excluded)
     async with semaphore:
         try:
@@ -259,12 +238,9 @@ async def _paraphrase_one(
     results.append(
         {
             "slug": slug,
-            "file_path": file_path,
-            "scope": scope,
+            "id": chunk_id,
             "name": name,
             "symbol_kind": symbol_kind.value,
-            "line_start": line_start,
-            "line_end": line_end,
             "language": language,
             "provenance": "concept",
             "text": result.output.text,
@@ -279,27 +255,28 @@ def paraphrase_symbols(
     queries: dy.DataFrame[QueryRow],
     index: Index,
     repo: Repo,
-    model: str | Model,
+    model: str | Model[None],
     *,
     concurrency: int = 10,
     on_progress: ProgressCallback | None = None,
 ) -> dy.DataFrame[QueryRow]:
     """Generate concept queries for each unique symbol in *queries*.
 
-    Loads symbol content from the index, calls the LLM
+    Reads the targets' chunks at *repo*'s HEAD, calls the LLM
     concurrently for each symbol, and returns validated
     concept QueryRows.
     """
-    symbols = _load_symbol_content(index, repo).with_columns(
-        pl.col("kind").alias("symbol_kind"),
+    sha = read_head(repo.repo_path)
+    if sha is None:
+        msg = f"no HEAD in {repo.repo_path}"
+        raise SystemExit(msg)
+    targets = queries.select("slug", "id").unique()
+    symbols = (
+        index.chunks_by_id(targets["id"].to_list(), at=repo.at(sha))
+        .select("id", "scope", "name", pl.col("kind").alias("symbol_kind"), "language", "content")
+        .unique("id")
     )
-    join_keys = list(IDENTITY_COLUMNS)
-
-    joined = (
-        queries.select("slug", *join_keys)
-        .unique(subset=join_keys)
-        .join(symbols.select(*join_keys, "language", "content"), on=join_keys, how="inner")
-    )
+    joined = targets.join(symbols, on="id", how="inner")
 
     total = joined.height
     log.info("Paraphrasing %d symbols with concurrency %d", total, concurrency)
@@ -318,12 +295,10 @@ def paraphrase_symbols(
                         total,
                         on_progress,
                         row["slug"],
-                        row["file_path"],
+                        row["id"],
                         row["scope"],
                         row["name"],
                         ChunkKind(row["symbol_kind"]),
-                        row["line_start"],
-                        row["line_end"],
                         row["language"],
                         row["content"],
                         model,
@@ -338,19 +313,6 @@ def paraphrase_symbols(
     if not rows:
         return QueryRow.create_empty()
     return pl.DataFrame(rows).pipe(QueryRow.validate, cast=True)
-
-
-class SymbolContent(dy.Schema):
-    """A sampled symbol's source text, keyed by its repo and identity."""
-
-    slug = dy.String()
-    file_path = dy.String()
-    scope = dy.String()
-    name = dy.String()
-    line_start = dy.UInt32()
-    line_end = dy.UInt32()
-    symbol_kind = dy.Enum(k.value for k in ChunkKind)
-    content = dy.String()
 
 
 class ConceptCount(dy.Schema):
@@ -374,29 +336,6 @@ class ParaphraseExample(dy.Schema):
     content = dy.String(nullable=True)
 
 
-def _sampled_content(index: Index, sampled: dy.DataFrame[QueryRow]) -> dy.DataFrame[SymbolContent]:
-    """Source text for *sampled*, keyed by the symbol's full identity.
-
-    A corpus holds one snapshot per repo and repeats paths across
-    them — `README.md` and `setup.py` sit in most of them — so the
-    slug is part of the key, and content is read per repo rather
-    than from one frame spanning the corpus.
-    """
-    slugs = set(sampled["slug"].unique())
-    named = [(ref, ref.repo.repo_path.rsplit("/", 1)[-1]) for ref in latest_refs(index)]
-    frames = [
-        index.chunk_contents(at=ref)
-        .with_columns(pl.col("kind").alias("symbol_kind"))
-        .select(*IDENTITY_COLUMNS, "content")
-        .with_columns(pl.lit(slug).alias("slug"))
-        for ref, slug in named
-        if slug in slugs
-    ]
-    if not frames:
-        return SymbolContent.create_empty()
-    return pl.concat(frames).pipe(SymbolContent.validate, cast=True)
-
-
 def _concept_counts(concepts: dy.DataFrame[QueryRow]) -> dy.DataFrame[ConceptCount]:
     """How many concept queries each repo and language has."""
     return (
@@ -407,18 +346,20 @@ def _concept_counts(concepts: dy.DataFrame[QueryRow]) -> dy.DataFrame[ConceptCou
     )
 
 
-def _paraphrase_examples(
-    sampled: dy.DataFrame[QueryRow],
-    content: dy.DataFrame[SymbolContent],
+def paraphrase_examples(
+    index: Index, sampled: dy.DataFrame[QueryRow]
 ) -> dy.DataFrame[ParaphraseExample]:
-    """*sampled* with each target's source text from *content*, in sampled order."""
+    """*sampled* with each target's source text, in sampled order.
+
+    A chunk id names its bytes, so the text is the same in every repo
+    that holds the chunk.
+    """
+    ids = sampled["id"].unique().to_list()
+    content = pl.concat(
+        index.chunks_by_id(ids, at=ref).select("id", "content") for ref in latest_refs(index)
+    ).unique("id")
     return (
-        sampled.join(
-            content,
-            on=["slug", *IDENTITY_COLUMNS],
-            how="left",
-            maintain_order="left",
-        )
+        sampled.join(content, on="id", how="left", maintain_order="left")
         .select("slug", "name", "language", "text", "content")
         .pipe(ParaphraseExample.validate, cast=True)
     )
@@ -487,7 +428,7 @@ class ParaphraseCmd(BaseModel):
                 on_progress=on_progress,
             )
 
-        attempted = query_df.unique(subset=["file_path", "scope", "name", "line_start"]).height
+        attempted = query_df["id"].n_unique()
         if attempted and result.height < _MIN_YIELD * attempted:
             msg = (
                 f"paraphrase yielded {result.height}/{attempted} concept queries "
@@ -515,12 +456,10 @@ class ParaphraseReportCmd(BaseModel):
             [pl.read_parquet(f) for f in sorted(self.concept_dir.glob("*.parquet"))]
         ).pipe(QueryRow.validate, cast=True)
         sampled = concepts.sample(self.examples, seed=self.seed).pipe(QueryRow.validate, cast=True)
-        content = _sampled_content(Index(str(config.db_path)), sampled)
+        examples = paraphrase_examples(Index(str(config.db_path)), sampled)
 
         self.report.parent.mkdir(parents=True, exist_ok=True)
         self.report.write_text(
-            _render_paraphrase_report(
-                _concept_counts(concepts), _paraphrase_examples(sampled, content), self.model
-            ),
+            _render_paraphrase_report(_concept_counts(concepts), examples, self.model),
             encoding="utf-8",
         )

@@ -8,88 +8,117 @@ import contextlib
 import os
 import signal
 import threading
-import time
-from functools import partial
+from dataclasses import dataclass
 from pathlib import Path
-from typing import assert_never
+from typing import Never, assert_never
 
 import structlog
 import zmq
 import zmq.asyncio
-from pydantic import BaseModel
 
 from rbtr import get_version
 from rbtr.config import config
 from rbtr.daemon.handlers import (
-    handle_changed_symbols,
-    handle_daemon_config,
-    handle_find_refs,
-    handle_forget,
-    handle_forget_stale,
-    handle_gc,
-    handle_gc_all,
-    handle_list_symbols,
-    handle_read_symbol,
-    handle_search,
-    handle_search_all,
-    handle_status,
-    handle_status_all,
-    handle_unwatch,
-    handle_unwatch_stale,
-    handle_unwatch_stale_all,
-    handle_watch,
+    ChangedSymbolsHandler,
+    DaemonConfigHandler,
+    FindRefsHandler,
+    ForgetHandler,
+    ForgetStaleHandler,
+    GcAllHandler,
+    GcHandler,
+    ListSymbolsHandler,
+    OpinionListHandler,
+    OpinionRecordHandler,
+    OpinionRetractHandler,
+    ReadSymbolHandler,
+    SearchAllHandler,
+    SearchHandler,
+    StatusAllHandler,
+    StatusHandler,
+    UnwatchHandler,
+    UnwatchStaleAllHandler,
+    UnwatchStaleHandler,
+    WatchHandler,
 )
 from rbtr.daemon.messages import (
-    ActiveJob,
     AutoRebuildNotification,
     EmbedEndedNotification,
     ErrorCode,
     ErrorResponse,
-    GcAllRequest,
     GcEndedNotification,
-    GcProgressNotification,
-    GcRequest,
-    GcStartedNotification,
     IndexErrorNotification,
+    MigrationEndedNotification,
     Notification,
     ProgressNotification,
     ReadyNotification,
-    Response,
 )
-from rbtr.daemon.rpc import RPC, Handler, RpcResource
+from rbtr.daemon.rpc import RPC, Handler
 from rbtr.daemon.status import remove_status, write_status
+from rbtr.domain.models import BuildWork, CollectWork, MigrateWork
 from rbtr.errors import IndexNotBuiltError, MissingSnapshot
+from rbtr.git import WORKTREE_REF
 from rbtr.index import watcher
+from rbtr.index.activity import (
+    Activity,
+    ActivityEvent,
+    BuildReady,
+    EmbeddingEnded,
+    IndexingError,
+    WorkEnded,
+    WorkProgress,
+)
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
-from rbtr.index.indexer import (
-    BuildJob,
-    BuildReady,
-    CollectionPhase,
-    CollectionProgress,
-    EmbeddingEnded,
-    Indexer,
-    IndexerOutput,
-    IndexingError,
-    RunningJob,
-)
+from rbtr.index.indexer import Indexer
 from rbtr.index.reranker import Reranker
 from rbtr.languages.manager import get_manager
 
 log = structlog.get_logger(__name__)
 
 
-def _notify(sock: zmq.Socket, notification: BaseModel) -> None:
-    """Serialise a notification model and send it over a zmq socket."""
-    sock.send(notification.model_dump_json().encode())
+@dataclass(frozen=True)
+class MissingIndexReply:
+    """The reply to a read that found a snapshot missing: building it, or not built.
+
+    It is building when the daemon will index it unasked: it is building that
+    commit of that repo, the repo watches the ref the read named, or the ref
+    is the repo's working tree, which the watcher builds while it is dirty. With no
+    snapshot named, the index's tables were missing, and any build creates
+    them. Runs on a request's pool thread: it reads the store.
+    """
+
+    index: Index
+    activity: Activity
+
+    def __call__(self, error: IndexNotBuiltError) -> ErrorResponse:
+        if self._will_index(error.missing):
+            return ErrorResponse(
+                code=ErrorCode.INDEX_IN_PROGRESS,
+                message="Index is building. Try again shortly.",
+            )
+        return ErrorResponse(code=ErrorCode(error.error_code), message=str(error))
+
+    def _will_index(self, missing: MissingSnapshot | None) -> bool:
+        builds = [run.work for run in self.activity.running() if isinstance(run.work, BuildWork)]
+        if missing is None:
+            return bool(builds)
+        building_it = any(
+            build.ref == missing.snapshot_sha and build.repo_path == missing.repo_path
+            for build in builds
+        )
+        if building_it:
+            return True
+        repo = self.index.find_repo(missing.repo_path)
+        return repo is not None and (
+            missing.ref == WORKTREE_REF or missing.ref in self.index.watched_refs(repo)
+        )
 
 
 class Daemon:
     """Serve code requests and background indexing for a caller-owned Index.
 
-    Construction synchronously seeds HEAD watches. Give it exclusive writable
-    access, before concurrent use or while holding the writer semaphore, off a
-    UI loop. With `index=None`, only configuration and shutdown are available.
+    `serve` makes the indexer and the RPC on its loop, migrates the files the
+    Index left waiting once ready, then indexes.
 
     Use `serve` once on one event loop. Stop through `request_shutdown` rather
     than cancellation, then await serving before closing the supplied Index.
@@ -99,7 +128,7 @@ class Daemon:
     def __init__(
         self,
         runtime_dir: Path,
-        index: Index | None = None,
+        index: Index,
         *,
         idle_poll_interval: float | None = None,
         busy_poll_interval: float | None = None,
@@ -115,8 +144,6 @@ class Daemon:
         self.rpc_addr = f"ipc://{runtime_dir / 'daemon.rpc'}"
         self.pub_addr = f"ipc://{runtime_dir / 'daemon.pub'}"
         self._zmq_ctx = zmq.asyncio.Context()
-        self._zmq_shadow: zmq.Context = zmq.Context.shadow(self._zmq_ctx)
-        handlers = {"daemon_config": Handler(RpcResource.READ, handle_daemon_config)}
         self._allow_missing_plugins = allow_missing_plugins
         self._index = index
         self._ready = threading.Event()
@@ -124,7 +151,10 @@ class Daemon:
         self._reranker: Reranker | None = None
 
         self._write_sem = asyncio.Semaphore(1)
+        # Made by `serve`, on the loop the indexer reports through.
         self._indexer: Indexer | None = None
+        self._idle_poll_interval = idle_poll_interval
+        self._busy_poll_interval = busy_poll_interval
         self._warmup = config.warmup
         # Serialises all GPU inference (search + embed batches
         # + idle-unload) so Metal is never driven concurrently.
@@ -136,41 +166,19 @@ class Daemon:
         # and a build ends before its next file.
         self._stopping = threading.Event()
 
-        if index is not None:
-            if config.embed:
-                self._embedder = Embedder(
-                    idle_timeout=config.embed_idle_timeout,
-                    gpu_lock=self._gpu_lock,
-                    load_lock=self._gpu_load_lock,
-                    abort=self._stopping,
-                )
-            if config.reranker_model:
-                self._reranker = Reranker(
-                    idle_timeout=config.reranker_idle_timeout,
-                    gpu_lock=self._gpu_lock,
-                    load_lock=self._gpu_load_lock,
-                )
-            self._indexer = Indexer(
-                index,
-                embedder=self._embedder,
+        if config.embed:
+            self._embedder = Embedder(
+                idle_timeout=config.embed_idle_timeout,
                 gpu_lock=self._gpu_lock,
-                write_sem=self._write_sem,
-                stop=self._stopping,
-                on_output=self._publish_index_output,
-                idle_poll_interval=idle_poll_interval,
-                busy_poll_interval=busy_poll_interval,
+                load_lock=self._gpu_load_lock,
+                abort=self._stopping,
             )
-            handlers.update(self._index_handlers(index))
-        self._rpc = RPC(
-            self._zmq_ctx,
-            self.rpc_addr,
-            handlers=handlers,
-            gpu_lock=self._gpu_lock,
-            write_sem=self._write_sem,
-            index_error=self._index_error,
-            on_shutdown=self.request_shutdown,
-            on_failure=self._stop_when_it_fails,
-        )
+        if config.reranker_model:
+            self._reranker = Reranker(
+                idle_timeout=config.reranker_idle_timeout,
+                gpu_lock=self._gpu_lock,
+                load_lock=self._gpu_load_lock,
+            )
 
     def _cleanup(self) -> None:
         remove_status(self.runtime_dir)
@@ -187,73 +195,30 @@ class Daemon:
             except Exception:
                 log.exception("reranker_cleanup_failed")
 
-    def _index_handlers(self, index: Index) -> dict[str, Handler]:
-        """Bind operations over `index` to their request kinds and resource classes."""
-        return {
-            "search": Handler(
-                RpcResource.GPU,
-                partial(
-                    handle_search, index=index, embedder=self._embedder, reranker=self._reranker
-                ),
-            ),
-            "search_all": Handler(
-                RpcResource.GPU,
-                partial(
-                    handle_search_all,
-                    index=index,
-                    embedder=self._embedder,
-                    reranker=self._reranker,
-                ),
-            ),
-            "read_symbol": Handler(RpcResource.READ, partial(handle_read_symbol, index=index)),
-            "list_symbols": Handler(RpcResource.READ, partial(handle_list_symbols, index=index)),
-            "find_refs": Handler(RpcResource.READ, partial(handle_find_refs, index=index)),
-            "changed_symbols": Handler(
-                RpcResource.READ, partial(handle_changed_symbols, index=index)
-            ),
-            "status": Handler(
-                RpcResource.READ,
-                partial(handle_status, index=index, snapshot_status=self._snapshot_status),
-            ),
-            "status_all": Handler(
-                RpcResource.READ,
-                partial(handle_status_all, index=index, snapshot_status=self._snapshot_status),
-            ),
-            "gc": Handler(RpcResource.WRITE, partial(self._collect, index=index)),
-            "gc_all": Handler(RpcResource.WRITE, partial(self._collect, index=index)),
-            "unwatch": Handler(RpcResource.WRITE, partial(handle_unwatch, index=index)),
-            "unwatch_stale": Handler(RpcResource.WRITE, partial(handle_unwatch_stale, index=index)),
-            "unwatch_stale_all": Handler(
-                RpcResource.WRITE, partial(handle_unwatch_stale_all, index=index)
-            ),
-            "forget": Handler(RpcResource.WRITE, partial(handle_forget, index=index)),
-            "forget_stale": Handler(RpcResource.WRITE, partial(handle_forget_stale, index=index)),
-            "watch": Handler(
-                RpcResource.WRITE, partial(handle_watch, index=index), self._watch_result
-            ),
-        }
+    def _require_languages(self, index: Index) -> None:
+        """Refuse an index holding languages this rbtr cannot load, unless allowed."""
+        get_manager().require_languages_loaded(
+            index.distinct_chunk_languages(), allow_missing=self._allow_missing_plugins
+        )
 
-    def _collect(self, request: GcRequest | GcAllRequest, index: Index) -> Response:
-        """Run foreground collection with a thread-owned notification socket."""
-        push = self._zmq_shadow.socket(zmq.PUSH)
-        push.connect("inproc://progress")
-        _notify(push, GcStartedNotification())
-        try:
-            match request:
-                case GcRequest():
-                    return handle_gc(request, index, allow_compact=True)
-                case GcAllRequest():
-                    return handle_gc_all(
-                        request,
-                        index,
-                        allow_compact=True,
-                        on_progress=lambda _repo_path, done, total: _notify(
-                            push, GcProgressNotification(current=done, total=total)
-                        ),
-                    )
-        finally:
-            _notify(push, GcEndedNotification())
-            push.close()
+    async def _prepare(
+        self, index: Index, indexer: Indexer, index_tasks: list[asyncio.Task[None]]
+    ) -> None:
+        """Have *indexer* migrate *index*'s waiting files, check their languages, then index."""
+        migrating = index.migrating
+        await indexer.migrate()
+        if migrating:
+            await asyncio.to_thread(self._require_languages, index)
+        if self._stopping.is_set():
+            return
+        for name, work in (
+            ("job_worker", indexer.run()),
+            ("watcher", indexer.watch()),
+            ("maintenance", indexer.maintain()),
+        ):
+            task = asyncio.create_task(work, name=name)
+            task.add_done_callback(self._stop_when_it_fails)
+            index_tasks.append(task)
 
     def wait_ready(self, timeout: float = 5.0) -> bool:
         """Wait up to `timeout` seconds for bound sockets and published discovery.
@@ -263,70 +228,15 @@ class Daemon:
         """
         return self._ready.wait(timeout=timeout)
 
-    def _will_index(self, missing: MissingSnapshot | None) -> bool:
-        """Whether the daemon will index what a read found missing, unasked.
-
-        It will when it is building that commit of that repo, or when the
-        repo watches the ref the read named. With no snapshot named, the
-        index's tables were missing, and any build creates them.  Called
-        from `to_thread`: it reads the store.
-        """
-        run = self._indexer.snapshot() if self._indexer is not None else None
-        active = run.work if run is not None and isinstance(run.work, BuildJob) else None
-        if missing is None:
-            return active is not None
-        # A snapshot was named, so a handler read the store: it is open.
-        index = self._index
-        if index is None:
-            return False
-        building_it = (
-            active is not None
-            and missing.snapshot_sha in active.refs
-            and active.repo_path == missing.repo_path
-        )
-        if building_it:
-            return True
-        repo = index.find_repo(missing.repo_path)
-        return repo is not None and missing.ref in index.watched_refs(repo)
-
-    def _snapshot_status(
-        self,
-        path: str | None,
-    ) -> tuple[ActiveJob | None, ActiveJob | None]:
-        """Return detached build/embed status from one run, filtered by repository."""
-        run = self._indexer.snapshot() if self._indexer is not None else None
-        if run is None or path not in (None, run.work.repo_path):
-            return None, None
-        active = ActiveJob(
-            repo_path=run.work.repo_path,
-            ref="" if isinstance(run.work, BuildJob) else run.work.at.snapshot_sha,
-            phase=run.phase,
-            current=run.current,
-            total=run.total,
-            elapsed_seconds=time.monotonic() - run.started_at,
-        )
-        return (active, None) if isinstance(run.work, BuildJob) else (None, active)
-
     def request_shutdown(self) -> None:
-        """Request stop without waiting; safe to call repeatedly from any thread."""
-        self._rpc.request_shutdown()
+        """Request stop without waiting; safe to call repeatedly from any thread.
+
+        The RPC and the indexer read `_stopping` themselves; the wake makes an
+        idle indexer read it now.
+        """
         self._stopping.set()
         if self._indexer is not None:
             self._indexer.wake()
-
-    def _watch_result(self, response: Response) -> None:
-        """Wake selection for a returned successful watch response, on the loop."""
-        if not isinstance(response, ErrorResponse) and self._indexer is not None:
-            self._indexer.wake()
-
-    def _index_error(self, error: IndexNotBuiltError) -> ErrorResponse:
-        """Map a missing target to an in-progress or not-built response, off the loop."""
-        if self._will_index(error.missing):
-            return ErrorResponse(
-                code=ErrorCode.INDEX_IN_PROGRESS,
-                message="Index is building. Try again shortly.",
-            )
-        return ErrorResponse(code=ErrorCode(error.error_code), message=str(error))
 
     def _stop_when_it_fails(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (exc := task.exception()) is not None:
@@ -356,12 +266,10 @@ class Daemon:
         Scheduled warmup errors are suppressed. Individual request/job errors
         use their response/output paths.
         """
-        # Refuse before readiness if rebuilding would lose unavailable language data.
-        if self._index is not None:
-            get_manager().require_languages_loaded(
-                self._index.distinct_chunk_languages(),
-                allow_missing=self._allow_missing_plugins,
-            )
+        # Refuse before readiness if rebuilding would lose unavailable language
+        # data; files waiting for migration are checked in `_prepare`.
+        if not self._index.migrating:
+            self._require_languages(self._index)
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         atexit.register(self._cleanup)
         if self._embedder is not None:
@@ -372,50 +280,91 @@ class Daemon:
 
         ctx = self._zmq_ctx
         pub: zmq.asyncio.Socket = ctx.socket(zmq.PUB)
-        progress_pull: zmq.asyncio.Socket = ctx.socket(zmq.PULL)
-        progress_pull.bind("inproc://progress")
-        self._notify_push: zmq.asyncio.Socket = ctx.socket(zmq.PUSH)
-        self._notify_push.connect("inproc://progress")
+        # Notifications still queued for a subscriber that stopped reading
+        # are dropped on close, so `ctx.term()` does not wait on them.
+        pub.setsockopt(zmq.LINGER, 0)
         warmup_tasks: list[asyncio.Task[None]] = []
         index_tasks: list[asyncio.Task[None]] = []
-        relay_task: asyncio.Task[None] | None = None
+        index = self._index
 
-        def ready() -> None:
-            nonlocal relay_task
-            # RPC and PUB have both bound before publishing discovery.
-            write_status(
-                self.runtime_dir,
-                pid=os.getpid(),
-                rpc=self.rpc_addr,
-                pub=self.pub_addr,
-                version=get_version(),
-            )
-            log.info("daemon_listening", rpc=self.rpc_addr, pub=self.pub_addr)
-            self._ready.set()
-            if self._warmup:
-                if self._embedder is not None:
-                    warmup_tasks.append(
-                        asyncio.create_task(asyncio.to_thread(self._embedder.warmup))
-                    )
-                if self._reranker is not None:
-                    warmup_tasks.append(
-                        asyncio.create_task(asyncio.to_thread(self._reranker.warmup))
-                    )
-            relay_task = asyncio.create_task(self._notification_relay(progress_pull, pub))
-            if self._indexer is not None:
-                index_tasks.extend(
-                    [
-                        asyncio.create_task(self._indexer.run(), name="job_worker"),
-                        asyncio.create_task(self._indexer.watch(), name="watcher"),
-                        asyncio.create_task(self._indexer.maintain(), name="maintenance"),
-                    ]
-                )
-            for task in index_tasks:
-                task.add_done_callback(self._stop_when_it_fails)
-
+        loop = asyncio.get_running_loop()
+        # Events reach the loop in the order they are made, and only the
+        # loop sends on PUB; a send that fails is logged by the loop.
+        activity = Activity(report=lambda event: loop.call_soon_threadsafe(publish, pub, event))
+        indexer = Indexer(
+            index,
+            embedder=self._embedder,
+            gpu_lock=self._gpu_lock,
+            write_sem=self._write_sem,
+            stop=self._stopping,
+            activity=activity,
+            idle_poll_interval=self._idle_poll_interval,
+            busy_poll_interval=self._busy_poll_interval,
+        )
+        handlers: list[Handler[Never]] = [
+            SearchHandler(index, self._embedder, self._reranker),
+            SearchAllHandler(index, self._embedder, self._reranker),
+            ReadSymbolHandler(index),
+            ListSymbolsHandler(index),
+            FindRefsHandler(index),
+            ChangedSymbolsHandler(index),
+            StatusHandler(index, activity),
+            StatusAllHandler(index, activity),
+            DaemonConfigHandler(),
+            GcHandler(index, activity),
+            GcAllHandler(index, activity),
+            UnwatchHandler(index),
+            UnwatchStaleHandler(index),
+            UnwatchStaleAllHandler(index),
+            ForgetHandler(index),
+            ForgetStaleHandler(index),
+            WatchHandler(index),
+            OpinionRecordHandler(index),
+            OpinionRetractHandler(index),
+            OpinionListHandler(index),
+        ]
+        self._indexer = indexer
         try:
             pub.bind(self.pub_addr)
-            await self._rpc.serve(ready)
+            rpc = RPC(
+                ctx,
+                self.rpc_addr,
+                handlers=handlers,
+                gpu_lock=self._gpu_lock,
+                write_sem=self._write_sem,
+                index_error=MissingIndexReply(index, activity),
+                stop=self._stopping,
+                on_write=indexer.wake,
+            )
+            try:
+                # RPC and PUB have both bound before publishing discovery.
+                write_status(
+                    self.runtime_dir,
+                    pid=os.getpid(),
+                    rpc=self.rpc_addr,
+                    pub=self.pub_addr,
+                    version=get_version(),
+                    replaced=index.replaced,
+                )
+                log.info("daemon_listening", rpc=self.rpc_addr, pub=self.pub_addr)
+                self._ready.set()
+                if self._warmup:
+                    if self._embedder is not None:
+                        warmup_tasks.append(
+                            asyncio.create_task(asyncio.to_thread(self._embedder.warmup))
+                        )
+                    if self._reranker is not None:
+                        warmup_tasks.append(
+                            asyncio.create_task(asyncio.to_thread(self._reranker.warmup))
+                        )
+                prepare = asyncio.create_task(
+                    self._prepare(index, indexer, index_tasks), name="prepare"
+                )
+                prepare.add_done_callback(self._stop_when_it_fails)
+                index_tasks.append(prepare)
+                await rpc.serve()
+            finally:
+                rpc.close()
         finally:
             self.request_shutdown()
             try:
@@ -424,69 +373,66 @@ class Daemon:
                     if not task.cancelled():
                         task.result()
             finally:
-                if relay_task is not None:
-                    relay_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await relay_task
                 # Scheduled native warmups finish even if their executor await is queued.
                 for task in warmup_tasks:
                     with contextlib.suppress(Exception, asyncio.CancelledError):
                         await task
                 self._cleanup()
-                self._notify_push.close()
-                progress_pull.close()
-                self._rpc.close()
                 pub.close()
                 ctx.term()
                 log.info("daemon_stopped")
 
-    async def _publish_index_output(self, output: IndexerOutput) -> None:
-        """Project typed indexing output onto the existing notification protocol."""
-        notification: Notification
-        match output:
-            case RunningJob():
-                notification = ProgressNotification(
-                    repo_path=output.work.repo_path,
-                    phase=output.phase,
-                    current=output.current,
-                    total=output.total,
-                )
-            case BuildReady():
-                notification = ReadyNotification(
-                    repo_path=output.at.repo.repo_path,
-                    ref=output.at.snapshot_sha,
-                    chunks=output.counts.total,
-                    embedded=output.counts.embedded,
-                    edges=output.result.stats.total_edges,
-                    elapsed=round(output.result.stats.elapsed_seconds, 2),
-                )
-            case EmbeddingEnded():
-                notification = EmbedEndedNotification(
-                    repo_path=output.at.repo.repo_path,
-                    ref=output.at.snapshot_sha,
-                    chunks=output.counts.total,
-                    embedded=output.counts.embedded,
-                    outcome=output.outcome,
-                )
-            case IndexingError():
-                notification = IndexErrorNotification(
-                    repo_path=output.repo_path, message=output.message
-                )
-            case watcher.WatchedTarget() | watcher.DirtyWorktree():
-                notification = AutoRebuildNotification(
-                    repo_path=output.repo_path, new_ref=output.snapshot_sha
-                )
-            case CollectionPhase.STARTED:
-                notification = GcStartedNotification()
-            case CollectionPhase.ENDED:
-                notification = GcEndedNotification()
-            case CollectionProgress():
-                notification = GcProgressNotification(current=output.current, total=output.total)
-            case _:
-                assert_never(output)
-        await self._notify_push.send(notification.model_dump_json().encode())
 
-    async def _notification_relay(self, pull: zmq.asyncio.Socket, pub: zmq.asyncio.Socket) -> None:
-        """Forward notifications from inproc PULL to PUB."""
-        while True:
-            await pub.send(await pull.recv())
+def publish(pub: zmq.asyncio.Socket, event: ActivityEvent) -> None:
+    """Send *event*'s notification on *pub*, on the loop that owns it."""
+    notification = notification_of(event)
+    if notification is not None:
+        pub.send(notification.model_dump_json().encode())
+
+
+def notification_of(output: ActivityEvent) -> Notification | None:
+    """The protocol notification that publishes *output*; `None` for one with no notification."""
+    notification: Notification
+    match output:
+        case WorkProgress():
+            notification = ProgressNotification(
+                work=output.work,
+                phase=output.phase,
+                current=output.current,
+                total=output.total,
+            )
+        case BuildReady():
+            notification = ReadyNotification(
+                repo_path=output.at.repo.repo_path,
+                ref=output.at.snapshot_sha,
+                chunks=output.counts.total,
+                embedded=output.counts.embedded,
+                edges=output.result.stats.total_edges,
+                elapsed=round(output.result.stats.elapsed_seconds, 2),
+            )
+        case EmbeddingEnded():
+            notification = EmbedEndedNotification(
+                repo_path=output.at.repo.repo_path,
+                ref=output.at.snapshot_sha,
+                chunks=output.counts.total,
+                embedded=output.counts.embedded,
+                outcome=output.outcome,
+            )
+        case IndexingError():
+            notification = IndexErrorNotification(
+                repo_path=output.repo_path, message=output.message
+            )
+        case watcher.WatchedTarget() | watcher.DirtyWorktree():
+            notification = AutoRebuildNotification(
+                repo_path=output.repo_path, new_ref=output.snapshot_sha
+            )
+        case WorkEnded(work=CollectWork()):
+            notification = GcEndedNotification()
+        case WorkEnded(work=MigrateWork()):
+            notification = MigrationEndedNotification()
+        case WorkEnded():
+            # A build ends with `BuildReady`, an embed with `EmbeddingEnded`.
+            return None
+        case _:
+            assert_never(output)
+    return notification

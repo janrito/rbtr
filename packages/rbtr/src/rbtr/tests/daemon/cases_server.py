@@ -9,12 +9,13 @@ from __future__ import annotations
 import asyncio
 import errno
 import threading
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import dataframely as dy
 import pygit2
 import pytest
 import structlog
@@ -39,12 +40,14 @@ from rbtr.daemon.messages import (
 )
 from rbtr.daemon.server import Daemon
 from rbtr.daemon.status import remove_status
-from rbtr.domain.models import Chunk
-from rbtr.git import FileEntry, normalise_repo_path
-from rbtr.index import build, maintenance
+from rbtr.domain.rules import FileRow
+from rbtr.git import normalise_repo_path
+from rbtr.index import maintenance
+from rbtr.index.build import build_index
 from rbtr.index.index import Index
 from rbtr.index.indexer import Indexer
-from rbtr.index.progress import RepoProgressCallback
+from rbtr.index.progress import ProgressCallback
+from rbtr.languages import extract
 from rbtr.tests.conftest import StubModel
 
 
@@ -83,9 +86,11 @@ def message_multiple_bodies(rpc_peer: zmq.Socket[bytes]) -> MalformedMessage:
     )
 
 
-def case_shutdown_request(runtime_dir: Path) -> StopScenario:
+def case_shutdown_request(runtime_dir: Path, empty_index: Index) -> StopScenario:
     """A shutdown request is answered, and the daemon stops cleanly."""
-    server = Daemon(runtime_dir, index=None, idle_poll_interval=60.0, busy_poll_interval=60.0)
+    server = Daemon(
+        runtime_dir, index=empty_index, idle_poll_interval=60.0, busy_poll_interval=60.0
+    )
 
     def stop() -> None:
         with DaemonClient(runtime_dir) as client:
@@ -178,14 +183,14 @@ def case_shutdown_during_build(
     repo_path = normalise_repo_path(git_repo.workdir)
     index.register(repo_path)
     server = Daemon(runtime_dir, index=index, idle_poll_interval=60.0, busy_poll_interval=60.0)
-    extract = build.extract_file
+    batch = extract.extract_batch
 
-    def held_extract(entry: FileEntry, language: str) -> list[Chunk]:
+    def held_extract(files: dy.DataFrame[FileRow]) -> extract.Extraction:
         write_started.set()
         assert write_released.wait(20), "file extraction was not released"
-        return extract(entry, language)
+        return batch(files)
 
-    mocker.patch.object(build, "extract_file", side_effect=held_extract)
+    mocker.patch.object(extract, "extract_batch", side_effect=held_extract)
 
     def stop() -> None:
         try:
@@ -214,15 +219,16 @@ def case_shutdown_during_maintenance(
     cleanup_seen: list[bool] = []
     loop_seen: Future[asyncio.AbstractEventLoop] = Future()
     submit = asyncio.run_coroutine_threadsafe
+    to_thread = asyncio.to_thread
 
-    def capture[Result](
-        coroutine: Coroutine[None, None, Result], loop: asyncio.AbstractEventLoop
-    ) -> Future[Result]:
+    async def capture[**Params, Result](
+        function: Callable[Params, Result], /, *args: Params.args, **kwargs: Params.kwargs
+    ) -> Result:
         if not loop_seen.done():
-            loop_seen.set_result(loop)
-        return submit(coroutine, loop)
+            loop_seen.set_result(asyncio.get_running_loop())
+        return await to_thread(function, *args, **kwargs)
 
-    def work(index: Index, *, now: datetime, on_progress: RepoProgressCallback) -> None:
+    def work(index: Index, *, now: datetime, on_progress: ProgressCallback) -> None:
         write_started.set()
         assert write_released.wait(20), "maintenance was not released"
         maintenance.run_maintenance(index, now=now, on_progress=on_progress)
@@ -233,7 +239,7 @@ def case_shutdown_during_maintenance(
         for _ in range(4):
             await asyncio.sleep(0)
 
-    mocker.patch.object(asyncio, "run_coroutine_threadsafe", side_effect=capture)
+    mocker.patch.object(asyncio, "to_thread", side_effect=capture)
     mocker.patch("rbtr.index.indexer.run_maintenance", side_effect=work)
 
     def stop() -> None:
@@ -250,21 +256,18 @@ def case_shutdown_during_maintenance(
 
 
 def case_job_worker_fails(
-    runtime_dir: Path, empty_index: Index, fake_repo: str, mocker: MockerFixture
+    runtime_dir: Path, empty_index: Index, mocker: MockerFixture
 ) -> StopScenario:
     """An error the job worker does not expect stops the daemon, logged,
     rather than leaving it answering reads with nothing being built."""
     server = Daemon(
         runtime_dir, index=empty_index, idle_poll_interval=60.0, busy_poll_interval=60.0
     )
-    mocker.patch.object(Indexer, "next_job", side_effect=RuntimeError("unexpected"))
-
-    def stop() -> None:
-        # A watch wakes the worker, which looks for its next job.
-        with DaemonClient(runtime_dir) as client:
-            client.send(WatchRequest(repo_path=fake_repo, refs=["HEAD"]))
-
-    return StopScenario(server=server, stop=stop, raised=["unexpected"], logged=["task_failed"])
+    mocker.patch.object(Indexer, "next_work", side_effect=RuntimeError("unexpected"))
+    # The worker looks for its first job as it starts, so nothing else is needed.
+    return StopScenario(
+        server=server, stop=lambda: None, raised=["unexpected"], logged=["task_failed"]
+    )
 
 
 def case_rejected_watch_does_not_wake_worker(
@@ -272,15 +275,15 @@ def case_rejected_watch_does_not_wake_worker(
 ) -> StopScenario:
     server = Daemon(runtime_dir, empty_index, idle_poll_interval=60.0)
     initial_selection = threading.Event()
-    select = Indexer.next_job
+    select = Indexer.next_work
 
-    def next_job(service: Indexer) -> None:
+    def next_work(service: Indexer) -> None:
         if initial_selection.is_set():
             raise RuntimeError("unexpected")
         assert select(service) is None
         initial_selection.set()
 
-    mocker.patch.object(Indexer, "next_job", next_job)
+    mocker.patch.object(Indexer, "next_work", next_work)
 
     def stop() -> None:
         assert initial_selection.wait(10), "initial empty selection did not finish"
@@ -311,8 +314,9 @@ def case_watcher_fails(
 def case_stop_with_running_and_queued_rpc(
     fails: bool,
     runtime_dir: Path,
-    seeded_index: Index,
+    index: Index,
     fake_repo: str,
+    daemon_commit: str,
     held_query: None,
     query_started: threading.Event,
     query_released: threading.Event,
@@ -320,7 +324,10 @@ def case_stop_with_running_and_queued_rpc(
     rpc_peer: zmq.Socket[bytes],
     mocker: MockerFixture,
 ) -> StopScenario:
-    server = Daemon(runtime_dir, seeded_index, idle_poll_interval=60)
+    # Built here, not by `seeded_index`: a case's own fixtures are set up
+    # for every case of the union, and another case's patches would apply.
+    build_index(fake_repo, daemon_commit, index)
+    server = Daemon(runtime_dir, index, idle_poll_interval=60)
     fail = threading.Event()
 
     def interval() -> float:
@@ -376,8 +383,10 @@ def case_stop_with_running_and_queued_rpc(
     )
 
 
-def case_reply_transport_fails(runtime_dir: Path, mocker: MockerFixture) -> StopScenario:
-    server = Daemon(runtime_dir, idle_poll_interval=60)
+def case_reply_transport_fails(
+    runtime_dir: Path, empty_index: Index, mocker: MockerFixture
+) -> StopScenario:
+    server = Daemon(runtime_dir, empty_index, idle_poll_interval=60)
     error = zmq.ZMQError(errno.EIO)
     mocker.patch.object(zmq.asyncio.Socket, "send_multipart", side_effect=error)
 

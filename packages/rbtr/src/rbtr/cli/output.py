@@ -28,8 +28,9 @@ from rich.table import Table
 from rich.text import Text
 
 from rbtr.config import config
-from rbtr.daemon.dto import RefOut, SearchHitOut, SymbolOut, SymbolRefOut
+from rbtr.daemon.dto import OpinionOut, RefOut, SearchHitOut, SymbolOut, SymbolRefOut
 from rbtr.daemon.messages import (
+    ActiveJob,
     ChangedSymbol,
     ChangedSymbolsResponse,
     DaemonConfigResponse,
@@ -42,6 +43,9 @@ from rbtr.daemon.messages import (
     IndexState,
     ListSymbolsResponse,
     OkResponse,
+    OpinionListResponse,
+    OpinionRecordResponse,
+    OpinionRetractResponse,
     ReadSymbolResponse,
     SearchResponse,
     StatusResponse,
@@ -51,8 +55,9 @@ from rbtr.daemon.messages import (
     WatchSetResponse,
 )
 from rbtr.daemon.status import DaemonStatusReport
-from rbtr.domain.models import ChangeKind
+from rbtr.domain.models import BuildWork, ChangeKind, CollectWork, EmbedWork, MigrateWork
 from rbtr.errors import ExitCode, RbtrError
+from rbtr.index.activity import ActivityEvent, WorkProgress
 
 # Shared change vocabulary with the pi/TUI renderer: sigil + rich
 # style per change kind, and the added→modified→removed order.
@@ -207,6 +212,12 @@ def progress_reporter(*labels: str) -> Iterator[list[ProgressCallback]]:
         yield [_make_progress_callback(progress, tid) for tid in task_ids]
 
 
+def draw_progress(bar: ProgressCallback, event: ActivityEvent) -> None:
+    """Draw *event* on *bar* when it reports the progress of running work."""
+    if isinstance(event, WorkProgress):
+        bar(event.current, event.total)
+
+
 def _short_path(file_path: str) -> str:
     """Shorten a file path relative to CWD when possible."""
     try:
@@ -258,6 +269,12 @@ def _print_rich(model: BaseModel) -> None:
             _render_unwatch_response(model)
         case ForgetResponse():
             _render_forget_response(model)
+        case OpinionRecordResponse():
+            _render_opinion_record_response(model)
+        case OpinionRetractResponse():
+            _out.print(f"[green]retracted[/]  {', '.join(model.retracted)}")
+        case OpinionListResponse():
+            _render_opinion_list_response(model)
         case _:
             msg = f"No rich renderer for {type(model).__name__}"
             raise TypeError(msg)
@@ -380,21 +397,18 @@ def _render_chunk(symbol: SymbolOut) -> None:
     t.append(f"  {symbol.name}")
     _out.print(t)
 
-    # Detail line — scope and metadata
-    if symbol.scope or symbol.metadata:
+    # Detail line — scope and the imports it makes
+    if symbol.scope or symbol.imports:
         d = Text("  ")
         if symbol.scope:
             d.append(symbol.scope, style="dim")
-        if symbol.metadata:
-            meta = symbol.metadata
-            if symbol.scope:
+        for meta in symbol.imports:
+            if d.plain.strip():
                 d.append("  ", style="dim")
             if meta.module:
                 d.append(meta.module, style="dim")
             if meta.names:
                 d.append(f" ({meta.names})", style="dim")
-            if meta.dots:
-                d.append(f" dots={meta.dots}", style="dim")
         _out.print(d)
 
     _out.print(
@@ -468,6 +482,12 @@ def _render_daemon_status_report(response: DaemonStatusReport) -> None:
         _out.print(f"   [dim]rpc:[/] {response.rpc}")
     if response.pub is not None:
         _out.print(f"   [dim]pub:[/] {response.pub}")
+    if (replaced := response.replaced) is not None:
+        _out.print(
+            f"[yellow]![/]  replaced an index from schema {replaced.stored or 'unknown'}, \
+too old to migrate, at {replaced.replaced_at.astimezone():%Y-%m-%d %H:%M}: \
+every repository must be indexed again"
+        )
 
 
 def _render_daemon_config_response(response: DaemonConfigResponse) -> None:
@@ -503,6 +523,10 @@ def _render_status_response(response: StatusResponse) -> None:
     match response.state:
         case IndexState.NO_INDEX:
             _out.print("[red]✗[/]  the index does not exist")
+        case IndexState.MIGRATING:
+            _out.print(
+                f"[yellow]![/]  migrating the index's files; reads wait until it ends  {loc}"
+            )
         case IndexState.REPO_NOT_INDEXED if response.repo_path is None:
             _out.print(f"[red]✗[/]  no repo is indexed  {loc}")
         case IndexState.REPO_NOT_INDEXED:
@@ -538,21 +562,24 @@ def _render_status_response(response: StatusResponse) -> None:
             f"[yellow]![/]  {count} untracked files in {repo_path} not indexed \
 (over max_untracked_files): add their directories to .gitignore or .git/info/exclude"
         )
-    if response.active_build is not None:
-        job = response.active_build
-        pct = f" ({100 * job.current / job.total:.0f}%)" if job.total > 0 else ""
-        elapsed = _format_elapsed(job.elapsed_seconds)
-        _out.print(
-            f"[cyan]⟳[/]  Building: {job.ref[:12]} — "
-            f"{job.phase} {job.current}/{job.total}{pct} — {elapsed}"
-        )
-    if response.active_embed is not None:
-        ej = response.active_embed
-        pct = f" ({100 * ej.current / ej.total:.0f}%)" if ej.total > 0 else ""
-        elapsed = _format_elapsed(ej.elapsed_seconds)
-        _out.print(
-            f"[magenta]↻[/]  Embedding: {ej.ref[:12]} — {ej.current}/{ej.total}{pct} — {elapsed}"
-        )
+    for job in response.active:
+        _out.print(_fmt_active(job))
+
+
+def _fmt_active(job: ActiveJob) -> str:
+    """Render one piece of running work as a single line: what, how far, how long."""
+    pct = f" ({100 * job.current / job.total:.0f}%)" if job.total > 0 else ""
+    counts = f"{job.current}/{job.total}{pct}"
+    elapsed = _format_elapsed(job.elapsed_seconds)
+    match job.work:
+        case BuildWork():
+            return f"[cyan]⟳[/]  Building: {job.work.ref[:12]} — {job.phase} {counts} — {elapsed}"
+        case EmbedWork():
+            return f"[magenta]↻[/]  Embedding: {job.work.ref[:12]} — {counts} — {elapsed}"
+        case CollectWork():
+            return f"[cyan]⟳[/]  Collecting: {counts} — {elapsed}"
+        case MigrateWork():
+            return f"[cyan]⟳[/]  Migrating index files: {counts} — {elapsed}"
 
 
 def _render_watch_set_response(response: WatchSetResponse) -> None:
@@ -637,6 +664,38 @@ def _render_forget_response(response: ForgetResponse) -> None:
         _out.print(f"[green]{verb}[/]  {repo_path}")
     if not response.dry_run:
         _out.print("[dim]   run `rbtr gc` to reclaim the freed space[/]")
+
+
+def _render_opinion(opinion: OpinionOut) -> None:
+    """A header of what identifies it, the statement, then the example."""
+    t = Text()
+    t.append(opinion.id, style="bold")
+    t.append(f"  {opinion.language}  {opinion.state}", style="dim")
+    if opinion.superseded_by is not None:
+        t.append(f"  superseded by {opinion.superseded_by}", style="yellow")
+    t.append(f"  {opinion.created_at:%Y-%m-%d %H:%M}", style="dim")
+    t.append(f"  {opinion.origin}", style="dim")
+    if opinion.repo_path is not None:
+        t.append(f"  {opinion.repo_path}", style="dim")
+    _out.print(t)
+    _out.print(f"  {opinion.statement}")
+    _out.print(Syntax(opinion.example, "diff", theme="monokai"))
+    _out.print()  # blank line between opinions
+
+
+def _render_opinion_record_response(response: OpinionRecordResponse) -> None:
+    _out.print("[green]recorded[/]")
+    _render_opinion(response.opinion)
+    for id_ in response.superseded:
+        _out.print(f"[yellow]superseded[/] {id_}")
+
+
+def _render_opinion_list_response(response: OpinionListResponse) -> None:
+    if not response.opinions:
+        _out.print("[dim]no opinions[/]")
+        return
+    for opinion in response.opinions:
+        _render_opinion(opinion)
 
 
 def _render_gc_response(response: GcResponse) -> None:

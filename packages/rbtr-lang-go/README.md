@@ -25,12 +25,26 @@ func Greet(name string) string { … }   // function "Greet"
 type Server struct { … }               // class "Server"
 func (s *Server) Start() { … }         // method "Start", scope "Server"
 const MaxConns = 100                   // variable "MaxConns"
-import "fmt"                           // import, metadata {module: fmt}
+import "fmt"                           // import, imports [{module: fmt}]
 ```
 
 ## Embedded / injected chunks
 
 None. Go does not embed other languages.
+
+## Limitations
+
+rbtr resolves calls by the names they are written with, without types
+or control flow. These are what that gets wrong in this language; each
+is a strict expected failure, so fixing one fails its test.
+
+- A Go import of a directory whose package is named otherwise binds the directory's
+  name: Go binds the declared package name, which is in the imported files, not the
+  import. Pinned by `test_an_import_binds_the_packages_declared_name`.
+- A call on a call's result (`NewStore().Load()`) reaches nothing: a function's
+  written return type is not recorded. A call through a struct field declared in
+  another file than the call reaches nothing too: fields are read within one file.
+  Pinned by `test_a_factorys_return_reaches_the_method`.
 
 ## Grammar & dependencies
 

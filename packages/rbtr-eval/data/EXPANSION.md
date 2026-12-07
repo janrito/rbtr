@@ -10,202 +10,205 @@ ablation in `measure` isolates the effect of each channel.
 | field         | value                                         |
 | ------------- | --------------------------------------------- |
 | model         | `openai-chat:deepseek/deepseek-v4-flash-0731` |
-| total queries | 3640                                          |
-| expanded      | 3640 / 3640 (100%)                            |
+| total queries | 4820                                          |
+| expanded      | 4820 / 4820 (100%)                            |
 
 ## Per-kind breakdown
 
 | query_kind | n    | avg_keywords | avg_variants |
 | ---------- | ---- | ------------ | ------------ |
-| code       | 580  | 5.1          | 2.0          |
-| concept    | 1623 | 5.1          | 2.0          |
-| identifier | 1437 | 4.9          | 2.0          |
+| code       | 897  | 5.1          | 1.9          |
+| concept    | 2240 | 5.1          | 2.0          |
+| identifier | 1683 | 4.9          | 2.0          |
 
 ## Per-repo breakdown
 
 | slug               | total | expanded | rate |
 | ------------------ | ----- | -------- | ---- |
-| anthropics__skills | 737   | 737      | 100% |
-| astral-sh__uv      | 916   | 916      | 100% |
-| badlogic__pi-mono  | 647   | 647      | 100% |
-| django__django     | 751   | 751      | 100% |
-| rbtr__rbtr         | 589   | 589      | 100% |
+| anthropics__skills | 1215  | 1215     | 100% |
+| astral-sh__uv      | 1086  | 1086     | 100% |
+| badlogic__pi-mono  | 866   | 866      | 100% |
+| django__django     | 968   | 968      | 100% |
+| rbtr__rbtr         | 685   | 685      | 100% |
 
 ## Per-provenance breakdown
 
 | provenance | total | expanded | rate |
 | ---------- | ----- | -------- | ---- |
-| body       | 967   | 967      | 100% |
-| concept    | 1576  | 1576     | 100% |
-| docstring  | 389   | 389      | 100% |
-| name       | 708   | 708      | 100% |
+| body       | 1422  | 1422     | 100% |
+| concept    | 2124  | 2124     | 100% |
+| docstring  | 512   | 512      | 100% |
+| name       | 762   | 762      | 100% |
 
 ## Examples
 
-### concept: `DirtyWorktree` (`rbtr__rbtr`)
+### concept: `FileResponseTests` (`django__django`)
 
 ````python
-represent a repository with uncommitted working tree changes
+test FileResponse headers for content length, type, and disposition
 ````
 
-- **keywords:** git_status, dirty_worktree, diff, unstaged_changes, working_copy
-- **variants:** list files that have been modified but not yet staged, model a repo
-  state with pending modifications
+- **keywords:** content_length, Content-Disposition, mime_type, send_file,
+  response_headers
+- **variants:** assert FileResponse sends correct Content-Length and Content-Type,
+  verify download response header metadata
 
-### concept: `agentDirEnvName` (`badlogic__pi-mono`)
-
-````javascript
-what environment variable sets the agent working directory
-````
-
-- **keywords:** PWD, WORKDIR, cwd, AGENT_HOME, chdir
-- **variants:** which env var controls the process current directory, how to configure
-  the base directory for the agent
-
-### concept: `_KEPT_REF_PREFIXES` (`rbtr__rbtr`)
-
-````python
-which git reference namespaces are preserved when keeping refs
-````
-
-- **keywords:** refs/keep, keep_refs, filter_refs, ref_scope, namespaces
-- **variants:** which ref prefixes are retained when refs are kept during fetch/clone,
-  what ref namespaces survive the keep filters applied to git references
-
-### concept: `MCP Servers` (`anthropics__skills`)
-
-````markdown
-how to connect an agent to external services like GitHub using MCP
-````
-
-- **keywords:** mcp_client, MCP_SERVER, tool_connector, add_tool, register_tool
-- **variants:** set up MCP server endpoints for the agent, register external API tools
-  on the agent
-
-### concept: `extra_build_requires_for` (`astral-sh__uv`)
-
-````rust
-look up additional build dependencies needed for a specific package
-````
-
-- **keywords:** extra_dependencies, build_requires, requires_dist, deps,
-  install_requires
-- **variants:** what additional libraries must be installed to compile this package,
-  find the transitive dependency list of required components
-
-### identifier: `DECIMAL_SEPARATOR` (`django__django`)
-
-````python
-# The *_INPUT_FORMATS strings use the Python strftime format syntax,
-# see https://docs.python.org/library/datetime.html#strftime-strptime-behavior
-# DATE_INPUT_FORMATS =
-# TIME_INPUT_FORMATS =
-# DATE
-````
-
-- **keywords:** strftime_format, datetime_format, locale_date_formats,
-  parse_date_patterns, input_datetime_formats
-- **variants:** list of strftime patterns used to parse incoming date strings, configure
-  accepted datetime input layouts for form fields
-
-### identifier: `--sidebar-width` (`badlogic__pi-mono`)
-
-````css
-:root::--sidebar-width
-````
-
-- **keywords:** sidebar_width, --aside-width, side-panel-width, --nav-width, rail-width
-- **variants:** CSS custom property defining the horizontal measurement of the side
-  navigation panel, design token controlling the width of the application sidebar layout
-
-### identifier: `hue:` (`astral-sh__uv`)
-
-````rst
-hue:
-````
-
-- **keywords:** color_hue, hue_value, color_wheel_angle, hsv_hue, rotate_hue
-- **variants:** the hue component of a color in HSL or HSV color space, adjust or rotate
-  the hue angle of a color
-
-### identifier: `Style guide` (`astral-sh__uv`)
-
-````markdown
-Style guide
-````
-
-- **keywords:** coding_standards, style_guide, linting_rules, code_conventions,
-  formatting_rules
-- **variants:** rules and conventions for writing consistent code, documented best
-  practices for code formatting and style
-
-### identifier: `Message Flow` (`badlogic__pi-mono`)
-
-````markdown
-@mariozechner/pi-agent-core::Core Concepts::Message Flow
-````
-
-- **keywords:** message_pipeline, message_routing, msg_flow, messaging_lifecycle,
-  conversation_flow
-- **variants:** how messages are routed and processed through the system, end-to-end
-  path a message takes through the agent core
-
-### code: `on_email` (`badlogic__pi-mono`)
+### concept: `ARTIFACT_REGISTRY_TOKEN` (`astral-sh__uv`)
 
 ````bash
-# Creates event per email — will flood the queue
-on_email() { echo '{"type":"immediate"...}' > /workspace/events/email-$ID.json; }
+how to authenticate with Google Cloud artifact registry
 ````
 
-- **keywords:** on_email, event_queue, immediate_event, email_handler, event_flood
-- **variants:** write an immediate email event to the events directory, emit one event
-  JSON file per incoming email
+- **keywords:** gcloud auth configure-docker, credential_helper, service_account_key,
+  docker login
+- **variants:** set up registry credentials for pulling container images, configure
+  docker access to the Google artifact registry
 
-### code: `__init__` (`anthropics__skills`)
-
-````python
-def __init__(self, command: str, args: list[str] = None, env: dict[str, str] = None):
-        super().__init__()
-        self.command = command
-        self.args = args or []
-        self.env = env
-````
-
-- **keywords:** **init**, command, args, env, process_parameters
-- **variants:** constructor storing command, arguments, and environment variables,
-  initialize process with command line and env dict
-
-### code: `--md-code-hl-special-color` (`astral-sh__uv`)
-
-````css
---md-code-hl-special-color: var(--electron);
-````
-
-- **keywords:** --md-code-hl-special-color, --electron, css_variable, highlight,
-  markdown_code
-- **variants:** special syntax highlighting color for markdown code blocks set to
-  electron color
-
-### code: `setSortMode` (`badlogic__pi-mono`)
+### concept: `EXTENSION_VERSION` (`rbtr__rbtr`)
 
 ````typescript
-setSortMode(sortMode: SortMode): void {
-		this.sortMode = sortMode;
-	}
+where to read the extension version number from package.json
 ````
 
-- **keywords:** setSortMode, sortMode, SortMode, setter, update_sort
-- **variants:** setter that assigns the sort mode field, configure the sorting
-  preference
+- **keywords:** manifest.version, packageJson.version, read_package, app_version,
+  getVersion
+- **variants:** how to access the version field from the extension manifest, which file
+  stores the extension version metadata
 
-### code: `edges` (`rbtr__rbtr`)
+### concept: `getClass` (`django__django`)
 
-````sql
-SELECT count(*)
-FROM edges
-WHERE repo_id = $repo_id AND commit_sha = $commit_sha
+````javascript
+retrieve the class attribute value from an element
 ````
 
-- **keywords:** count, edges, repo_id, commit_sha, WHERE
-- **variants:** count edge rows for a given repository and commit, SQL aggregate count
-  matching repo and commit shas
+- **keywords:** getAttribute, className, classList, attr, dataset
+- **variants:** read the css class name property off a dom node, extract the class
+  property from a DOM element
+
+### concept: `#nav-sidebar .module td` (`django__django`)
+
+````css
+Prevent table cells from wrapping in the navigation sidebar module
+````
+
+- **keywords:** white-space: nowrap, table-layout: fixed, overflow: hidden, word-break,
+  shrink-wrap
+- **variants:** keep sidebar cell text on a single line, disable text wrap in nav table
+  widget
+
+### identifier: `MONTH_DAY_FORMAT` (`django__django`)
+
+````python
+MONTH_DAY_FORMAT
+````
+
+- **keywords:** month_day, MM_DD_FORMAT, date_format_short, day_month_style
+- **variants:** format a date showing only month and day, date pattern with month and
+  day components
+
+### identifier: `install_cold` (`astral-sh__uv`)
+
+````python
+"""Resolve a set of dependencies using pip-tools, from a cold cache.
+````
+
+- **keywords:** resolve_dependencies, pip_compile, dependency_resolver,
+  install_requirements, lock_dependencies
+- **variants:** install python package dependencies from scratch without cached
+  downloads, compile a requirements lock file for a python project with an empty package
+  cache
+
+### identifier: `available` (`rbtr__rbtr`)
+
+````typescript
+/** ``true`` if the daemon has been reachable at least once this session.
+````
+
+- **keywords:** daemon_ever_connected, service_was_reachable, daemon_online_once,
+  had_reachability
+- **variants:** whether the background service has ever responded during this run, flag
+  indicating at least one successful connection to the daemon in the current session
+
+### identifier: `mfunc` (`django__django`)
+
+````javascript
+// from ticket 14045
+````
+
+- **keywords:** issue_14045, ticket_14045, bug_14045, task_14045, case_14045
+- **variants:** work item tracked under number 14045, reference code related to trouble
+  ticket 14045
+
+### identifier: `acycle_key` (`django__django`)
+
+````python
+acycle_key
+````
+
+- **keywords:** annual_cycle, yearly_rate, per_annum_renewal, daily_recurrence,
+  periodic_cycle
+- **variants:** repeat according to a calendar interval, frequency expressed per year
+
+### code: `RequestContextProcessorTests` (`django__django`)
+
+````python
+@override_settings(
+    ROOT_URLCONF="context_processors.urls",
+    TEMPLATES=[
+        {
+            "BACKEND": "django.template.backends.django.DjangoTemplates",
+            "APP_DIRS": True,
+````
+
+- **keywords:** override_settings, ROOT_URLCONF, context_processors, TEMPLATES,
+  DjangoTemplates
+- **variants:** decorator configuring test URLconf and template backend, set
+  ROOT_URLCONF and Django template settings for a test
+
+### code: `homeassistant.components.kodi` (`astral-sh__uv`)
+
+````markdown
+# homeassistant.components.kodi
+pykodi==0.2.7
+````
+
+- **keywords:** kodi, pykodi, KodiClient, media_player, home_assistant_component
+- **variants:** Home Assistant integration for the Kodi media player, pykodi client
+  library wrapper module
+
+### code: `repo` (`rbtr__rbtr`)
+
+````typescript
+repo = mkdtempSync(join(tmpdir(), `rbtr-r-${randomBytes(3).toString("hex")}-`))
+````
+
+- **keywords:** mkdtempSync, tmpdir, randomBytes, create_temp_directory, temp_dir
+- **variants:** create a unique temporary directory with a random suffix, make a temp
+  folder named with random hex id
+
+### code: `content-related` (`django__django`)
+
+````html
+<div id="content-related" class="sidebar">
+<div class="module">
+<h2>{% translate 'Model groups' %}</h2>
+<ul>
+{% regroup models by app_config as grouped_models %}
+{% for group in grouped_models %}
+````
+
+- **keywords:** regroup, models, app_config, grouped_models, sidebar
+- **variants:** group the models list by their application in a Django template, display
+  model groups sorted by app config in the sidebar
+
+### code: `submit_row` (`django__django`)
+
+````python
+def submit_row(context):
+    """
+    Display the row of buttons for delete and save.
+````
+
+- **keywords:** submit_row, action_buttons, save_delete, row_actions, context_widgets
+- **variants:** render the button group with save and delete actions for each row,
+  display row-level delete and save buttons

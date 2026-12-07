@@ -1,14 +1,17 @@
 {
   "kind": "daemon_config",
-  "rbtr_version": "2026.6.1",
+  "rbtr_version": "2026.9.0",
   "config": {
     "data_dir": "data/index",
     "config_dir": "data/config",
     "log_dir": "data/logs",
     "db_name": "index.duckdb",
     "max_file_size": 524288,
+    "max_untracked_files": 1000,
     "chunk_lines": 50,
     "chunk_overlap": 5,
+    "content_sniff_chars": 2048,
+    "embed": true,
     "embedding_model": "Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf",
     "query_instruction": "Instruct: Given a code search query, retrieve relevant code or documentation\nQuery:",
     "embedding_pooling_type": 3,
@@ -18,6 +21,8 @@
     "embedding_batch_size": 32,
     "embedding_page_size": 1000,
     "insert_batch_size": 512,
+    "duckdb_memory_limit": 1073741824,
+    "duckdb_threads": 5,
     "reranker_model": "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf",
     "reranker_settings": {
       "concept": {
@@ -37,17 +42,29 @@
     "json_output": true,
     "log_level": "INFO",
     "log_format": "auto",
-    "log_max_bytes": 10485760,
+    "log_max_size": 10485760,
     "log_backup_count": 5,
     "embed_idle_timeout": 300,
+    "max_concurrent_reads": 2,
     "idle_poll_interval": 5.0,
     "busy_poll_interval": 30.0,
-    "daemon_wait_budget_s": 120.0,
+    "retire_delay_s": 60.0,
+    "maintenance_idle_s": 600.0,
+    "maintenance_interval_s": 21600.0,
+    "forget_after_s": 10800.0,
+    "compact_growth_ratio": 2.0,
+    "daemon_wait_budget_s": 600.0,
     "daemon_start_timeout": 60.0,
     "warmup": true,
-    "retrieval_multiplier_lexical": 5,
-    "retrieval_multiplier_semantic": 10,
+    "retrieval_candidates_lexical": 50,
+    "retrieval_candidates_semantic": 50,
     "max_expansion_keywords": 10,
+    "search_preview_lines": 20,
+    "qualifier_separators": [
+      ".",
+      "#",
+      "/"
+    ],
     "search_weights": {
       "concept": {
         "alpha": 0.5,
@@ -65,7 +82,16 @@
         "gamma": 0.65
       }
     },
+    "follow_steps": 8,
+    "edge_weights": {
+      "calls": 1.0,
+      "imports": 1.0,
+      "inherits": 1.0,
+      "documents": 1.0,
+      "configures": 1.0
+    },
     "db_path": "data/index/index.duckdb",
+    "index_dir": "data/index/index",
     "daemon_log": "data/logs/daemon.log",
     "daemon_stderr": "data/logs/daemon.stderr"
   },
@@ -73,158 +99,164 @@
     {
       "language": "bash",
       "package": "rbtr-lang-bash",
-      "version": "2026.6.1",
-      "extraction_serial": 5
+      "version": "2026.9.0",
+      "extraction_serial": 7
     },
     {
       "language": "c",
       "package": "rbtr-lang-c",
-      "version": "2026.6.1",
-      "extraction_serial": 4
+      "version": "2026.9.0",
+      "extraction_serial": 12
     },
     {
       "language": "cpp",
       "package": "rbtr-lang-cpp",
-      "version": "2026.6.1",
-      "extraction_serial": 6
+      "version": "2026.9.0",
+      "extraction_serial": 17
     },
     {
       "language": "css",
       "package": "rbtr-lang-css",
-      "version": "2026.6.1",
-      "extraction_serial": 4
+      "version": "2026.9.0",
+      "extraction_serial": 6
     },
     {
       "language": "go",
       "package": "rbtr-lang-go",
-      "version": "2026.6.1",
-      "extraction_serial": 4
+      "version": "2026.9.0",
+      "extraction_serial": 10
     },
     {
       "language": "hcl",
       "package": "rbtr-lang-hcl",
-      "version": "2026.6.1",
-      "extraction_serial": 4
+      "version": "2026.9.0",
+      "extraction_serial": 6
     },
     {
       "language": "html",
       "package": "rbtr-lang-html",
-      "version": "2026.6.1",
-      "extraction_serial": 3
+      "version": "2026.9.0",
+      "extraction_serial": 7
     },
     {
       "language": "java",
       "package": "rbtr-lang-java",
-      "version": "2026.6.1",
-      "extraction_serial": 4
+      "version": "2026.9.0",
+      "extraction_serial": 11
     },
     {
       "language": "javascript",
       "package": "rbtr-lang-javascript",
-      "version": "2026.6.1",
-      "extraction_serial": 6
+      "version": "2026.9.0",
+      "extraction_serial": 15
     },
     {
       "language": "json",
       "package": "rbtr-lang-json",
-      "version": "2026.6.1",
-      "extraction_serial": 3
+      "version": "2026.9.0",
+      "extraction_serial": 6
     },
     {
       "language": "less",
       "package": "rbtr-lang-less",
-      "version": "2026.6.1",
-      "extraction_serial": 3
+      "version": "2026.9.0",
+      "extraction_serial": 5
     },
     {
       "language": "markdown",
       "package": "rbtr-lang-markdown",
-      "version": "2026.6.1",
-      "extraction_serial": 5
+      "version": "2026.9.0",
+      "extraction_serial": 9
+    },
+    {
+      "language": "markdown_inline",
+      "package": "rbtr-lang-markdown",
+      "version": "2026.9.0",
+      "extraction_serial": 1
     },
     {
       "language": "plaintext",
       "package": "rbtr",
-      "version": "2026.6.1",
+      "version": "2026.9.0",
       "extraction_serial": 1
     },
     {
       "language": "python",
       "package": "rbtr-lang-python",
-      "version": "2026.6.1",
-      "extraction_serial": 6
+      "version": "2026.9.0",
+      "extraction_serial": 14
     },
     {
       "language": "rst",
       "package": "rbtr-lang-rst",
-      "version": "2026.6.1",
-      "extraction_serial": 4
+      "version": "2026.9.0",
+      "extraction_serial": 7
     },
     {
       "language": "ruby",
       "package": "rbtr-lang-ruby",
-      "version": "2026.6.1",
-      "extraction_serial": 5
+      "version": "2026.9.0",
+      "extraction_serial": 14
     },
     {
       "language": "rust",
       "package": "rbtr-lang-rust",
-      "version": "2026.6.1",
-      "extraction_serial": 6
+      "version": "2026.9.0",
+      "extraction_serial": 17
     },
     {
       "language": "scss",
       "package": "rbtr-lang-scss",
-      "version": "2026.6.1",
-      "extraction_serial": 3
+      "version": "2026.9.0",
+      "extraction_serial": 5
     },
     {
       "language": "sql",
       "package": "rbtr-lang-sql",
-      "version": "2026.6.1",
-      "extraction_serial": 3
+      "version": "2026.9.0",
+      "extraction_serial": 5
     },
     {
       "language": "svelte",
       "package": "rbtr-lang-svelte",
-      "version": "2026.6.1",
-      "extraction_serial": 3
+      "version": "2026.9.0",
+      "extraction_serial": 4
     },
     {
       "language": "toml",
       "package": "rbtr-lang-toml",
-      "version": "2026.6.1",
-      "extraction_serial": 5
+      "version": "2026.9.0",
+      "extraction_serial": 7
     },
     {
       "language": "tree_sitter_query",
       "package": "rbtr-lang-tree-sitter-query",
-      "version": "2026.6.1",
-      "extraction_serial": 2
+      "version": "2026.9.0",
+      "extraction_serial": 4
     },
     {
       "language": "tsx",
       "package": "rbtr-lang-javascript",
-      "version": "2026.6.1",
-      "extraction_serial": 3
+      "version": "2026.9.0",
+      "extraction_serial": 12
     },
     {
       "language": "typescript",
       "package": "rbtr-lang-javascript",
-      "version": "2026.6.1",
-      "extraction_serial": 6
+      "version": "2026.9.0",
+      "extraction_serial": 14
     },
     {
       "language": "vue",
       "package": "rbtr-lang-vue",
-      "version": "2026.6.1",
-      "extraction_serial": 2
+      "version": "2026.9.0",
+      "extraction_serial": 3
     },
     {
       "language": "yaml",
       "package": "rbtr-lang-yaml",
-      "version": "2026.6.1",
-      "extraction_serial": 5
+      "version": "2026.9.0",
+      "extraction_serial": 7
     }
   ]
 }

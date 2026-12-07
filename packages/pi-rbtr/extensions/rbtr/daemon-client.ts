@@ -20,7 +20,8 @@ import { Request as ZmqRequest } from "zeromq";
 
 import type { ResolvedCommand } from "./exec.js";
 import type { DaemonStatusReport, Request, Response } from "./generated/protocol.js";
-import { RbtrReplyError } from "./reply-error.js";
+import { REPLIES } from "./generated/schemas.js";
+import { expectReply } from "./reply-error.js";
 
 /**
  * Returned when ``rbtr daemon status --json`` succeeds.
@@ -38,8 +39,11 @@ export interface SendOptions {
   signal?: AbortSignal;
 }
 
-/** The reply a request of *kind* K gets: ``Response`` narrowed by kind. */
-export type ResponseFor<K extends string> = Extract<Response, { kind: K }>;
+/** A request some daemon handler answers: the requests `REPLIES` pairs with a reply. */
+export type HandledRequest = Extract<Request, { kind: keyof typeof REPLIES }>;
+
+/** The reply a successful request of *kind* K gets, as the handler that answers it declares. */
+export type ResponseFor<K extends HandledRequest["kind"]> = Extract<Response, { kind: (typeof REPLIES)[K] }>;
 
 /**
  * Ask the CLI, run as *resolved*, for the running daemon's status.
@@ -81,8 +85,9 @@ export async function queryDaemonStatus(resolved: ResolvedCommand): Promise<Daem
  * URI) and return the matching response.
  *
  * Throws ``RbtrReplyError`` when the daemon replies with an
- * ``ErrorResponse`` — on success the returned type is narrowed
- * to the response matching the request's ``kind``.
+ * ``ErrorResponse``, and ``UnexpectedReplyError`` for anything but the
+ * reply the protocol names for the request (`REPLIES`), checked against
+ * its schema.
  *
  * The request is sent once and the reply waited for.  A daemon
  * that is indexing serves the request late rather than not at
@@ -91,7 +96,7 @@ export async function queryDaemonStatus(resolved: ResolvedCommand): Promise<Daem
  * which falls back to the CLI.  An abort of *signal* closes the
  * socket and rejects with the signal's reason.
  */
-export async function send<R extends Request>(
+export async function send<R extends HandledRequest>(
   request: R,
   options: SendOptions & { rpcEndpoint: string },
 ): Promise<ResponseFor<R["kind"]>> {
@@ -109,15 +114,11 @@ export async function send<R extends Request>(
     sock.connect(endpoint);
     await sock.send(JSON.stringify(request));
     const [reply] = await sock.receive();
-    const response = JSON.parse(reply.toString()) as Response;
-
-    if (response.kind === "error") {
-      throw new RbtrReplyError(response);
-    }
-
-    // Discriminator guarantees the kind matches the request's
-    // kind for every non-error response (the server is typed).
-    return response as ResponseFor<R["kind"]>;
+    const raw = reply.toString();
+    // The lookup widens the request's kind; the reply was checked against exactly its reply kind.
+    return expectReply(`a ${request.kind} request`, [REPLIES[request.kind]], JSON.parse(raw), raw) as ResponseFor<
+      R["kind"]
+    >;
   } catch (err) {
     if (signal?.aborted) throw signal.reason;
     throw err;

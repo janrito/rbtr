@@ -8,11 +8,16 @@
 -->
 <script lang="ts">
   import { greet } from "./greeter";
+  import { Greeter } from "./greeter";
 
   export let name: string = "world";
 
   function shout(): string {
     return greet(name).toUpperCase();
+  }
+
+  function welcome(greeter: Greeter): string {
+    return greeter.say();
   }
 </script>
 

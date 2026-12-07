@@ -13,8 +13,8 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import type { DaemonStatusReport, ErrorResponse } from "./generated/protocol.js";
-import { RbtrReplyError } from "./reply-error.js";
+import type { DaemonStatusReport, ErrorResponse, Response } from "./generated/protocol.js";
+import { expectReply, RbtrReplyError } from "./reply-error.js";
 
 export interface ResolvedCommand {
   executable: string;
@@ -23,12 +23,17 @@ export interface ResolvedCommand {
 }
 
 /**
- * The rbtr a session runs and what its `daemon status` reported, or the
- * last candidate tried and why its `daemon status` did not answer.
+ * The rbtr a session runs and what its `daemon status` reported; the
+ * last candidate tried and why it did not run; or a candidate that ran
+ * and did not answer within `PROBE_TIMEOUT_MS`.
  */
 export type FoundRbtr =
   | { kind: "found"; command: ResolvedCommand; daemon: DaemonStatusReport }
-  | { kind: "failed"; command: ResolvedCommand; reason: string };
+  | { kind: "failed"; command: ResolvedCommand; reason: string }
+  | { kind: "silent"; command: ResolvedCommand };
+
+/** How long the cascade waits for one candidate's `daemon status`. */
+export const PROBE_TIMEOUT_MS = 30_000;
 
 const UVX_RBTR: ResolvedCommand = { executable: "uvx", baseArgs: ["rbtr", "--json"], description: "uvx rbtr" };
 
@@ -51,7 +56,7 @@ export async function resolveCommand(pi: Pick<ExtensionAPI, "exec">, command: st
     const failed = (reason: string): FoundRbtr => ({ kind: "failed", command: candidate, reason });
     try {
       const result = await pi.exec(candidate.executable, [...candidate.baseArgs, "daemon", "status"], { timeout });
-      if (result.killed) return failed("no answer in time");
+      if (result.killed) return { kind: "silent", command: candidate };
       if (result.code !== 0) return failed(result.stderr.trim().split("\n").at(-1) || `exit ${result.code}`);
       const daemon = statusReport(result.stdout);
       return daemon === null
@@ -68,8 +73,8 @@ export async function resolveCommand(pi: Pick<ExtensionAPI, "exec">, command: st
       { executable: "rbtr", baseArgs: ["--json"], description: "rbtr (PATH)" },
     ];
     for (const candidate of candidates) {
-      const found = await daemonStatus(candidate, 5000);
-      if (found.kind === "found") return found;
+      const found = await daemonStatus(candidate, PROBE_TIMEOUT_MS);
+      if (found.kind !== "failed") return found;
     }
     return daemonStatus(UVX_RBTR);
   }
@@ -170,14 +175,29 @@ export async function runRbtr(
 }
 
 /**
- * Run an rbtr subcommand and parse its single JSON response object.
+ * The rbtr commands run so far, chained. A command run with no daemon
+ * opens the index itself and holds it alone while it runs, so two at
+ * once fail with `index_locked`; each starts when the one before it ends.
  */
-export async function runRbtrJson<T>(
-  pi: ExtensionAPI,
+let previousCommand: Promise<unknown> = Promise.resolve();
+
+/**
+ * Run an rbtr subcommand and return its single JSON reply, one of the
+ * reply *kinds* (checked as `expectReply` does). Commands run one at a
+ * time (`previousCommand`); one aborted while waiting does not start.
+ */
+export async function runRbtrJson<const K extends Response["kind"]>(
+  pi: Pick<ExtensionAPI, "exec">,
   resolved: ResolvedCommand,
   args: string[],
+  kinds: readonly K[],
   options?: { signal?: AbortSignal; timeout?: number },
-): Promise<T> {
-  const result = await runRbtr(pi, resolved, args, options);
-  return JSON.parse(result.stdout) as T;
+): Promise<Extract<Response, { kind: K }>> {
+  const command = previousCommand.then(async () => {
+    options?.signal?.throwIfAborted();
+    const result = await runRbtr(pi, resolved, args, options);
+    return expectReply(`\`rbtr ${args.join(" ")}\``, kinds, JSON.parse(result.stdout), result.stdout);
+  });
+  previousCommand = command.catch(() => undefined);
+  return command;
 }

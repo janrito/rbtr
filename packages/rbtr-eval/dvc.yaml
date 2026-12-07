@@ -207,10 +207,6 @@ stages:
     deps:
       - src/rbtr_eval/index_stage.py
       - src/rbtr_eval/rbtr_cli.py
-      - src/rbtr_eval/sql/index_repos.sql
-      - src/rbtr_eval/sql/index_kinds.sql
-      - src/rbtr_eval/sql/index_languages.sql
-      - src/rbtr_eval/sql/index_totals.sql
       - src/rbtr_eval/templates/index.md.j2
       - ../rbtr/src/rbtr
       - data/rendered_config.json
@@ -232,8 +228,6 @@ stages:
     deps:
       - src/rbtr_eval/index_stage.py
       - src/rbtr_eval/rbtr_cli.py
-      - src/rbtr_eval/sql/embedding_repos.sql
-      - src/rbtr_eval/sql/embedding_totals.sql
       - src/rbtr_eval/templates/embedding.md.j2
       - ../rbtr/src/rbtr
       - data/rendered_config.json
@@ -266,10 +260,9 @@ stages:
       - src/rbtr_eval/shared_schemas.py
       - src/rbtr_eval/kinds.py
       - src/rbtr_eval/templates/benchmarks.md.j2
-      - src/rbtr_eval/templates/mrr_by_repo.vl.json
-      - src/rbtr_eval/templates/mrr_by_provenance.vl.json
-      - src/rbtr_eval/templates/mrr_by_kind.vl.json
-      - src/rbtr_eval/sql/truncated_chunks.sql
+      - src/rbtr_eval/templates/mrr_by_repo.vl.json.j2
+      - src/rbtr_eval/templates/mrr_by_provenance.vl.json.j2
+      - src/rbtr_eval/templates/mrr_by_kind.vl.json.j2
       - ../rbtr/src/rbtr
       - data/rendered_config.json
       - ${per_repo_dir}
@@ -312,8 +305,8 @@ stages:
       - src/rbtr_eval/shared_schemas.py
       - src/rbtr_eval/kinds.py
       - src/rbtr_eval/templates/tuning.md.j2
-      - src/rbtr_eval/templates/convergence.vl.json
-      - src/rbtr_eval/templates/simplex.vl.json
+      - src/rbtr_eval/templates/convergence.vl.json.j2
+      - src/rbtr_eval/templates/simplex.vl.json.j2
       - ../rbtr/src/rbtr
       - data/rendered_config.json
       - ${per_repo_dir}
