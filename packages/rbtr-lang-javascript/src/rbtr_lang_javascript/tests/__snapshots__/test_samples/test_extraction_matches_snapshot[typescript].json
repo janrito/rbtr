@@ -90,7 +90,16 @@
     "line_end": 20
   },
   {
-    "name": "import { helper } from './b';",
+    "name": "",
+    "kind": "comment",
+    "file_path": "src/a.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "import { helper } from \"./b\";",
     "kind": "import",
     "file_path": "src/a.ts",
     "scope": "",
@@ -273,6 +282,15 @@
     "line_end": 27
   },
   {
+    "name": "",
+    "kind": "comment",
+    "file_path": "typescript.ts",
+    "scope": "",
+    "language": "typescript",
+    "line_start": 29,
+    "line_end": 29
+  },
+  {
     "name": "cachedDefault",
     "kind": "function",
     "file_path": "typescript.ts",
@@ -378,7 +396,7 @@
     "scope": "",
     "language": "typescript",
     "line_start": 60,
-    "line_end": 64
+    "line_end": 65
   },
   {
     "name": "trim",
@@ -386,8 +404,8 @@
     "file_path": "typescript.ts",
     "scope": "util",
     "language": "typescript",
-    "line_start": 61,
-    "line_end": 63
+    "line_start": 62,
+    "line_end": 64
   },
   {
     "name": "",
@@ -395,8 +413,8 @@
     "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "line_start": 66,
-    "line_end": 66
+    "line_start": 67,
+    "line_end": 67
   },
   {
     "name": "export { Locale } from \"./types\";",
@@ -404,8 +422,8 @@
     "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "line_start": 67,
-    "line_end": 67,
+    "line_start": 68,
+    "line_end": 68,
     "imports": [
       {
         "module": "./types",
@@ -426,8 +444,8 @@
     "file_path": "typescript.ts",
     "scope": "",
     "language": "typescript",
-    "line_start": 68,
-    "line_end": 68,
+    "line_start": 69,
+    "line_end": 69,
     "imports": [
       {
         "module": "./config",

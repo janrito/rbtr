@@ -130,35 +130,13 @@
     "line_end": 7
   },
   {
-    "name": "import { LOCALE } from \"./config.js\";",
+    "name": "import format from \"formatter\";",
     "kind": "import",
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
     "line_start": 9,
     "line_end": 9,
-    "imports": [
-      {
-        "module": "./config",
-        "names": "LOCALE",
-        "language_hint": "",
-        "bindings": [
-          {
-            "name": "LOCALE",
-            "local": "LOCALE"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "name": "import format from \"formatter\";",
-    "kind": "import",
-    "file_path": "javascript.js",
-    "scope": "",
-    "language": "javascript",
-    "line_start": 10,
-    "line_end": 10,
     "imports": [
       {
         "module": "formatter",
@@ -174,13 +152,35 @@
     ]
   },
   {
-    "name": "import \"./styles.css\";",
+    "name": "import { LOCALE } from \"./config.js\";",
     "kind": "import",
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
     "line_start": 11,
     "line_end": 11,
+    "imports": [
+      {
+        "module": "./config",
+        "names": "LOCALE",
+        "language_hint": "",
+        "bindings": [
+          {
+            "name": "LOCALE",
+            "local": "LOCALE"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "import \"./styles.css\";",
+    "kind": "import",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 13,
+    "line_end": 13,
     "imports": [
       {
         "module": "./styles",
@@ -196,8 +196,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 13,
-    "line_end": 13
+    "line_start": 15,
+    "line_end": 15
   },
   {
     "name": "locale, fallback",
@@ -205,8 +205,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 14,
-    "line_end": 14
+    "line_start": 16,
+    "line_end": 16
   },
   {
     "name": "",
@@ -214,8 +214,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 16,
-    "line_end": 16
+    "line_start": 18,
+    "line_end": 18
   },
   {
     "name": "formatGreeting",
@@ -223,16 +223,7 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 17,
-    "line_end": 19
-  },
-  {
-    "name": "cachedDefault",
-    "kind": "function",
-    "file_path": "javascript.js",
-    "scope": "",
-    "language": "javascript",
-    "line_start": 21,
+    "line_start": 19,
     "line_end": 21
   },
   {
@@ -245,13 +236,31 @@
     "line_end": 23
   },
   {
+    "name": "cachedDefault",
+    "kind": "function",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 23,
+    "line_end": 23
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "javascript.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 25,
+    "line_end": 25
+  },
+  {
     "name": "Greeter",
     "kind": "class",
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 24,
-    "line_end": 32
+    "line_start": 26,
+    "line_end": 34
   },
   {
     "name": "constructor",
@@ -259,8 +268,8 @@
     "file_path": "javascript.js",
     "scope": "Greeter",
     "language": "javascript",
-    "line_start": 25,
-    "line_end": 27
+    "line_start": 27,
+    "line_end": 29
   },
   {
     "name": "greet",
@@ -268,8 +277,8 @@
     "file_path": "javascript.js",
     "scope": "Greeter",
     "language": "javascript",
-    "line_start": 29,
-    "line_end": 31
+    "line_start": 31,
+    "line_end": 33
   },
   {
     "name": "",
@@ -277,8 +286,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 34,
-    "line_end": 34
+    "line_start": 36,
+    "line_end": 36
   },
   {
     "name": "recipients",
@@ -286,8 +295,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 35,
-    "line_end": 39
+    "line_start": 37,
+    "line_end": 41
   },
   {
     "name": "",
@@ -295,8 +304,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 41,
-    "line_end": 41
+    "line_start": 43,
+    "line_end": 43
   },
   {
     "name": "helpers",
@@ -304,8 +313,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 42,
-    "line_end": 46
+    "line_start": 44,
+    "line_end": 48
   },
   {
     "name": "shout",
@@ -313,8 +322,8 @@
     "file_path": "javascript.js",
     "scope": "",
     "language": "javascript",
-    "line_start": 43,
-    "line_end": 45
+    "line_start": 45,
+    "line_end": 47
   },
   {
     "name": "",
@@ -442,7 +451,16 @@
     "line_end": 29
   },
   {
-    "name": "import { helper } from './b.js';",
+    "name": "",
+    "kind": "comment",
+    "file_path": "src/a.js",
+    "scope": "",
+    "language": "javascript",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "import { helper } from \"./b.js\";",
     "kind": "import",
     "file_path": "src/a.js",
     "scope": "",

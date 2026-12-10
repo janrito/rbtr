@@ -4,20 +4,20 @@
 import { formatGreeting } from "./javascript.js";
 
 describe("formatGreeting", () => {
-  function expected(name) {
-    return `Hello, ${name}`;
-  }
+    function expected(name) {
+        return `Hello, ${name}`;
+    }
 
-  it("greets by name", () => {
-    // The locale is the module's default.
-    expect(formatGreeting("Ada")).toContain(expected("Ada"));
-  });
+    it("greets by name", () => {
+        // The locale is the module's default.
+        expect(formatGreeting("Ada")).toContain(expected("Ada"));
+    });
 });
 
 test("greets nobody", () => {
-  expect(formatGreeting("")).toContain("Hello");
+    expect(formatGreeting("")).toContain("Hello");
 });
 
 if (process.env.CI) {
-  console.log("on CI");
+    console.log("on CI");
 }

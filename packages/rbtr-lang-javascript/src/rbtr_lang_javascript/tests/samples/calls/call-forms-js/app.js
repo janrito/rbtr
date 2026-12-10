@@ -1,10 +1,10 @@
 import { Store } from "./store.js";
 
 export function viaStatic() {
-  return Store.create();
+    return Store.create();
 }
 
 export function viaConstructor() {
-  const store = new Store();
-  return store.load();
+    const store = new Store();
+    return store.load();
 }

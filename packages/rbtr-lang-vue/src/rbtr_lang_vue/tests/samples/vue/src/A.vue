@@ -1,3 +1,3 @@
 <script>
-import { helper } from './b.js';
+import { helper } from "./b.js";
 </script>

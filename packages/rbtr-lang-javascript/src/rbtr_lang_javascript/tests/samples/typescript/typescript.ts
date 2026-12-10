@@ -26,7 +26,7 @@ export function formatGreeting(name: string): string {
   return `${DEFAULT_GREETING}, ${name} (${LOCALE})`;
 }
 
-const cachedDefault = (): string => DEFAULT_GREETING;
+const cachedDefault = (): string => DEFAULT_GREETING; // oxlint-disable-line no-unused-vars -- extraction fixture
 
 /** A greeting formatter contract. */
 export interface Greeting {
@@ -57,6 +57,7 @@ export class Greeter extends AbstractGreeter {
   }
 }
 
+// oxlint-disable-next-line no-unused-vars -- extraction fixture
 namespace util {
   export function trim(value: string): string {
     return value.trim();

@@ -9,30 +9,30 @@
 @import "theme.css";
 
 :root {
-  --greeting-color: #333;
+    --greeting-color: #333;
 }
 
 .greeter {
-  color: var(--greeting-color);
-  font-weight: bold;
-  .greeting-label {
-    text-transform: uppercase;
-  }
+    color: var(--greeting-color);
+    font-weight: bold;
+    .greeting-label {
+        text-transform: uppercase;
+    }
 }
 
 @media (max-width: 600px) {
-  .greeter {
-    font-size: 14px;
-  }
+    .greeter {
+        font-size: 14px;
+    }
 }
 
 @keyframes greeting-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
 }
 
 @import "partials/dark.css";

@@ -130,7 +130,7 @@
     "line_end": 1
   },
   {
-    "name": "import { helper } from './b.js';",
+    "name": "import { helper } from \"./b.js\";",
     "kind": "import",
     "file_path": "src/A.vue",
     "scope": "",

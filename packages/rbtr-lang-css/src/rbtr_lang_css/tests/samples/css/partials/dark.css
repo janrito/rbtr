@@ -3,5 +3,5 @@
 @import "palette.css";
 
 .greeting--dark {
-  color: var(--ink);
+    color: var(--ink);
 }

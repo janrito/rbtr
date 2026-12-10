@@ -30,7 +30,7 @@ from rbtr.testing.assertions import Referrer, Target, assert_reached
                     ("web/index.html", '<script src="./app.js"></script>', "imports")
                 },
                 ("web/styles.css", ".banner"): {
-                    ("web/index.html", '<link rel="stylesheet" href="styles.css">', "imports")
+                    ("web/index.html", '<link rel="stylesheet" href="styles.css" />', "imports")
                 },
             },
             id="scripts-and-a-stylesheet",

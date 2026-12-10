@@ -54,7 +54,7 @@
     "line_end": 15
   },
   {
-    "name": "<link rel=\"stylesheet\" href=\"styles.css\">",
+    "name": "<link rel=\"stylesheet\" href=\"styles.css\" />",
     "kind": "import",
     "file_path": "html.html",
     "scope": "",
@@ -103,7 +103,7 @@
     "scope": "",
     "language": "html",
     "line_start": 16,
-    "line_end": 37
+    "line_end": 39
   },
   {
     "name": "header",
@@ -121,7 +121,7 @@
     "scope": "",
     "language": "html",
     "line_start": 20,
-    "line_end": 28
+    "line_end": 30
   },
   {
     "name": "intro",
@@ -130,7 +130,7 @@
     "scope": "",
     "language": "html",
     "line_start": 21,
-    "line_end": 27
+    "line_end": 29
   },
   {
     "name": "<a href=\"pages/about.html#team\">the team</a>",
@@ -138,8 +138,8 @@
     "file_path": "html.html",
     "scope": "",
     "language": "html",
-    "line_start": 23,
-    "line_end": 23,
+    "line_start": 24,
+    "line_end": 24,
     "imports": [
       {
         "module": "pages/about.html",
@@ -155,8 +155,8 @@
     "file_path": "html.html",
     "scope": "",
     "language": "html",
-    "line_start": 24,
-    "line_end": 24,
+    "line_start": 25,
+    "line_end": 25,
     "imports": [
       {
         "module": "pages/about.html",
@@ -172,8 +172,8 @@
     "file_path": "html.html",
     "scope": "",
     "language": "html",
-    "line_start": 25,
-    "line_end": 25,
+    "line_start": 26,
+    "line_end": 26,
     "imports": [
       {
         "module": "pages/about.html",
@@ -189,8 +189,8 @@
     "file_path": "html.html",
     "scope": "",
     "language": "html",
-    "line_start": 26,
-    "line_end": 26,
+    "line_start": 27,
+    "line_end": 27,
     "imports": [
       {
         "module": "pages/about.html",
@@ -206,8 +206,8 @@
     "file_path": "html.html",
     "scope": "",
     "language": "html",
-    "line_start": 29,
-    "line_end": 31
+    "line_start": 31,
+    "line_end": 33
   },
   {
     "name": "init",
@@ -215,8 +215,8 @@
     "file_path": "html.html",
     "scope": "",
     "language": "javascript",
-    "line_start": 33,
-    "line_end": 35
+    "line_start": 35,
+    "line_end": 37
   },
   {
     "name": "",
@@ -224,8 +224,8 @@
     "file_path": "html.html",
     "scope": "",
     "language": "html",
-    "line_start": 38,
-    "line_end": 38
+    "line_start": 40,
+    "line_end": 40
   },
   {
     "name": "",
