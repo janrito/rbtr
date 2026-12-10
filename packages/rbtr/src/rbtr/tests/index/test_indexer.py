@@ -112,6 +112,7 @@ def running_indexer(
     observe_sleep: threading.Event,
     sleeping: threading.Event,
 ) -> Generator[Future[None]]:
+    watching = asyncio.run_coroutine_threadsafe(indexer.watch(), indexer_loop)
     future = asyncio.run_coroutine_threadsafe(indexer.run(), indexer_loop)
     future.add_done_callback(lambda _future: indexing_finished.set())
     indexer_loop.call_soon_threadsafe(observe_sleep.set)
@@ -123,6 +124,7 @@ def running_indexer(
         indexer_loop.call_soon_threadsafe(lambda: None)
         indexer.request_shutdown()
         future.result(timeout=20)
+        watching.result(timeout=20)
 
 
 @pytest.mark.parametrize("stopped", [False, True])
@@ -138,8 +140,11 @@ def test_initial_work_keeps_its_borrowed_index_open(
         indexer.request_shutdown()
 
     async def run() -> None:
+        watching = asyncio.create_task(indexer.watch())
         async with asyncio.timeout(20):
             await indexer.run()
+        indexer.request_shutdown()
+        await watching
 
     asyncio.run_coroutine_threadsafe(run(), indexer_loop).result()
     at = index_for_indexer.repo(normalise_repo_path(git_repo.workdir)).at(str(git_repo.head.target))

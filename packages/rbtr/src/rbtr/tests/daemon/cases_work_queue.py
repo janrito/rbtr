@@ -1,15 +1,21 @@
-"""Cases for which job the daemon picks up next.
+"""Cases for which job the daemon picks up next, and for builds no longer due.
 
 Scenarios describe what is indexed and what is embedded; the test
 asserts which embed job `next_work` hands back, naming `None`
-when the answer is that no job is due.
+when the answer is that no job is due.  Cases tagged `since_poll`
+change a polled build after the poll, so it is no longer due.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pygit2
 from pytest_cases import case
+
+from rbtr.index.build import build_index
+from rbtr.index.index import Index
+from rbtr.index.indexer import Indexer
 
 
 @dataclass(frozen=True)
@@ -70,3 +76,20 @@ def case_the_most_recently_indexed_wins_across_repos() -> NextWorkScenario:
         ],
         expected_ref="newer",
     )
+
+
+@case(tags=["since_poll"])
+def case_the_build_was_indexed(
+    polled_dirty_indexer: Indexer, dirty_index: Index, dirty_unindexed_repo: str
+) -> None:
+    """A poll that ends after the build it reported has run lists a stale target."""
+    head = str(pygit2.Repository(dirty_unindexed_repo).head.target)
+    build_index(dirty_unindexed_repo, head, dirty_index)
+
+
+@case(tags=["since_poll"])
+def case_the_repo_was_forgotten(
+    polled_dirty_indexer: Indexer, dirty_index: Index, dirty_unindexed_repo: str
+) -> None:
+    """The repo was forgotten between the poll and the selection."""
+    dirty_index.forget(dirty_index.repo(dirty_unindexed_repo))

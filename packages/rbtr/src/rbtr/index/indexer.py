@@ -14,7 +14,7 @@ import structlog
 
 from rbtr.config import config
 from rbtr.domain.models import BuildWork, CollectWork, EmbedWork, MigrateWork
-from rbtr.errors import BuildStopped, RbtrError
+from rbtr.errors import BuildStopped, RbtrError, RepoNotFoundError
 from rbtr.git import HEAD_REF, resolve_ref
 from rbtr.index import watcher
 from rbtr.index.activity import Activity, BuildReady, EmbeddingEnded, IndexingError
@@ -71,13 +71,17 @@ class Indexer:
             config.busy_poll_interval if busy_poll_interval is None else busy_poll_interval
         )
         self._wake = asyncio.Event()
+        # Set when a wake asks the watcher to poll before its interval ends.
+        self._poll_now = asyncio.Event()
         self._stopped = asyncio.Event()
         self._loop = asyncio.get_running_loop()
         self._state_lock = threading.Lock()
         self._failed_builds: frozenset[watcher.FailedBuild] = frozenset()
+        # What the watcher's last poll found due; replaced whole, under the lock.
+        self._due_builds: tuple[watcher.WatchedTarget | watcher.DirtyWorktree, ...] = ()
 
     def wake(self) -> None:
-        """Signal reselection without waiting, from any thread; repeated wakes coalesce.
+        """Ask the watcher to poll and selection to look again, from any thread; wakes coalesce.
 
         Before `run` starts, its initial selection covers stored work.
         """
@@ -86,6 +90,7 @@ class Indexer:
 
     def _signal(self) -> None:
         self._wake.set()
+        self._poll_now.set()
         if self._stopping.is_set():
             self._stopped.set()
 
@@ -99,6 +104,13 @@ class Indexer:
             return
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._stopped.wait(), timeout=delay)
+
+    async def _pause_until_poll(self, delay: float) -> None:
+        """Wait *delay* seconds, or less when a wake (or stop) asks the watcher to poll."""
+        if self._poll_now.is_set():
+            return
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._poll_now.wait(), timeout=delay)
 
     def _backfill_head_watches(self, index: Index) -> None:
         """Seed a HEAD watch for each registered repo, retaining existing watches."""
@@ -194,11 +206,9 @@ class Indexer:
                         outcome = EmbedOutcome.STOPPED
                         log.info("embedding_stopped_shutdown", done=done, total=outstanding)
                         return
-                    # Stand aside for a build: it wants the worker, which
+                    # Stand aside for a build the watcher found: the worker
                     # runs one job at a time, so only returning frees it.
-                    if await asyncio.to_thread(
-                        watcher.pending_builds, index, frozenset(self._failed_builds)
-                    ):
+                    if self._due_builds and await asyncio.to_thread(self._due_build) is not None:
                         outcome = EmbedOutcome.STOOD_ASIDE
                         log.info("embedding_preempted", done=done, total=outstanding)
                         return
@@ -212,21 +222,40 @@ class Indexer:
             self._activity.report(EmbeddingEnded(at, final, outcome))
         log.info("embedded_chunks", done=done, total=outstanding, elapsed_ms=elapsed_ms(t0))
 
-    def next_work(self) -> BuildWork | EmbedWork | None:
-        """Return a due build, else an embed of a snapshot missing vectors, else `None`.
+    def _due_build(self) -> BuildWork | None:
+        """Return the first build the watcher's last poll found that is still due, else `None`.
 
-        This synchronous query reads Git and stored data; call it off a UI loop.
-        It selects without reserving work or changing active-run state. Builds
-        suppressed after failure are excluded. Builds take priority; embedding
-        chooses the most recently indexed incomplete snapshot across repositories
-        and is considered only when an embedder was supplied.
+        Reads stored data, not Git; call it off a UI loop. Skips builds that
+        failed in this instance, repositories forgotten since the poll, and
+        snapshots indexed since it.
         """
         index = self._index
         with self._state_lock:
-            failed_builds = self._failed_builds
-        for target in watcher.pending_builds(index, failed_builds):
-            return BuildWork(repo_path=target.repo_path, ref=target.snapshot_sha)
+            due, failed = self._due_builds, self._failed_builds
+        for target in due:
+            if watcher.FailedBuild(target.repo_path, target.snapshot_sha) in failed:
+                continue
+            try:
+                repo = index.repo(target.repo_path)
+            except RepoNotFoundError:
+                continue
+            if not index.has_indexed(at=repo.at(target.snapshot_sha)):
+                return BuildWork(repo_path=target.repo_path, ref=target.snapshot_sha)
+        return None
 
+    def next_work(self) -> BuildWork | EmbedWork | None:
+        """Return a due build, else an embed of a snapshot missing vectors, else `None`.
+
+        This synchronous query reads stored data; call it off a UI loop. It
+        selects without reserving work or changing active-run state. Builds
+        come from the watcher's last poll (`poll`) and take priority; embedding
+        chooses the most recently indexed incomplete snapshot across
+        repositories and is considered only when an embedder was supplied.
+        """
+        if (build := self._due_build()) is not None:
+            return build
+
+        index = self._index
         if self._embedder is None:
             return None
 
@@ -251,22 +280,22 @@ class Indexer:
     async def run(self) -> None:
         """Process jobs sequentially until stop, selecting immediately and after wakes.
 
-        Seeds a HEAD watch for every registered repo first. Start `watch`
-        separately to detect later Git changes. Failed work is logged and
-        selection continues; failed build targets stay suppressed in this
-        instance. Selection errors are raised to the caller.
+        Seeds a HEAD watch for every registered repo, then wakes, which asks
+        `watch` to poll at once. Start `watch` beside it: builds are found only
+        by its polls. Failed work is logged and selection continues; failed
+        build targets stay suppressed in this instance. Selection errors are
+        raised to the caller.
         """
         async with self._write_sem:
             await asyncio.to_thread(self._backfill_head_watches, self._index)
-        self._wake.set()
+        self._signal()
         while not self._stopping.is_set():
             await self._wake.wait()
             self._wake.clear()
             while not self._stopping.is_set():
-                # Off the loop: `next_work` walks git per repo and
-                # reads the embedding column.  Safe in a thread because
-                # it only reads, and every store read goes through a
-                # cursor of the reading thread's own (`Index`'s
+                # Off the loop: `next_work` reads stored data.  Safe in a
+                # thread because it only reads, and every store read goes
+                # through a cursor of the reading thread's own (`Index`'s
                 # class docstring).
                 work = await asyncio.to_thread(self.next_work)
                 if work is None:
@@ -303,35 +332,51 @@ class Indexer:
         return self._idle_poll_interval
 
     async def watch(self) -> None:
-        """Poll Git at the current interval, report due targets and wake selection.
+        """Poll Git at the current interval, or sooner when woken, until stop.
 
-        Start `run` separately to perform the work. Poll/output errors are raised
-        to the caller.
+        The only caller of `poll`. Start `run` beside it to perform the work;
+        `run` wakes it once the HEAD watches are seeded. Poll/output errors are
+        raised to the caller.
         """
         while not self._stopping.is_set():
-            await self._pause(self.poll_interval())
+            await self._pause_until_poll(self.poll_interval())
             if self._stopping.is_set():
                 break
-            with structlog.contextvars.bound_contextvars(watch_cycle=uuid4().hex[:8]):
-                for target in await asyncio.to_thread(
-                    watcher.pending_builds, self._index, frozenset(self._failed_builds)
-                ):
-                    match target:
-                        case watcher.WatchedTarget():
-                            log.info(
-                                "watched_ref_stale",
-                                repo=target.repo_path,
-                                ref=target.ref,
-                                sha=target.snapshot_sha[:12],
-                            )
-                        case watcher.DirtyWorktree():
-                            log.info(
-                                "dirty_worktree",
-                                repo=target.repo_path,
-                                tree=target.snapshot_sha[:12],
-                            )
-                    self._activity.report(target)
-                    self._wake.set()
+            await self.poll()
+
+    async def poll(self) -> None:
+        """Find the builds due in Git, keep them for selection, and report and wake for new ones.
+
+        The only place the indexer reads Git for due builds. A target is
+        reported once, when it first becomes due.
+        """
+        # Cleared before the scan, so a wake during it asks for another.
+        self._poll_now.clear()
+        with self._state_lock:
+            failed = self._failed_builds
+        with structlog.contextvars.bound_contextvars(watch_cycle=uuid4().hex[:8]):
+            due = tuple(await asyncio.to_thread(watcher.pending_builds, self._index, failed))
+            with self._state_lock:
+                previous, self._due_builds = self._due_builds, due
+            for target in due:
+                if target in previous:
+                    continue
+                match target:
+                    case watcher.WatchedTarget():
+                        log.info(
+                            "watched_ref_stale",
+                            repo=target.repo_path,
+                            ref=target.ref,
+                            sha=target.snapshot_sha[:12],
+                        )
+                    case watcher.DirtyWorktree():
+                        log.info(
+                            "dirty_worktree",
+                            repo=target.repo_path,
+                            tree=target.snapshot_sha[:12],
+                        )
+                self._activity.report(target)
+                self._wake.set()
 
     async def maintain(self) -> None:
         """Retire eligible files periodically and run maintenance when idle.

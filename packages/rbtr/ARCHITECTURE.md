@@ -893,8 +893,8 @@ each poll cycle:
 
 - `poll_watched()` resolves each watched ref (HEAD is the
   default) and checks `indexed_snapshots`.
-- `pending_builds()` calls both, in that order, and is what
-  the watcher and the embed worker use.
+- `pending_builds()` calls both, in that order; `Indexer.poll`
+  is its only caller (see [Standing aside](#standing-aside)).
 - `poll_worktree()` computes `worktree_tree_sha` and
   checks `has_indexed`. It writes no index rows, but computing
   the SHA writes git objects into the repository being polled:
@@ -986,9 +986,9 @@ tree_A is cleaned up by:
    builds.** `pending_builds()` checks `poll_watched()`
    before `poll_worktree()`.
 6. **A build makes an embed job stand aside.** The embed
-   worker calls `pending_builds()` between batches and
-   returns if one is due; the remainder is re-derived (see
-   [Standing aside](#standing-aside)).
+   worker returns at its next batch while a build the last
+   poll found is still due, and the remainder is re-derived
+   (see [Standing aside](#standing-aside)).
 7. **A linked worktree is a separate repo.** Its path
    canonicalises to its own directory rather than the main
    checkout's, so it gets its own `repos` row, watch set,
@@ -2345,9 +2345,19 @@ lifetime it actually protects.
 
 There is one background job runner. Even with independent foreground
 requests, a long embedding job could keep a newly due build waiting for
-every vector to finish. Embedding therefore checks for builds after each
-committed batch and ends its current run when one is due. Selection gives
-the build priority, then returns to the vectors still missing in storage.
+every vector to finish. Embedding therefore ends its current run after a
+committed batch while a build is due, and selection gives the build
+priority, then returns to the vectors still missing in storage.
+
+One poll (`Indexer.poll`) is the only place that looks in Git for due
+builds, and it reports each one once, when it first becomes due. Only the
+watcher calls it: at its interval, and at once when woken, as `run` wakes
+it at startup and every successful write does. Selection and embedding
+read the builds the last poll found, and drop those that failed or that
+are indexed by now. Embedding that checked Git itself would repeat the
+scan of every registered working tree after each batch. A commit therefore
+interrupts embedding after the watcher's next poll, at most
+`busy_poll_interval` later.
 
 The database is the continuation: committed vectors remain available and
 unwritten vectors remain outstanding. There is no separate suspended-job
