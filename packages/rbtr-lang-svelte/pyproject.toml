@@ -15,9 +15,7 @@ description = "rbtr — Svelte language plugin (and shared SFC machinery)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [
-  { name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" },
-]
+authors = [{ name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" }]
 keywords = [
   "code-search",
   "code-index",
@@ -37,10 +35,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 requires-python = ">=3.13"
-dependencies = [
-  "rbtr==2026.9.0",
-  "tree-sitter-svelte>=1.0.2",
-]
+dependencies = ["rbtr==2026.9.0", "tree-sitter-svelte>=1.0.2"]
 
 [project.urls]
 Homepage = "https://github.com/janrito/rbtr"

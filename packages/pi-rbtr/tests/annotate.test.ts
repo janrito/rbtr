@@ -140,18 +140,16 @@ const INDEX = {
     union: ["b.py", "c.py", "d.py", "e.py", "f.py", "g.py", "h.py"],
   } as Record<string, string[]>,
   matches: (query: string) =>
-    ["app/a.py", "app/b.py", "app/c.py", "app/d.py"].map(
-      (file): SearchHitOut => ({
-        id: "c145",
-        name: query,
-        kind: "doc_section",
-        file_paths: [file],
-        preview: { text: "", clipped: false, total_lines: 1 },
-        line_start: 10,
-        line_end: 11,
-        score: 1,
-      }),
-    ),
+    ["app/a.py", "app/b.py", "app/c.py", "app/d.py"].map((file): SearchHitOut => ({
+      id: "c145",
+      name: query,
+      kind: "doc_section",
+      file_paths: [file],
+      preview: { text: "", clipped: false, total_lines: 1 },
+      line_start: 10,
+      line_end: 11,
+      score: 1,
+    })),
   outline: [
     chunk("import", "os", "app/store.py", 1),
     chunk("comment", "note", "app/store.py", 3),

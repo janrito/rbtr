@@ -2,6 +2,11 @@
   "name": "@janrito/pi-rbtr",
   "version": "2026.9.0",
   "description": "pi extension that surfaces rbtr's structural code index to the LLM — symbol search, source read, file outlines, dependency edges, and cross-ref diffs without raw shell commands.",
+  "keywords": [
+    "pi-package"
+  ],
+  "homepage": "https://github.com/janrito/rbtr/tree/main/packages/pi-rbtr#readme",
+  "bugs": "https://github.com/janrito/rbtr/issues",
   "license": "MIT",
   "author": "Alejandro Giacometti",
   "repository": {
@@ -9,24 +14,16 @@
     "url": "git+https://github.com/janrito/rbtr.git",
     "directory": "packages/pi-rbtr"
   },
-  "homepage": "https://github.com/janrito/rbtr/tree/main/packages/pi-rbtr#readme",
-  "bugs": "https://github.com/janrito/rbtr/issues",
+  "files": [
+    "extensions",
+    "README.md"
+  ],
   "type": "module",
-  "engines": {
-    "node": ">=22.19.0"
-  },
-  "keywords": ["pi-package"],
-  "files": ["extensions", "README.md"],
   "publishConfig": {
     "access": "public"
   },
-  "pi": {
-    "extensions": ["./extensions"]
-  },
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*",
-    "typebox": "*"
+  "dependencies": {
+    "zeromq": "^6.5.0"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -37,7 +34,17 @@
     "typescript": "^7.0.2",
     "vitest": "^5.0.1"
   },
-  "dependencies": {
-    "zeromq": "^6.5.0"
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions"
+    ]
   }
 }

@@ -5,6 +5,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { describe, expect, vi } from "vitest";
 
 import { SPINNER_FRAMES, STATIC_FRAME } from "../extensions/rbtr/footer.js";

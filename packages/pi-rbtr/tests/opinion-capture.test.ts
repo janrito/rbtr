@@ -6,6 +6,7 @@
 
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import type { CustomMessageEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { describe, expect } from "vitest";
 

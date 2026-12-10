@@ -39,6 +39,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import type { TestProject } from "vitest/node";
 
@@ -127,7 +128,7 @@ function sweepAbandonedRuns(): void {
 
 /** Resolves once *ready* holds, checking every 100 ms; rejects after 60 s. */
 async function until(ready: () => Promise<boolean>): Promise<void> {
-  for (const deadline = Date.now() + 60_000; !(await ready()); ) {
+  for (const deadline = Date.now() + 60_000; !(await ready());) {
     if (Date.now() > deadline) throw new Error("the run's index was not ready within 60 s");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }

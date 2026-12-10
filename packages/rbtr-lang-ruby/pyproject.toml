@@ -15,18 +15,8 @@ description = "rbtr — Ruby language plugin"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [
-  { name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" },
-]
-keywords = [
-  "code-search",
-  "code-index",
-  "tree-sitter",
-  "static-analysis",
-  "semantic-search",
-  "developer-tools",
-  "ruby",
-]
+authors = [{ name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" }]
+keywords = ["code-search", "code-index", "tree-sitter", "static-analysis", "semantic-search", "developer-tools", "ruby"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -38,10 +28,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 requires-python = ">=3.13"
-dependencies = [
-  "rbtr==2026.9.0",
-  "tree-sitter-ruby>=0.23.1",
-]
+dependencies = ["rbtr==2026.9.0", "tree-sitter-ruby>=0.23.1"]
 
 [project.urls]
 Homepage = "https://github.com/janrito/rbtr"

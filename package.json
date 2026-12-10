@@ -1,10 +1,10 @@
 {
   "name": "rbtr",
   "private": true,
-  "workspaces": ["packages/pi-rbtr", "skills/review-github-pr"],
-  "engines": {
-    "node": ">=22.19.0"
-  },
+  "workspaces": [
+    "packages/pi-rbtr",
+    "skills/review-github-pr"
+  ],
   "devDependencies": {
     "@graphql-inspector/cli": "^7.0.0",
     "graphql": "^16",
@@ -12,5 +12,8 @@
     "oxlint": "^1.96.0",
     "typescript": "^7.0.2",
     "vitest": "^5.0.1"
+  },
+  "engines": {
+    "node": ">=22.19.0"
   }
 }

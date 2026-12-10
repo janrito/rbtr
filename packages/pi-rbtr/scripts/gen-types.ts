@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { compile, type JSONSchema } from "json-schema-to-typescript";
 
 const HERE = dirname(fileURLToPath(import.meta.url));

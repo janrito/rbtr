@@ -6,6 +6,7 @@
 
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+
 import { expect, inject } from "vitest";
 
 import { type HandledRequest, send } from "../extensions/rbtr/daemon-client.js";

@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { join } from "node:path";
+
 import { type ExtensionAPI, generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
 
 import { STATE_STRING_LIMIT } from "./decider.js";

@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
+
 import type { ToolAnnotations } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { Check } from "typebox/schema";
