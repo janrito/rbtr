@@ -23,11 +23,11 @@ from rbtr.config import config
 from rbtr.daemon.messages import (
     ErrorCode,
     ErrorResponse,
-    HasRepoPath,
     OkResponse,
     Request,
     Response,
     ShutdownRequest,
+    repo_path_holder,
     request_adapter,
 )
 from rbtr.errors import IndexNotBuiltError, RbtrError
@@ -257,8 +257,8 @@ class RPC:
         replies as usual. A reply that cannot be sent stops serving.
         """
         context: dict[str, str] = {"request_id": uuid4().hex[:8], "kind": request.kind}
-        if isinstance(request, HasRepoPath):
-            context["repo"] = request.repo_path
+        if (holder := repo_path_holder(request)) is not None:
+            context["repo"] = holder.repo_path
         with structlog.contextvars.bound_contextvars(**context):
             limit = self._limits[handler.resource]
             response: Response = ErrorResponse(
@@ -302,15 +302,16 @@ class RPC:
         """Run *handler* on *request*, on a pool thread with its resource held, and map its errors to replies."""
         t0 = time.perf_counter()
         try:
-            if isinstance(request, HasRepoPath) and request.repo_path is not None:
+            holder = repo_path_holder(request)
+            if holder is not None and holder.repo_path is not None:
                 try:
-                    request.repo_path = normalise_repo_path(request.repo_path)
+                    holder.repo_path = normalise_repo_path(holder.repo_path)
                 except RbtrError as exc:
                     # A client whose cwd is not a git repo gets an error;
                     # the daemon keeps serving every other repo.
                     log.warning("request_rejected", kind=request.kind, error=str(exc))
                     return ErrorResponse(code=ErrorCode.REPO_NOT_FOUND, message=str(exc))
-                structlog.contextvars.bind_contextvars(repo=request.repo_path)
+                structlog.contextvars.bind_contextvars(repo=holder.repo_path)
             response: Response = handler(request)  # type: ignore[arg-type]  # the table holds, under type(request), the handler whose __call__ takes it
         except IndexNotBuiltError as exc:
             response = self._index_error(exc)

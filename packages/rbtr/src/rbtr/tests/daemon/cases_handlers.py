@@ -14,6 +14,7 @@ import pygit2
 from pytest_cases import case
 
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
     ErrorCode,
     FindRefsRequest,
     IndexState,
@@ -199,7 +200,9 @@ def case_state_head_indexed_every_repo(seeded_index: Index) -> IndexStateScenari
 
 @case(id="search")
 def case_unindexed_read_search(fake_repo: str, unindexed_ref: str) -> SearchRequest:
-    return SearchRequest(repo_path=fake_repo, query="load_config", ref=unindexed_ref)
+    return SearchRequest(
+        workspace=CurrentSnapshot(repo_path=fake_repo, ref=unindexed_ref), query="load_config"
+    )
 
 
 @case(id="read_symbol")

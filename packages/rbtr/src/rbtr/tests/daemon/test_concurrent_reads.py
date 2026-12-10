@@ -21,6 +21,7 @@ import pytest
 
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
     ErrorResponse,
     SearchRequest,
     SearchResponse,
@@ -163,7 +164,9 @@ def test_search_returns_promptly_during_live_build(
         for _ in range(10):
             t0 = time.monotonic()
             search_resp = client.send(
-                SearchRequest(repo_path=str(repo_path), query="helper_42", limit=5)
+                SearchRequest(
+                    workspace=CurrentSnapshot(repo_path=str(repo_path)), query="helper_42", limit=5
+                )
             )
             elapsed = time.monotonic() - t0
             # During the first build, FTS may not exist yet.

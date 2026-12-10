@@ -70,7 +70,6 @@ from rbtr.daemon.handlers import (
     OpinionRecordHandler,
     OpinionRetractHandler,
     ReadSymbolHandler,
-    SearchAllHandler,
     SearchHandler,
     StatusAllHandler,
     StatusHandler,
@@ -81,10 +80,12 @@ from rbtr.daemon.handlers import (
 from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
     ChangedSymbolsResponse,
+    CurrentSnapshot,
     DaemonConfigRequest,
     DaemonConfigResponse,
     ErrorCode,
     ErrorResponse,
+    EveryWorkspace,
     ExcludeKinds,
     FindRefsRequest,
     FindRefsResponse,
@@ -109,9 +110,9 @@ from rbtr.daemon.messages import (
     ReadSymbolRequest,
     ReadSymbolResponse,
     Response,
-    SearchAllRequest,
     SearchRequest,
     SearchResponse,
+    SearchWorkspace,
     StatusAllRequest,
     StatusRequest,
     StatusResponse,
@@ -170,6 +171,28 @@ class KeptSet(StrEnum):
 
 
 KeepField = Annotated[KeptSet, BeforeValidator(_normalise_choice)]
+
+
+class ChosenWorkspace(StrEnum):
+    """Which repos `--workspace` names: this one, or every indexed one."""
+
+    CURRENT = "current"
+    EVERY = "every"
+
+
+_WORKSPACE_ALIASES = {"1": "current", "this": "current", "*": "every", "all": "every"}
+
+
+def _workspace_choice(value: str) -> str:
+    """Accept a workspace in any case, or by its alias: `1` or `this`, `*` or `all`."""
+    typed = value.lower()
+    return _WORKSPACE_ALIASES.get(typed, typed)
+
+
+ChosenWorkspaceField = Annotated[ChosenWorkspace, BeforeValidator(_workspace_choice)]
+_WORKSPACE_DESCRIPTION = (
+    "current (this repo; also 1 or this) or every (every indexed repo; also * or all)"
+)
 
 
 class DaemonServe(BaseModel):
@@ -601,9 +624,8 @@ class Search(BaseModel):
     variants: list[str] | None = Field(
         None, description="Alternative phrasing of the query (repeatable)"
     )
-    scope: ScopeField = Field(
-        Scope.WORKSPACE,
-        description="Search scope: workspace (this repo) or all (every indexed repo).",
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT, description=f"Whose code to search: {_WORKSPACE_DESCRIPTION}"
     )
     preview_lines: int | None = Field(
         None, ge=1, description="Lines of each hit's body to preview (default: the config's)"
@@ -611,9 +633,9 @@ class Search(BaseModel):
 
     @model_validator(mode="after")
     def _check_ref(self) -> Self:
-        """A ref is one repo's: every repo is searched at its latest snapshot."""
-        if self.scope is Scope.ALL and self.ref is not None:
-            msg = "--ref names one repo's snapshot; --scope all searches each repo's latest"
+        """A ref is the current repo's snapshot: every repo is searched at its latest."""
+        if self.workspace is not ChosenWorkspace.CURRENT and self.ref is not None:
+            msg = "--ref names one repo's snapshot; only --workspace current reads one"
             raise ValueError(msg)
         return self
 
@@ -621,29 +643,24 @@ class Search(BaseModel):
         weights = None
         if self.alpha is not None and self.beta is not None and self.gamma is not None:
             weights = WeightTriple(alpha=self.alpha, beta=self.beta, gamma=self.gamma)
-        request: SearchRequest | SearchAllRequest
-        if self.scope is Scope.ALL:
-            request = SearchAllRequest(
-                query=self.query,
-                limit=self.limit,
-                weights=weights,
-                query_kind=self.query_kind,
-                keywords=self.keywords,
-                variants=self.variants,
-                preview_lines=self.preview_lines,
-            )
-        else:
-            request = SearchRequest(
-                repo_path=normalise_repo_path(self.repo_path),
-                ref=self.ref,
-                query=self.query,
-                limit=self.limit,
-                weights=weights,
-                query_kind=self.query_kind,
-                keywords=self.keywords,
-                variants=self.variants,
-                preview_lines=self.preview_lines,
-            )
+        workspace: SearchWorkspace
+        match self.workspace:
+            case ChosenWorkspace.CURRENT:
+                workspace = CurrentSnapshot(
+                    repo_path=normalise_repo_path(self.repo_path), ref=self.ref
+                )
+            case ChosenWorkspace.EVERY:
+                workspace = EveryWorkspace()
+        request = SearchRequest(
+            workspace=workspace,
+            query=self.query,
+            limit=self.limit,
+            weights=weights,
+            query_kind=self.query_kind,
+            keywords=self.keywords,
+            variants=self.variants,
+            preview_lines=self.preview_lines,
+        )
 
         match try_daemon(request):
             case SearchResponse() as resp:
@@ -657,16 +674,7 @@ class Search(BaseModel):
                 embedder = Embedder(load_lock=gpu_load_lock) if config.embed else None
                 reranker = Reranker(load_lock=gpu_load_lock) if config.reranker_model else None
                 try:
-                    match request:
-                        case SearchAllRequest():
-                            resp = SearchAllHandler(index, embedder=embedder, reranker=reranker)(
-                                request
-                            )
-                        case SearchRequest():
-                            resp = SearchHandler(index, embedder=embedder, reranker=reranker)(
-                                request
-                            )
-                    emit(resp)
+                    emit(SearchHandler(index, embedder=embedder, reranker=reranker)(request))
                 except RbtrError as exc:
                     fail(exc)
                 finally:

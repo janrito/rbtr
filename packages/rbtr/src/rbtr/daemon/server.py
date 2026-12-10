@@ -31,7 +31,6 @@ from rbtr.daemon.handlers import (
     OpinionRecordHandler,
     OpinionRetractHandler,
     ReadSymbolHandler,
-    SearchAllHandler,
     SearchHandler,
     StatusAllHandler,
     StatusHandler,
@@ -303,7 +302,6 @@ class Daemon:
         )
         handlers: list[Handler[Never]] = [
             SearchHandler(index, self._embedder, self._reranker),
-            SearchAllHandler(index, self._embedder, self._reranker),
             ReadSymbolHandler(index),
             ListSymbolsHandler(index),
             FindRefsHandler(index),

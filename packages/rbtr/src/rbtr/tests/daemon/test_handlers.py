@@ -32,6 +32,7 @@ from rbtr.daemon.handlers import (
     WatchHandler,
 )
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
@@ -115,7 +116,9 @@ def test_gc_all_accepts_a_retention_every_repo_can_answer(
 
 def test_search_returns_results(running_daemon: Daemon, fake_repo: str) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchRequest(repo_path=fake_repo, query="load_config"))
+        resp = client.send(
+            SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config")
+        )
     assert isinstance(resp, SearchResponse)
     assert len(resp.results) > 0
     names = {r.name for r in resp.results}
@@ -126,7 +129,11 @@ def test_search_caps_previews_at_the_requested_lines(
     running_daemon: Daemon, fake_repo: str
 ) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchRequest(repo_path=fake_repo, query="load_config", preview_lines=1))
+        resp = client.send(
+            SearchRequest(
+                workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config", preview_lines=1
+            )
+        )
     assert isinstance(resp, SearchResponse)
     hit = next(r for r in resp.results if r.name == "load_config")
     assert hit.preview.text == "def load_config(path):"
@@ -136,7 +143,9 @@ def test_search_caps_previews_at_the_requested_lines(
 
 def test_search_respects_limit(running_daemon: Daemon, fake_repo: str) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchRequest(repo_path=fake_repo, query="config", limit=1))
+        resp = client.send(
+            SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="config", limit=1)
+        )
     assert isinstance(resp, SearchResponse)
     assert len(resp.results) <= 1
 
@@ -157,7 +166,7 @@ def test_search_accepts_expansion_inputs(
     with DaemonClient(running_daemon.runtime_dir) as client:
         resp = client.send(
             SearchRequest(
-                repo_path=fake_repo,
+                workspace=CurrentSnapshot(repo_path=fake_repo),
                 query="load_config",
                 keywords=keywords,
                 variants=variants,
@@ -175,7 +184,9 @@ def test_search_query_kind_only_under_explain(
 ) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
         resp = client.send(
-            SearchRequest(repo_path=fake_repo, query="load_config", explain=explain),
+            SearchRequest(
+                workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config", explain=explain
+            ),
         )
     assert isinstance(resp, SearchResponse)
     assert (resp.query_kind is not None) == explain
@@ -189,7 +200,10 @@ def test_search_query_kind_override_without_expansion(
     with DaemonClient(running_daemon.runtime_dir) as client:
         resp = client.send(
             SearchRequest(
-                repo_path=fake_repo, query="load_config", query_kind="code", explain=True
+                workspace=CurrentSnapshot(repo_path=fake_repo),
+                query="load_config",
+                query_kind="code",
+                explain=True,
             ),
         )
     assert isinstance(resp, SearchResponse)

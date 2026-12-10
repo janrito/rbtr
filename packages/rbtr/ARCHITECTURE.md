@@ -1818,8 +1818,8 @@ into parallel SQL or duplicate the channel methods,
 [Snapshot resolution](#snapshot-resolution)) and each channel query
 joins against a cursor-registered temporary view,
 `_snapshot_refs(repo_id, snapshot_sha)`. For a workspace search
-the view holds one row; for a search across every repo
-(`search_all`) it holds one per repo. This mirrors the `_qvecs`
+the view holds one row; for a search of every workspace it holds one
+per repo. This mirrors the `_qvecs`
 register/unregister pattern used for multi-vector semantic scan,
 and needs no scalar `repo_id`/`snapshot_sha` bind params in the
 search SQL.
@@ -3286,14 +3286,18 @@ never discards anything reachable from a branch
 (`--keep watched-only` opts into reclaiming unwatched branches).
 See [Watched refs](#watched-refs).
 
-**A request across every repo is a kind of its own.** `search_all`,
-`status_all`, `gc_all`, `unwatch_stale_all` and `forget_stale` carry
-nothing of one repo. A `scope` field on the single-repo requests
-does not work: it needs a path the every-repo handlers never read,
-so `--scope all` would fail outside a git repository, and it lets a
-`ref` or a single-repo gc mode ride along unread. The CLI
-keeps its `--scope` flag and pi its `scope` argument; each picks the
-request kind.
+**Where a search looks is a typed field.** A search names its
+workspace as one of two shapes: the current repo, with its path and an
+optional ref (`CurrentSnapshot`), or every indexed repo. Each shape
+carries only what it reads, so a search of every repo needs no git
+repository, and no ref rides along unread. A flat `scope` field does
+not work: it needs a path the every-repo handler never reads, so a
+search of every repo would fail outside a git repository, and it lets
+a `ref` ride along unread. A request kind per place does not work
+either: one operation becomes two kinds whose fields repeat. The CLI's
+`--workspace` and pi's `workspace` argument choose the shape.
+`status_all`, `gc_all`, `unwatch_stale_all` and `forget_stale` are
+still kinds of their own, beside their single-repo requests.
 
 **One class per handler, built by hand.** A handler states the
 resource its call holds and the request it answers where it is

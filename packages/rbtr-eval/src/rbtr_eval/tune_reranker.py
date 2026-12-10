@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from rbtr.cli.output import ProgressCallback, progress_reporter
 from rbtr.daemon.client import DaemonClient
-from rbtr.daemon.messages import SearchRequest, SearchResponse
+from rbtr.daemon.messages import CurrentSnapshot, SearchRequest, SearchResponse
 from rbtr_eval.agg import (
     Dimension,
     SearchMetrics,
@@ -124,7 +124,7 @@ def _collect_candidates(
             resp = client.send_or_raise_as(
                 SearchResponse,
                 SearchRequest(
-                    repo_path=str(repo_path),
+                    workspace=CurrentSnapshot(repo_path=str(repo_path)),
                     query=query["text"],
                     limit=pool,
                     reranker_pool=pool,

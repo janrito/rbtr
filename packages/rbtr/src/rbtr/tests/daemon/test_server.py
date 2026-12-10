@@ -26,9 +26,11 @@ from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
+    CurrentSnapshot,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
+    EveryWorkspace,
     FindRefsRequest,
     ForgetRequest,
     ForgetStaleRequest,
@@ -47,7 +49,6 @@ from rbtr.daemon.messages import (
     ReadSymbolRequest,
     ReadyNotification,
     Request,
-    SearchAllRequest,
     SearchRequest,
     ShutdownRequest,
     StatusAllRequest,
@@ -110,8 +111,8 @@ def one_of_each_request(fake_repo: str) -> list[Request]:
     """One request of every kind but shutdown; dry runs where a kind writes and has one."""
     return [
         WatchRequest(repo_path=fake_repo),
-        SearchRequest(repo_path=fake_repo, query="load_config"),
-        SearchAllRequest(query="load_config"),
+        SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config"),
+        SearchRequest(workspace=EveryWorkspace(), query="load_config"),
         ReadSymbolRequest(repo_path=fake_repo, symbol="load_config"),
         ListSymbolsRequest(repo_path=fake_repo, file_path="config.py"),
         FindRefsRequest(repo_path=fake_repo, symbol="load_config"),

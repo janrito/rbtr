@@ -125,6 +125,18 @@ export const PROTOCOL_DEFS = {
     type: "object",
     required: ["kind"],
   },
+  CurrentSnapshot: {
+    additionalProperties: false,
+    description: "The repo at `repo_path`, at `ref` or its latest indexed snapshot.",
+    properties: {
+      kind: { const: "current", default: "current", type: "string" },
+      repo_path: { type: "string" },
+      ref: { anyOf: [{ type: "string" }, { type: "null" }], default: null },
+    },
+    required: ["repo_path", "kind"],
+    title: "CurrentSnapshot",
+    type: "object",
+  },
   DaemonConfigRequest: {
     additionalProperties: false,
     description:
@@ -234,6 +246,14 @@ export const PROTOCOL_DEFS = {
     type: "object",
   },
   EveryRepoGcMode: { enum: ["watched", "watched_only"], type: "string" },
+  EveryWorkspace: {
+    additionalProperties: false,
+    description: "Every indexed repo, each at its latest indexed snapshot.",
+    properties: { kind: { const: "every", default: "every", type: "string" } },
+    title: "EveryWorkspace",
+    type: "object",
+    required: ["kind"],
+  },
   Example: { type: "string" },
   ExcludeKinds: {
     additionalProperties: false,
@@ -774,7 +794,6 @@ export const PROTOCOL_DEFS = {
         opinion_retract: "#/$defs/OpinionRetractRequest",
         read_symbol: "#/$defs/ReadSymbolRequest",
         search: "#/$defs/SearchRequest",
-        search_all: "#/$defs/SearchAllRequest",
         shutdown: "#/$defs/ShutdownRequest",
         status: "#/$defs/StatusRequest",
         status_all: "#/$defs/StatusAllRequest",
@@ -789,7 +808,6 @@ export const PROTOCOL_DEFS = {
       { $ref: "#/$defs/ShutdownRequest" },
       { $ref: "#/$defs/WatchRequest" },
       { $ref: "#/$defs/SearchRequest" },
-      { $ref: "#/$defs/SearchAllRequest" },
       { $ref: "#/$defs/ReadSymbolRequest" },
       { $ref: "#/$defs/ListSymbolsRequest" },
       { $ref: "#/$defs/FindRefsRequest" },
@@ -860,41 +878,6 @@ export const PROTOCOL_DEFS = {
       { $ref: "#/$defs/OpinionListResponse" },
     ],
   },
-  SearchAllRequest: {
-    additionalProperties: false,
-    description: "Search every indexed repo, each at its latest indexed snapshot.",
-    properties: {
-      query: { type: "string" },
-      limit: {
-        default: 10,
-        description:
-          "How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.",
-        minimum: 1,
-        type: "integer",
-      },
-      weights: { anyOf: [{ $ref: "#/$defs/WeightTriple" }, { type: "null" }], default: null },
-      reranker_pool: { anyOf: [{ type: "integer" }, { type: "null" }], default: null },
-      reranker_blend_weight: { anyOf: [{ type: "number" }, { type: "null" }], default: null },
-      keywords: { $ref: "#/$defs/OptStrList" },
-      variants: { $ref: "#/$defs/OptStrList" },
-      explain: { default: false, type: "boolean" },
-      preview_lines: {
-        anyOf: [{ minimum: 1, type: "integer" }, { type: "null" }],
-        default: null,
-        description:
-          "Lines of each hit's body to preview; a longer body is clipped and says so. None uses `search_preview_lines` from the config.",
-      },
-      query_kind: {
-        anyOf: [{ type: "string" }, { type: "null" }],
-        default: null,
-        description: "Force expansion pipeline. One of concept|identifier|code. None means heuristic.",
-      },
-      kind: { const: "search_all", default: "search_all", type: "string" },
-    },
-    required: ["query", "kind"],
-    title: "SearchAllRequest",
-    type: "object",
-  },
   SearchHitOut: {
     additionalProperties: false,
     description:
@@ -922,7 +905,7 @@ export const PROTOCOL_DEFS = {
   },
   SearchRequest: {
     additionalProperties: false,
-    description: "Search the repo at `repo_path`, at `ref` or its latest indexed snapshot.",
+    description: "Search `workspace`'s code.",
     properties: {
       query: { type: "string" },
       limit: {
@@ -950,17 +933,16 @@ export const PROTOCOL_DEFS = {
         description: "Force expansion pipeline. One of concept|identifier|code. None means heuristic.",
       },
       kind: { const: "search", default: "search", type: "string" },
-      repo_path: { type: "string" },
-      ref: { anyOf: [{ type: "string" }, { type: "null" }], default: null },
+      workspace: { $ref: "#/$defs/SearchWorkspace" },
     },
-    required: ["query", "repo_path", "kind"],
+    required: ["query", "workspace", "kind"],
     title: "SearchRequest",
     type: "object",
   },
   SearchResponse: {
     additionalProperties: false,
     description:
-      "Search hits, with the snapshot searched.\n\n`resolved` is `None` under `scope: all`, which searches every\nindexed repo at its latest indexed commit; each hit then names\nits repo.",
+      "Search hits, with the snapshot searched.\n\n`resolved` is `None` unless the search looked through the current\nworkspace: a search of every workspace reads each indexed repo at its\nlatest indexed commit, and each hit names its repo.",
     properties: {
       kind: { const: "search", default: "search", type: "string" },
       results: { items: { $ref: "#/$defs/SearchHitOut" }, type: "array" },
@@ -999,6 +981,13 @@ export const PROTOCOL_DEFS = {
     ],
     title: "SearchSignals",
     type: "object",
+  },
+  SearchWorkspace: {
+    discriminator: {
+      mapping: { current: "#/$defs/CurrentSnapshot", every: "#/$defs/EveryWorkspace" },
+      propertyName: "kind",
+    },
+    oneOf: [{ $ref: "#/$defs/CurrentSnapshot" }, { $ref: "#/$defs/EveryWorkspace" }],
   },
   ShutdownRequest: {
     additionalProperties: false,
@@ -1218,7 +1207,6 @@ export const PROTOCOL_DEFS = {
 /** The kind of each request kind's successful reply. Any request may get an error instead. */
 export const REPLIES = {
   search: "search",
-  search_all: "search",
   read_symbol: "read_symbol",
   list_symbols: "list_symbols",
   find_refs: "find_refs",

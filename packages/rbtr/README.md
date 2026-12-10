@@ -184,20 +184,22 @@ rbtr search "load config" \
   --variants "read configuration from file"
 ```
 
-Pass `--scope all` to search every indexed repo in the
+Pass `--workspace every` to search every indexed repo in the
 shared store, not just the current one. Results from all
 repos merge into one ranked list, each prefixed with its
 repo name:
 
 ```bash
-$ rbtr search "connection pool" --scope all
+$ rbtr search "connection pool" --workspace every
 ukf/deploy/pgbouncer/settings.env:1-9  config  pgbouncer
   0.84
 rbtr/packages/rbtr/src/rbtr/index/index.py:118-140  method  Index.close
   0.23
 ```
 
-Scope defaults to `workspace` (the current repo only).
+`--workspace` defaults to `current`, the current repo only. Each has
+short forms: `1` or `this` for `current`, and `*` or `all` for `every`
+(quote `'*'` in a shell).
 
 ### `rbtr read-symbol <name>`
 

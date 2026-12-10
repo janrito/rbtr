@@ -18,6 +18,7 @@ from rbtr.daemon.messages import (
     AutoRebuildNotification,
     ChangedSymbolsRequest,
     ChangedSymbolsResponse,
+    CurrentSnapshot,
     EmbedEndedNotification,
     ErrorCode,
     ErrorResponse,
@@ -44,7 +45,6 @@ from rbtr.daemon.messages import (
     ReadyNotification,
     Request,
     Response,
-    SearchAllRequest,
     SearchRequest,
     SearchResponse,
     ShutdownRequest,
@@ -108,10 +108,10 @@ def case_build_index_two_refs() -> MessageScenario:
 @case(tags=["request"])
 def case_search_defaults() -> MessageScenario:
     return MessageScenario(
-        raw=b'{"kind":"search","repo_path":"/r","query":"config"}',
+        raw=b'{"kind":"search","workspace":{"kind":"current","repo_path":"/r"},"query":"config"}',
         adapter=request_adapter,
         expected_type=SearchRequest,
-        checks={"query": "config", "limit": 10, "ref": None},
+        checks={"query": "config", "limit": 10, "workspace": CurrentSnapshot(repo_path="/r")},
     )
 
 
@@ -179,7 +179,8 @@ def case_read_symbol_file_paths_bare_json_string() -> MessageScenario:
 def case_search_keywords_double_encoded() -> MessageScenario:
     """`keywords` shares the JSON-encoded-string decoding."""
     return MessageScenario(
-        raw=b'{"kind":"search","repo_path":"/r","query":"q","keywords":["[\\"a\\", \\"b\\"]"]}',
+        raw=b'{"kind":"search","workspace":{"kind":"current","repo_path":"/r"},"query":"q",\
+"keywords":["[\\"a\\", \\"b\\"]"]}',
         adapter=request_adapter,
         expected_type=SearchRequest,
         checks={"keywords": ["a", "b"]},
@@ -339,9 +340,9 @@ def case_unwatch_stale_everywhere() -> MessageScenario:
 def case_search_every_repo() -> MessageScenario:
     """A search across every indexed repo carries the query only."""
     return MessageScenario(
-        raw=b'{"kind":"search_all","query":"retry"}',
+        raw=b'{"kind":"search","workspace":{"kind":"every"},"query":"retry"}',
         adapter=request_adapter,
-        expected_type=SearchAllRequest,
+        expected_type=SearchRequest,
         checks={"query": "retry", "limit": 10},
     )
 

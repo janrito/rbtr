@@ -13,13 +13,13 @@ from dataclasses import dataclass
 from pytest_cases import case
 
 from rbtr.daemon.handlers import (
-    SearchAllHandler,
     SearchHandler,
     StatusAllHandler,
     StatusHandler,
 )
 from rbtr.daemon.messages import (
-    SearchAllRequest,
+    CurrentSnapshot,
+    EveryWorkspace,
     SearchRequest,
     SearchResponse,
     StatusAllRequest,
@@ -47,7 +47,7 @@ def case_workspace() -> ScopeScenario:
     """Only the request's own repo, no search attribution."""
     return ScopeScenario(
         search=lambda index, path: SearchHandler(index)(
-            SearchRequest(repo_path=path, query="load")
+            SearchRequest(workspace=CurrentSnapshot(repo_path=path), query="load")
         ),
         status=lambda index, path: StatusHandler(index, Activity())(StatusRequest(repo_path=path)),
         expected_repos=frozenset({1}),
@@ -59,7 +59,9 @@ def case_workspace() -> ScopeScenario:
 def case_all() -> ScopeScenario:
     """Every indexed repo, attributed by path."""
     return ScopeScenario(
-        search=lambda index, _path: SearchAllHandler(index)(SearchAllRequest(query="load")),
+        search=lambda index, _path: SearchHandler(index)(
+            SearchRequest(workspace=EveryWorkspace(), query="load")
+        ),
         status=lambda index, _path: StatusAllHandler(index, Activity())(StatusAllRequest()),
         expected_repos=frozenset({1, 2}),
         attributed=True,

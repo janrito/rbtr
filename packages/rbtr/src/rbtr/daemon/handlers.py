@@ -37,8 +37,10 @@ from rbtr.daemon.messages import (
     ChangedSymbols,
     ChangedSymbolsRequest,
     ChangedSymbolsResponse,
+    CurrentSnapshot,
     DaemonConfigRequest,
     DaemonConfigResponse,
+    EveryWorkspace,
     FindRefsRequest,
     FindRefsResponse,
     ForgetRequest,
@@ -59,7 +61,6 @@ from rbtr.daemon.messages import (
     OpinionRetractResponse,
     ReadSymbolRequest,
     ReadSymbolResponse,
-    SearchAllRequest,
     SearchQuery,
     SearchRequest,
     SearchResponse,
@@ -114,11 +115,13 @@ log = structlog.get_logger(__name__)
 
 @dataclass(frozen=True)
 class SearchHandler:
-    """Search the repo at `request.repo_path` for `request.query`.
+    """Search the request's workspace for its query.
 
-    Propagates `IndexNotBuiltError` from the store; the daemon's
-    `_respond` turns it into an "index is building" message when a
-    build is active.
+    The current workspace is read at the request's ref or its latest
+    indexed snapshot, every workspace at each repo's latest, each result
+    naming its repo.  Propagates `IndexNotBuiltError` from the store; the
+    daemon's `_respond` turns it into an "index is building" message when
+    a build is active.
     """
 
     resource: ClassVar[RpcResource] = RpcResource.GPU
@@ -127,38 +130,29 @@ class SearchHandler:
     reranker: Reranker | None = None
 
     def __call__(self, request: SearchRequest) -> SearchResponse:
-        repo = self.index.repo(request.repo_path)
-        read = resolve_read_ref(self.index, repo, request.ref, require_indexed=True)
-        return _search(
-            request,
-            self.index,
-            [read.at],
-            resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
-            attribute_repos=False,
-            embedder=self.embedder,
-            reranker=self.reranker,
-        )
-
-
-@dataclass(frozen=True)
-class SearchAllHandler:
-    """Search every indexed repo, attributing each result with its `repo_path`."""
-
-    resource: ClassVar[RpcResource] = RpcResource.GPU
-    index: Index
-    embedder: Embedder | None = None
-    reranker: Reranker | None = None
-
-    def __call__(self, request: SearchAllRequest) -> SearchResponse:
-        return _search(
-            request,
-            self.index,
-            latest_refs(self.index),
-            resolved=None,
-            attribute_repos=True,
-            embedder=self.embedder,
-            reranker=self.reranker,
-        )
+        match request.workspace:
+            case CurrentSnapshot(repo_path=path, ref=ref):
+                repo = self.index.repo(path)
+                read = resolve_read_ref(self.index, repo, ref, require_indexed=True)
+                return _search(
+                    request,
+                    self.index,
+                    [read.at],
+                    resolved=ResolvedRef(sha=read.at.snapshot_sha, source=read.source),
+                    attribute_repos=False,
+                    embedder=self.embedder,
+                    reranker=self.reranker,
+                )
+            case EveryWorkspace():
+                return _search(
+                    request,
+                    self.index,
+                    latest_refs(self.index),
+                    resolved=None,
+                    attribute_repos=True,
+                    embedder=self.embedder,
+                    reranker=self.reranker,
+                )
 
 
 def _search(

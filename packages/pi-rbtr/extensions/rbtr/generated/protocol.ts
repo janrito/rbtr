@@ -11,7 +11,6 @@ export type Request =
   | ShutdownRequest
   | WatchRequest
   | SearchRequest
-  | SearchAllRequest
   | ReadSymbolRequest
   | ListSymbolsRequest
   | FindRefsRequest
@@ -32,6 +31,7 @@ export type Request =
 export type Ref = string;
 export type RefList = Ref[];
 export type OptStrList = string[] | null;
+export type SearchWorkspace = CurrentSnapshot | EveryWorkspace;
 export type RepoRelativePaths = string[] | null;
 export type RepoRelativePath = string;
 export type KindFilter = IncludeKinds | ExcludeKinds;
@@ -179,7 +179,7 @@ export interface WatchRequest {
   refs?: RefList;
 }
 /**
- * Search the repo at `repo_path`, at `ref` or its latest indexed snapshot.
+ * Search `workspace`'s code.
  */
 export interface SearchRequest {
   query: string;
@@ -202,8 +202,7 @@ export interface SearchRequest {
    */
   query_kind?: string | null;
   kind: "search";
-  repo_path: string;
-  ref?: string | null;
+  workspace: SearchWorkspace;
 }
 /**
  * Fusion channel weights (must sum to 1.0).
@@ -225,29 +224,18 @@ export interface WeightTriple {
   gamma: number;
 }
 /**
- * Search every indexed repo, each at its latest indexed snapshot.
+ * The repo at `repo_path`, at `ref` or its latest indexed snapshot.
  */
-export interface SearchAllRequest {
-  query: string;
-  /**
-   * How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.
-   */
-  limit?: number;
-  weights?: WeightTriple | null;
-  reranker_pool?: number | null;
-  reranker_blend_weight?: number | null;
-  keywords?: OptStrList;
-  variants?: OptStrList;
-  explain?: boolean;
-  /**
-   * Lines of each hit's body to preview; a longer body is clipped and says so. None uses `search_preview_lines` from the config.
-   */
-  preview_lines?: number | null;
-  /**
-   * Force expansion pipeline. One of concept|identifier|code. None means heuristic.
-   */
-  query_kind?: string | null;
-  kind: "search_all";
+export interface CurrentSnapshot {
+  kind: "current";
+  repo_path: string;
+  ref?: string | null;
+}
+/**
+ * Every indexed repo, each at its latest indexed snapshot.
+ */
+export interface EveryWorkspace {
+  kind: "every";
 }
 export interface ReadSymbolRequest {
   kind: "read_symbol";
@@ -496,9 +484,9 @@ export interface WatchedRef {
 /**
  * Search hits, with the snapshot searched.
  *
- * `resolved` is `None` under `scope: all`, which searches every
- * indexed repo at its latest indexed commit; each hit then names
- * its repo.
+ * `resolved` is `None` unless the search looked through the current
+ * workspace: a search of every workspace reads each indexed repo at its
+ * latest indexed commit, and each hit names its repo.
  */
 export interface SearchResponse {
   kind: "search";

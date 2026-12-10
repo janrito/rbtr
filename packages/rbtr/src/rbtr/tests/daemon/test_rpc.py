@@ -17,6 +17,7 @@ from pytest_mock import MockerFixture
 from rbtr.config import config
 from rbtr.daemon import handlers as daemon_handlers, rpc as daemon_rpc
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
@@ -90,13 +91,21 @@ def test_reads_finish_while_gpu_and_writer_requests_wait(
     log_output: structlog.testing.LogCapture,
 ) -> None:
     with ThreadPoolExecutor(max_workers=2) as clients:
-        search = clients.submit(rpc_send, SearchRequest(repo_path=fake_repo, query="load_config"))
+        search = clients.submit(
+            rpc_send,
+            SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config"),
+        )
         writer = clients.submit(rpc_send, WatchRequest(repo_path=fake_repo, refs=["main"]))
         try:
             assert query_started.wait(30)
             assert write_started.wait(30)
             requests: list[tuple[bytes, Request]] = [
-                (b"search", SearchRequest(repo_path=fake_repo, query="Application")),
+                (
+                    b"search",
+                    SearchRequest(
+                        workspace=CurrentSnapshot(repo_path=fake_repo), query="Application"
+                    ),
+                ),
                 (b"watch", WatchRequest(repo_path=fake_repo, refs=["HEAD"])),
                 (b"read", read_request),
             ]
@@ -234,13 +243,21 @@ def test_shutdown_errors_resource_waiters_before_running_work_finishes(
     rpc_peer: zmq.Socket[bytes],
 ) -> None:
     with ThreadPoolExecutor(max_workers=3) as clients:
-        active = clients.submit(rpc_send, SearchRequest(repo_path=fake_repo, query="load_config"))
+        active = clients.submit(
+            rpc_send,
+            SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config"),
+        )
         writer = clients.submit(rpc_send, WatchRequest(repo_path=fake_repo, refs=["main"]))
         try:
             assert query_started.wait(30)
             assert write_started.wait(30)
             requests: list[tuple[bytes, Request]] = [
-                (b"search", SearchRequest(repo_path=fake_repo, query="Application")),
+                (
+                    b"search",
+                    SearchRequest(
+                        workspace=CurrentSnapshot(repo_path=fake_repo), query="Application"
+                    ),
+                ),
                 (b"watch", WatchRequest(repo_path=fake_repo, refs=[daemon_commit])),
                 (b"fence", DaemonConfigRequest()),
             ]
@@ -280,7 +297,10 @@ def test_read_overlapping_registry_changes_returns_a_result_or_domain_error(
     rpc_send: Callable[[Request], Response],
 ) -> None:
     with ThreadPoolExecutor(max_workers=2) as clients:
-        read = clients.submit(rpc_send, SearchRequest(repo_path=fake_repo, query="load_config"))
+        read = clients.submit(
+            rpc_send,
+            SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config"),
+        )
         try:
             assert query_started.wait(30)
             response = clients.submit(rpc_send, mutation).result(timeout=30)
@@ -314,7 +334,9 @@ def test_disconnected_search_finishes_without_blocking_other_clients(
         client.connect(running_daemon.rpc_addr)
         try:
             client.send(
-                SearchRequest(repo_path=fake_repo, query="load_config").model_dump_json().encode()
+                SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config")
+                .model_dump_json()
+                .encode()
             )
             assert query_started.wait(30)
             client.close()

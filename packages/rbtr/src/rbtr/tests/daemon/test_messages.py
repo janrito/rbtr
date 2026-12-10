@@ -90,7 +90,7 @@ def test_a_scope_cannot_be_asked_of_named_refs() -> None:
     [
         (b'{"kind":"gc_all","mode":"head_only"}', "mode"),
         (b'{"kind":"gc_all","mode":"watched","repo_path":"/r"}', "repo_path"),
-        (b'{"kind":"search_all","query":"q","ref":"main"}', "ref"),
+        (b'{"kind":"search","workspace":{"kind":"every","ref":"main"},"query":"q"}', "ref"),
     ],
 )
 def test_a_request_across_every_repo_carries_nothing_of_one_repo(raw: bytes, field: str) -> None:
@@ -104,8 +104,8 @@ def test_a_request_across_every_repo_carries_nothing_of_one_repo(raw: bytes, fie
 @pytest.mark.parametrize(
     "raw",
     [
-        b'{"kind":"search","repo_path":"/r","query":"q","limit":0}',
-        b'{"kind":"search_all","query":"q","limit":-1}',
+        b'{"kind":"search","workspace":{"kind":"current","repo_path":"/r"},"query":"q","limit":0}',
+        b'{"kind":"search","workspace":{"kind":"every"},"query":"q","limit":-1}',
     ],
     ids=["zero", "negative"],
 )

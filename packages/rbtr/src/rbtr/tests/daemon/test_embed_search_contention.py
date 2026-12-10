@@ -30,6 +30,7 @@ from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
     AutoRebuildNotification,
+    CurrentSnapshot,
     DaemonConfigRequest,
     EmbedEndedNotification,
     GcRequest,
@@ -247,7 +248,10 @@ def test_search_works_during_embed(
     def ask() -> SearchResponse:
         with DaemonClient(gpu_daemon.runtime_dir) as client:
             return client.send_or_raise_as(
-                SearchResponse, SearchRequest(repo_path=fake_repo, query="func_0", limit=5)
+                SearchResponse,
+                SearchRequest(
+                    workspace=CurrentSnapshot(repo_path=fake_repo), query="func_0", limit=5
+                ),
             )
 
     async def submitted() -> tuple[threading.Event, ...]:

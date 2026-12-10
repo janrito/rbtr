@@ -248,18 +248,31 @@ depend on it; the reranker scores at least this many.",
         return list(dict.fromkeys(v))[: config.max_expansion_keywords]
 
 
-class SearchRequest(SearchQuery):
-    """Search the repo at `repo_path`, at `ref` or its latest indexed snapshot."""
+class CurrentSnapshot(BaseModel):
+    """The repo at `repo_path`, at `ref` or its latest indexed snapshot."""
 
-    kind: Literal["search"] = "search"
+    model_config = _STRICT
+    kind: Literal["current"] = "current"
     repo_path: str
     ref: str | None = None
 
 
-class SearchAllRequest(SearchQuery):
-    """Search every indexed repo, each at its latest indexed snapshot."""
+class EveryWorkspace(BaseModel):
+    """Every indexed repo, each at its latest indexed snapshot."""
 
-    kind: Literal["search_all"] = "search_all"
+    model_config = _STRICT
+    kind: Literal["every"] = "every"
+
+
+type SearchWorkspace = Annotated[CurrentSnapshot | EveryWorkspace, Discriminator("kind")]
+"""Whose code a search looks through."""
+
+
+class SearchRequest(SearchQuery):
+    """Search `workspace`'s code."""
+
+    kind: Literal["search"] = "search"
+    workspace: SearchWorkspace
 
 
 class ReadSymbolRequest(BaseModel):
@@ -495,7 +508,6 @@ type Request = Annotated[
     ShutdownRequest
     | WatchRequest
     | SearchRequest
-    | SearchAllRequest
     | ReadSymbolRequest
     | ListSymbolsRequest
     | FindRefsRequest
@@ -517,6 +529,17 @@ type Request = Annotated[
 ]
 
 request_adapter: TypeAdapter[Request] = TypeAdapter(Request)
+
+
+def repo_path_holder(request: Request) -> HasRepoPath | None:
+    """The part of *request* that names its repo: itself, its current workspace, or `None`."""
+    match request:
+        case SearchRequest(workspace=CurrentSnapshot() as current):
+            return current
+        case HasRepoPath():
+            return request
+        case _:
+            return None
 
 
 class ErrorResponse(BaseModel):
@@ -544,9 +567,9 @@ class WatchResponse(BaseModel):
 class SearchResponse(BaseModel):
     """Search hits, with the snapshot searched.
 
-    `resolved` is `None` under `scope: all`, which searches every
-    indexed repo at its latest indexed commit; each hit then names
-    its repo.
+    `resolved` is `None` unless the search looked through the current
+    workspace: a search of every workspace reads each indexed repo at its
+    latest indexed commit, and each hit names its repo.
     """
 
     model_config = _STRICT

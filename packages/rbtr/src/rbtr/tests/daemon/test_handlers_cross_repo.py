@@ -15,9 +15,10 @@ import pytest
 
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
+    EveryWorkspace,
     ReadSymbolRequest,
     ReadSymbolResponse,
-    SearchAllRequest,
     SearchRequest,
     SearchResponse,
     StatusAllRequest,
@@ -84,7 +85,7 @@ def test_search_scope_all_merges_repos(
 ) -> None:
     """`scope=all` over the socket returns both repos, attributed."""
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchAllRequest(query="shared_fn"))
+        resp = client.send(SearchRequest(workspace=EveryWorkspace(), query="shared_fn"))
     assert isinstance(resp, SearchResponse)
     # Both repos hold a `shared_fn`; the hit carries repo_path attribution
     # rather than an id, so the merge shows as both repo_paths present.
@@ -98,7 +99,9 @@ def test_search_scope_all_merges_repos(
 def test_search_workspace_excludes_other_repo(running_daemon: Daemon, second_repo: str) -> None:
     """A workspace search over the socket stays in the path's repo."""
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchRequest(repo_path=second_repo, query="shared_fn"))
+        resp = client.send(
+            SearchRequest(workspace=CurrentSnapshot(repo_path=second_repo), query="shared_fn")
+        )
     assert isinstance(resp, SearchResponse)
     names = {r.name for r in resp.results}
     assert "shared_fn" in names

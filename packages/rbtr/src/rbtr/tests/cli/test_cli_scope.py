@@ -21,7 +21,7 @@ def test_scope_flag_accepts_any_case(text: str, isolated_db: Path) -> None:
     assert r.returncode == 0, r.stderr
 
 
-@pytest.mark.parametrize("command", [["status"], ["search", "x"], ["gc"], ["unwatch", "--stale"]])
+@pytest.mark.parametrize("command", [["status"], ["gc"], ["unwatch", "--stale"]])
 def test_scope_all_runs_outside_a_git_repository(
     command: list[str], tmp_path: Path, isolated_db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -58,6 +58,7 @@ import type {
   ProgressNotification,
   ReadSymbolResponse,
   Response,
+  SearchRequest,
   SearchResponse,
   StatusResponse,
   UnwatchResponse,
@@ -387,7 +388,8 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     return {
       readSymbol: (symbol) => session.send({ kind: "read_symbol", repo_path: cwd, symbol }, signal),
       findRefs: (symbol) => session.send({ kind: "find_refs", repo_path: cwd, symbol }, signal),
-      search: (query) => session.send({ kind: "search", repo_path: cwd, query, limit: 3 }, signal),
+      search: (query) =>
+        session.send({ kind: "search", workspace: { kind: "current", repo_path: cwd }, query, limit: 3 }, signal),
       listSymbols: (file_path) => session.send({ kind: "list_symbols", repo_path: cwd, file_path }, signal),
     };
   }
@@ -448,7 +450,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
         usage = totalUsage([decision.usage, picked?.usage]);
         if (picked !== null) {
           const hits = await session.send(
-            { kind: "search", repo_path: ctx.cwd, query: picked.query, limit: 6 },
+            { kind: "search", workspace: { kind: "current", repo_path: ctx.cwd }, query: picked.query, limit: 6 },
             signal,
           );
           lines = similarFacts(hits, filePath, code);
@@ -1119,9 +1121,9 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
             "1-2 semantically diverse rephrases of the query for concept searches. Omit for identifiers and code.",
         }),
       ),
-      scope: Type.Optional(
-        Type.Union([Type.Literal("workspace"), Type.Literal("all")], {
-          description: "Search breadth: 'workspace' (current repo, default) or 'all' (every indexed repo).",
+      workspace: Type.Optional(
+        Type.Union([Type.Literal("current"), Type.Literal("every")], {
+          description: "Whose code to search: 'current' (this repo, default) or 'every' (every indexed repo).",
         }),
       ),
     }),
@@ -1132,10 +1134,16 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       if (!params.query) throw new Error("Missing required parameter `query`. Example: {query: 'retry logic'}");
-      if (params.scope === "all" && params.ref !== undefined) {
-        throw new Error("`ref` names one repository's snapshot; `scope: 'all'` searches each one's latest.");
+      const workspace = params.workspace ?? "current";
+      if (workspace !== "current" && params.ref !== undefined) {
+        throw new Error("`ref` names one repository's snapshot; only `workspace: 'current'` reads one.");
       }
-      const query = {
+      const request: SearchRequest = {
+        kind: "search",
+        workspace:
+          workspace === "current"
+            ? { kind: "current", repo_path: ctx.cwd, ...(params.ref !== undefined ? { ref: params.ref } : {}) }
+            : { kind: workspace },
         query: params.query,
         preview_lines: SEARCH_PREVIEW_LINES,
         ...(params.limit !== undefined ? { limit: params.limit } : {}),
@@ -1145,24 +1153,14 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
       try {
         const resp = await withFallback<SearchResponse>(
           () =>
-            params.scope === "all"
-              ? session.send({ kind: "search_all", ...query }, signal)
-              : sendWaitingOutBuild(
-                  {
-                    kind: "search",
-                    repo_path: ctx.cwd,
-                    ...(params.ref !== undefined ? { ref: params.ref } : {}),
-                    ...query,
-                  },
-                  signal,
-                  onUpdate,
-                ),
+            // Only a search of this repository's code waits for its build.
+            workspace === "current" ? sendWaitingOutBuild(request, signal, onUpdate) : session.send(request, signal),
           () => {
             if (!resolved) throw new Error("rbtr CLI not available");
             const args = ["search", params.query, "--preview-lines", String(SEARCH_PREVIEW_LINES)];
             if (params.ref !== undefined) args.push("--ref", params.ref);
             if (params.limit !== undefined) args.push("--limit", String(params.limit));
-            if (params.scope !== undefined) args.push("--scope", params.scope);
+            args.push("--workspace", workspace);
             return runRbtrJson(pi, resolved, args, ["search"], { signal, timeout: READ_CLI_TIMEOUT_MS });
           },
           signal,
