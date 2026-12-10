@@ -152,9 +152,9 @@ from rbtr.logging import configure_logging
 log = structlog.get_logger(__name__)
 
 
-def _normalise_choice(value: str | KeptSet) -> str | KeptSet:
+def _normalise_choice(value: str) -> str:
     """Accept a choice as typed: any case, dashes or underscores."""
-    return value.lower().replace("-", "_") if isinstance(value, str) else value
+    return value.lower().replace("-", "_")
 
 
 class KeptSet(StrEnum):
@@ -169,9 +169,9 @@ class KeptSet(StrEnum):
     HEAD_ONLY = "head_only"
 
 
-# Case-insensitive choices: a human may type `watched-only`,
-# `WATCHED_ONLY` or `watched_only`.  Normalisation happens here at the
-# CLI boundary; the wire protocol stays strict.  Plain assignments, not
+# The CLI's choice fields (`KeepField`, `ChosenWorkspaceField`) accept
+# what a human types, such as `watched-only` or `ALL`, at the CLI
+# boundary; the wire protocol stays strict.  Plain assignments, not
 # `type` aliases: pydantic-settings' help names a `type` alias
 # (`--keep KeepField`) instead of listing its choices.
 KeepField = Annotated[KeptSet, BeforeValidator(_normalise_choice)]
@@ -195,8 +195,6 @@ def _workspace_spelling(value: str) -> str:
             return lowered
 
 
-# Plain assignment, not a `type` alias: pydantic-settings' help names a
-# `type` alias instead of listing its choices.
 ChosenWorkspaceField = Annotated[ChosenWorkspace, BeforeValidator(_workspace_spelling)]
 
 
