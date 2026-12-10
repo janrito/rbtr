@@ -358,7 +358,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   async function indexStatus(repo: string): Promise<StatusResponse | ErrorResponse | null> {
     if (session.available) {
       try {
-        return await session.send({ kind: "status", repo_path: repo });
+        return await session.send({ kind: "status", workspace: { kind: "current", repo_path: repo } });
       } catch (err) {
         if (err instanceof RbtrReplyError) return { kind: "error", code: err.code, message: err.message };
         // transport — fall through to CLI
@@ -935,7 +935,7 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   // working it out here; HEAD is never removed.
   function removeStale(ctx: ExtensionContext, signal?: AbortSignal): Promise<UnwatchResponse> {
     return withFallback<UnwatchResponse>(
-      () => session.send({ kind: "unwatch_stale", repo_path: ctx.cwd }, signal),
+      () => session.send({ kind: "unwatch_stale", workspace: { kind: "current", repo_path: ctx.cwd } }, signal),
       () => {
         if (!resolved) throw new Error("rbtr CLI not available");
         return runRbtrJson(pi, resolved, ["unwatch", "--stale"], ["unwatch"], { signal, timeout: 60_000 });
@@ -951,7 +951,11 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
   ): Promise<GcResponse> {
     const mode: GcMode = opts.watchedOnly ? "watched_only" : "watched";
     return withFallback(
-      async () => session.send({ kind: "gc", repo_path: ctx.cwd, mode, refs: [], dry_run: opts.dryRun }, signal),
+      async () =>
+        session.send(
+          { kind: "gc", workspace: { kind: "current", repo_path: ctx.cwd, mode }, dry_run: opts.dryRun },
+          signal,
+        ),
       async () => {
         if (!resolved) throw new Error("rbtr CLI not available");
         const args = ["gc"];
@@ -1595,13 +1599,13 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     namespace: NAMESPACE,
     annotations: READS,
     description:
-      "Report the rbtr index for this repository: symbol totals, which commits are indexed, the build running now with its progress, and queued work. `scope: 'all'` covers every indexed repository.",
+      "Report the rbtr index for this repository: symbol totals, which commits are indexed, the build running now with its progress, and queued work. `workspace: 'every'` covers every indexed repository.",
     promptSnippet: "Check what the rbtr index holds, and whether a build is still running",
     promptGuidelines: ["Use rbtr_status to check whether a ref you asked rbtr_watch to index has finished."],
     parameters: Type.Object({
-      scope: Type.Optional(
-        Type.Union([Type.Literal("workspace"), Type.Literal("all")], {
-          description: "Status breadth: 'workspace' (current repo, default) or 'all' (every indexed repo).",
+      workspace: Type.Optional(
+        Type.Union([Type.Literal("current"), Type.Literal("every")], {
+          description: "Whose index to report: 'current' (this repo, default) or 'every' (every indexed repo).",
         }),
       ),
     }),
@@ -1610,13 +1614,20 @@ export default function rbtrIndexExtension(pi: ExtensionAPI) {
     renderResult: (result, options, theme) => renderStatusResult(result, options, theme),
 
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const scope = params.scope ?? "workspace";
+      const workspace = params.workspace ?? "current";
       try {
         const status = await withFallback<StatusResponse>(
-          () => session.send(scope === "all" ? { kind: "status_all" } : { kind: "status", repo_path: ctx.cwd }, signal),
+          () =>
+            session.send(
+              {
+                kind: "status",
+                workspace: workspace === "current" ? { kind: "current", repo_path: ctx.cwd } : { kind: "every" },
+              },
+              signal,
+            ),
           () => {
             if (!resolved) throw new Error("rbtr CLI not available");
-            const args = scope === "all" ? ["status", "--scope", "all"] : ["status"];
+            const args = workspace === "every" ? ["status", "--workspace", "every"] : ["status"];
             return runRbtrJson(pi, resolved, args, ["status"], { timeout: STATUS_CLI_TIMEOUT_MS });
           },
           signal,

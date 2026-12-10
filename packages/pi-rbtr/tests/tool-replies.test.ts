@@ -250,6 +250,8 @@ test.for<[string, [Call, Expected][]]>([
           },
         },
       ],
+      // Only a status of every repository names none.
+      [{ name: "rbtr_status", args: { workspace: "every" } }, { reply: { kind: "status", repo_path: null } }],
       [{ name: "rbtr_gc", args: { dry_run: true } }, { reply: { kind: "gc", dry_run: true } }],
     ],
   ],

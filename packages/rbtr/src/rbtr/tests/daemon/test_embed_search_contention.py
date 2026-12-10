@@ -31,6 +31,7 @@ from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
     AutoRebuildNotification,
     CurrentSnapshot,
+    CurrentWorkspaceGc,
     DaemonConfigRequest,
     EmbedEndedNotification,
     GcRequest,
@@ -155,7 +156,11 @@ def write_lock_held(
 
         def ask() -> Response:
             with DaemonClient(daemon.runtime_dir) as client:
-                return client.send(GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED))
+                return client.send(
+                    GcRequest(
+                        workspace=CurrentWorkspaceGc(repo_path=fake_repo, mode=GcMode.WATCHED)
+                    )
+                )
 
         collecting = clients.submit(ask)
         try:

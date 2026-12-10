@@ -57,7 +57,7 @@ def run_gc_all(
 ) -> tuple[GcCounts, int]:
     """Run `run_gc` over every registered repo; sum counts, count repos.
 
-    Backs `rbtr gc --scope all`.  The chunk sweep covers each repo's
+    Backs `rbtr gc --workspace every`.  The chunk sweep covers each repo's
     project (content-addressed), so reclamation is correct regardless of
     iteration order; summing the per-repo `GcCounts` is exact (each chunk is
     freed in exactly the pass that drops its last reference). Returns the summed

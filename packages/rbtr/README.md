@@ -124,7 +124,7 @@ Stop watching refs — the ones you name, or the ones git has lost.
 ```bash
 rbtr unwatch main             # stop watching main (HEAD can't be removed)
 rbtr unwatch --stale          # ...and the deleted branches, found for you
-rbtr unwatch --stale --scope all   # ...in every indexed repo
+rbtr unwatch --stale --workspace every   # ...in every indexed repo
 rbtr unwatch --stale --dry-run     # report, change nothing
 ```
 
@@ -320,7 +320,7 @@ $ rbtr status
 
 The chunk count is this repo's. The size covers the registry at
 the path shown, every project file and the [opinion store](#rbtr-opinion).
-Embeddings account for most of the index size. `--scope all` breaks
+Embeddings account for most of the index size. `--workspace every` breaks
 the counts down by repo.
 
 When the repo's index is not ready, status says which part is
@@ -348,11 +348,12 @@ are indexed, and status says so:
 !  6489 untracked files in /home/me/projects/rbtr not indexed (over max_untracked_files): add their directories to .gitignore or .git/info/exclude
 ```
 
-Pass `--scope all` to list every indexed repo in the
-shared store, grouped by repo:
+Pass `--workspace every` to list every indexed repo in the
+shared store, grouped by repo. `--workspace` takes the short forms
+[search](#rbtr-search-query) does, and so do `gc` and `unwatch --stale`:
 
 ```bash
-$ rbtr status --scope all
+$ rbtr status --workspace every
 ✓  indexed repos  1.2 GiB · ~/.local/share/rbtr/index.duckdb
   /home/me/projects/ukf
      a4aa7830ad87 (HEAD, main)  68.8k indexed  68.8k embedded ✓
@@ -392,7 +393,7 @@ it permanently deletes indexed commits/chunks. Always preview with
 
 ```bash
 rbtr gc                           # this repo (keeps branches/tags + watch set)
-rbtr gc --scope all               # every indexed repo
+rbtr gc --workspace every         # every indexed repo
 rbtr gc --keep watched-only       # keep only HEAD and watched refs
 rbtr gc --keep head-only          # keep only HEAD
 rbtr gc --keep-refs main,release  # keep only HEAD plus these refs
@@ -400,7 +401,7 @@ rbtr gc --no-compact              # skip the disk-reclaiming rewrite
 rbtr gc --dry-run                 # preview what would be dropped
 ```
 
-`rbtr gc` collects the current repo by default. `--scope all` reclaims
+`rbtr gc` collects the current repo by default. `--workspace every` reclaims
 across **every** indexed repo at once, keeping `watched` or
 `watched-only`. `head-only` and `--keep-refs` name one repo's refs, so
 scope those with `--repo-path`. A repo and its linked worktrees share
@@ -433,11 +434,11 @@ it.
 has had nothing to build or embed for ten minutes, and at most every
 six hours, it stops watching refs that no longer exist, forgets
 checkouts gone for three hours, collects every repo as
-`rbtr gc --scope all` does, and rewrites each repo's file that has
+`rbtr gc --workspace every` does, and rewrites each repo's file that has
 grown to twice its size since it was last rewritten. pi's footer shows
 it as `collecting`. Run gc by hand for more than that: when you have
 stopped indexing refs and want the space back (`--keep watched-only`,
-after `rbtr unwatch --stale --scope all` has dropped the branches that
+after `rbtr unwatch --stale --workspace every` has dropped the branches that
 no longer exist), or to rewrite the files now.
 
 Growth is driven by embeddings, one vector per chunk, so the
@@ -445,7 +446,7 @@ size tracks how many distinct chunks every indexed repo holds
 between them — not how many repos there are. Branches sharing
 most of their content cost little; a long-lived branch that
 diverges widely, or a second unrelated repo, costs
-proportionally. `rbtr status --scope all` shows the split.
+proportionally. `rbtr status --workspace every` shows the split.
 
 ### `rbtr opinion`
 

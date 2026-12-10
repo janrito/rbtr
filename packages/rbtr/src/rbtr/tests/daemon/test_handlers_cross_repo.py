@@ -1,6 +1,6 @@
 """Cross-repo handlers end-to-end through the daemon RPC socket.
 
-Serves a real `Daemon` over two indexed repos to verify scope
+Serves a real `Daemon` over two indexed repos to verify workspace
 behaviour and non-search isolation over the wire, not just via direct
 handler calls.
 """
@@ -16,12 +16,12 @@ import pytest
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
     CurrentSnapshot,
+    CurrentWorkspace,
     EveryWorkspace,
     ReadSymbolRequest,
     ReadSymbolResponse,
     SearchRequest,
     SearchResponse,
-    StatusAllRequest,
     StatusRequest,
     StatusResponse,
 )
@@ -80,10 +80,10 @@ def running_daemon(
         yield server
 
 
-def test_search_scope_all_merges_repos(
+def test_search_of_every_workspace_merges_repos(
     running_daemon: Daemon, fake_repo: str, second_repo: str
 ) -> None:
-    """`scope=all` over the socket returns both repos, attributed."""
+    """A search of every workspace over the socket returns both repos, attributed."""
     with DaemonClient(running_daemon.runtime_dir) as client:
         resp = client.send(SearchRequest(workspace=EveryWorkspace(), query="shared_fn"))
     assert isinstance(resp, SearchResponse)
@@ -110,12 +110,12 @@ def test_search_workspace_excludes_other_repo(running_daemon: Daemon, second_rep
     assert all(r.repo_path is None for r in resp.results)
 
 
-def test_status_scope_all_lists_both_repos(
+def test_status_of_every_workspace_lists_both_repos(
     running_daemon: Daemon, fake_repo: str, second_repo: str
 ) -> None:
-    """`status --scope all` over the socket reports both repos."""
+    """`status --workspace every` over the socket reports both repos."""
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(StatusAllRequest())
+        resp = client.send(StatusRequest(workspace=EveryWorkspace()))
     assert isinstance(resp, StatusResponse)
     repo_paths = {ref.repo_path for ref in resp.indexed_refs}
     assert repo_paths == {fake_repo, second_repo}
@@ -124,7 +124,7 @@ def test_status_scope_all_lists_both_repos(
 def test_status_workspace_single_repo(running_daemon: Daemon, fake_repo: str) -> None:
     """Workspace status over the socket reports only the path's repo."""
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(StatusRequest(repo_path=fake_repo))
+        resp = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
     assert isinstance(resp, StatusResponse)
     assert resp.indexed_refs
     assert all(ref.repo_path == fake_repo for ref in resp.indexed_refs)

@@ -19,15 +19,18 @@ from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
     ChangedSymbolsResponse,
     CurrentSnapshot,
+    CurrentWorkspace,
+    CurrentWorkspaceGc,
     EmbedEndedNotification,
     ErrorCode,
     ErrorResponse,
+    EveryWorkspace,
+    EveryWorkspaceGc,
     ExcludeKinds,
     FindRefsRequest,
     FindRefsResponse,
     ForgetRequest,
     ForgetResponse,
-    GcAllRequest,
     GcRequest,
     GcResponse,
     IncludeKinds,
@@ -48,12 +51,11 @@ from rbtr.daemon.messages import (
     SearchRequest,
     SearchResponse,
     ShutdownRequest,
-    StatusAllRequest,
     StatusRequest,
     StatusResponse,
     UnwatchRequest,
     UnwatchResponse,
-    UnwatchStaleAllRequest,
+    UnwatchStaleRequest,
     WatchRequest,
     WatchResponse,
     WatchSetResponse,
@@ -297,20 +299,23 @@ def case_changed_symbols() -> MessageScenario:
 @case(tags=["request"])
 def case_status() -> MessageScenario:
     return MessageScenario(
-        raw=b'{"kind":"status","repo_path":"/r"}',
+        raw=b'{"kind":"status","workspace":{"kind":"current","repo_path":"/r"}}',
         adapter=request_adapter,
         expected_type=StatusRequest,
-        checks={"repo_path": "/r"},
+        checks={"workspace": CurrentWorkspace(repo_path="/r")},
     )
 
 
 @case(tags=["request"])
 def case_gc() -> MessageScenario:
     return MessageScenario(
-        raw=b'{"kind":"gc","repo_path":"/r","mode":"head_only"}',
+        raw=b'{"kind":"gc","workspace":{"kind":"current","repo_path":"/r","mode":"head_only"}}',
         adapter=request_adapter,
         expected_type=GcRequest,
-        checks={"mode": GcMode.HEAD_ONLY, "dry_run": False},
+        checks={
+            "workspace": CurrentWorkspaceGc(repo_path="/r", mode=GcMode.HEAD_ONLY),
+            "dry_run": False,
+        },
     )
 
 
@@ -318,10 +323,10 @@ def case_gc() -> MessageScenario:
 def case_gc_every_repo() -> MessageScenario:
     """Reclaiming across every registered repo names none."""
     return MessageScenario(
-        raw=b'{"kind":"gc_all","mode":"watched"}',
+        raw=b'{"kind":"gc","workspace":{"kind":"every","mode":"watched"}}',
         adapter=request_adapter,
-        expected_type=GcAllRequest,
-        checks={"mode": GcMode.WATCHED, "dry_run": False},
+        expected_type=GcRequest,
+        checks={"workspace": EveryWorkspaceGc(mode=GcMode.WATCHED), "dry_run": False},
     )
 
 
@@ -329,10 +334,10 @@ def case_gc_every_repo() -> MessageScenario:
 def case_unwatch_stale_everywhere() -> MessageScenario:
     """Stale refs across every indexed repo."""
     return MessageScenario(
-        raw=b'{"kind":"unwatch_stale_all"}',
+        raw=b'{"kind":"unwatch_stale","workspace":{"kind":"every"}}',
         adapter=request_adapter,
-        expected_type=UnwatchStaleAllRequest,
-        checks={"dry_run": False},
+        expected_type=UnwatchStaleRequest,
+        checks={"workspace": EveryWorkspace(), "dry_run": False},
     )
 
 
@@ -350,10 +355,10 @@ def case_search_every_repo() -> MessageScenario:
 @case(tags=["request"])
 def case_status_every_repo() -> MessageScenario:
     return MessageScenario(
-        raw=b'{"kind":"status_all"}',
+        raw=b'{"kind":"status","workspace":{"kind":"every"}}',
         adapter=request_adapter,
-        expected_type=StatusAllRequest,
-        checks={},
+        expected_type=StatusRequest,
+        checks={"workspace": EveryWorkspace()},
     )
 
 

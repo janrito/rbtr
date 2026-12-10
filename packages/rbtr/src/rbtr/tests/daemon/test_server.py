@@ -27,14 +27,16 @@ from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
     CurrentSnapshot,
+    CurrentWorkspace,
+    CurrentWorkspaceGc,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
     EveryWorkspace,
+    EveryWorkspaceGc,
     FindRefsRequest,
     ForgetRequest,
     ForgetStaleRequest,
-    GcAllRequest,
     GcEndedNotification,
     GcRequest,
     GcResponse,
@@ -51,11 +53,9 @@ from rbtr.daemon.messages import (
     Request,
     SearchRequest,
     ShutdownRequest,
-    StatusAllRequest,
     StatusRequest,
     StatusResponse,
     UnwatchRequest,
-    UnwatchStaleAllRequest,
     UnwatchStaleRequest,
     WatchRequest,
     notification_adapter,
@@ -117,14 +117,16 @@ def one_of_each_request(fake_repo: str) -> list[Request]:
         ListSymbolsRequest(repo_path=fake_repo, file_path="config.py"),
         FindRefsRequest(repo_path=fake_repo, symbol="load_config"),
         ChangedSymbolsRequest(repo_path=fake_repo, base="HEAD", head="HEAD"),
-        StatusRequest(repo_path=fake_repo),
-        StatusAllRequest(),
+        StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)),
+        StatusRequest(workspace=EveryWorkspace()),
         DaemonConfigRequest(),
-        GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, dry_run=True),
-        GcAllRequest(mode=GcMode.WATCHED, dry_run=True),
+        GcRequest(
+            workspace=CurrentWorkspaceGc(repo_path=fake_repo, mode=GcMode.WATCHED), dry_run=True
+        ),
+        GcRequest(workspace=EveryWorkspaceGc(mode=GcMode.WATCHED), dry_run=True),
         UnwatchRequest(repo_path=fake_repo, refs=["main"], dry_run=True),
-        UnwatchStaleRequest(repo_path=fake_repo, dry_run=True),
-        UnwatchStaleAllRequest(dry_run=True),
+        UnwatchStaleRequest(workspace=CurrentWorkspace(repo_path=fake_repo), dry_run=True),
+        UnwatchStaleRequest(workspace=EveryWorkspace(), dry_run=True),
         ForgetRequest(repo_path=fake_repo, dry_run=True),
         ForgetStaleRequest(dry_run=True),
         OpinionRecordRequest(
@@ -158,8 +160,8 @@ def test_the_daemon_answers_every_kind_of_request(
 
 def test_multiple_requests(running_daemon: Daemon, fake_repo: str) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        r1 = client.send(StatusRequest(repo_path=fake_repo))
-        r2 = client.send(StatusRequest(repo_path=fake_repo))
+        r1 = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
+        r2 = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
     assert r1.kind == "status"
     assert r2.kind == "status"
 
@@ -168,7 +170,7 @@ def test_gc_publishes_its_start_progress_and_end(running_daemon: Daemon, fake_re
     """A gc over every repo publishes its start and one progress per repo as progress, then its end."""
     with subscribed(running_daemon, fake_repo) as sub:
         with DaemonClient(running_daemon.runtime_dir) as client:
-            client.send(GcAllRequest(mode=GcMode.WATCHED))
+            client.send(GcRequest(workspace=EveryWorkspaceGc(mode=GcMode.WATCHED)))
         published: list[Notification] = []
         while sub.poll(2000):
             # The gc's notifications; others, such as an embed's progress, are skipped.
@@ -210,7 +212,9 @@ def test_a_notification_that_cannot_be_sent_leaves_the_work_it_reports(
     """Publishing is the loop's; a failed send is logged there, and the gc it reports still replies."""
     mocker.patch.object(zmq.asyncio.Socket, "send", side_effect=zmq.ZMQError(errno.EIO))
     with DaemonClient(running_daemon.runtime_dir) as client:
-        reply = client.send(GcAllRequest(mode=GcMode.WATCHED, dry_run=True))
+        reply = client.send(
+            GcRequest(workspace=EveryWorkspaceGc(mode=GcMode.WATCHED), dry_run=True)
+        )
 
     assert isinstance(reply, GcResponse)
 
@@ -226,7 +230,7 @@ def test_status_lists_a_running_gc_for_every_repository(
     """A gc concerns every repository, so a status for any of them lists it while it runs."""
     gc = threading.Thread(
         target=lambda: DaemonClient(running_daemon.runtime_dir).send(
-            GcAllRequest(mode=GcMode.WATCHED)
+            GcRequest(workspace=EveryWorkspaceGc(mode=GcMode.WATCHED))
         )
     )
     gc.start()
@@ -234,9 +238,9 @@ def test_status_lists_a_running_gc_for_every_repository(
         assert gc_started.wait(10), "gc did not start"
         with DaemonClient(running_daemon.runtime_dir) as client:
             statuses = [
-                client.send(StatusRequest(repo_path=fake_repo)),
-                client.send(StatusRequest(repo_path=second_repo)),
-                client.send(StatusAllRequest()),
+                client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))),
+                client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=second_repo))),
+                client.send(StatusRequest(workspace=EveryWorkspace())),
             ]
     finally:
         gc_released.set()
@@ -269,7 +273,7 @@ def test_status_lists_the_gc_maintenance_runs(
     server = Daemon(runtime_dir, index=seeded_index, idle_poll_interval=0.2)
     with serving(server), DaemonClient(server.runtime_dir) as client:
         assert gc_started.wait(30), "maintenance did not start"
-        status = client.send(StatusRequest(repo_path=fake_repo))
+        status = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
         gc_released.set()
     assert isinstance(status, StatusResponse)
     [job] = [job for job in status.active if isinstance(job.work, CollectWork)]
@@ -300,13 +304,15 @@ def test_status_lists_an_embed_and_a_gc_running_together(
     with serving(server):
         assert embedding.wait(20), "the embed did not start"
         gc = threading.Thread(
-            target=lambda: DaemonClient(server.runtime_dir).send(GcAllRequest(mode=GcMode.WATCHED))
+            target=lambda: DaemonClient(server.runtime_dir).send(
+                GcRequest(workspace=EveryWorkspaceGc(mode=GcMode.WATCHED))
+            )
         )
         gc.start()
         try:
             assert gc_started.wait(10), "gc did not start"
             with DaemonClient(server.runtime_dir) as client:
-                status = client.send(StatusRequest(repo_path=fake_repo))
+                status = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
         finally:
             gc_released.set()
             gc.join(10)
@@ -321,8 +327,8 @@ def test_a_gc_that_fails_still_ends(
     mocker.patch("rbtr.daemon.handlers.run_gc_all", side_effect=RbtrError("the gc failed"))
     with subscribed(running_daemon, fake_repo) as sub:
         with DaemonClient(running_daemon.runtime_dir) as client:
-            reply = client.send(GcAllRequest(mode=GcMode.WATCHED))
-            status = client.send(StatusAllRequest())
+            reply = client.send(GcRequest(workspace=EveryWorkspaceGc(mode=GcMode.WATCHED)))
+            status = client.send(StatusRequest(workspace=EveryWorkspace()))
         published: list[Notification] = []
         while sub.poll(2000):
             # The gc's notifications; others, such as an embed's progress, are skipped.
@@ -383,7 +389,7 @@ def test_a_daemon_answers_while_it_migrates_and_indexes_after(
     with serving(server), DaemonClient(server.runtime_dir) as client:
         assert held.wait(10), "the migration did not start"
         read = client.send(ReadSymbolRequest(repo_path=fake_repo, symbol="load_config"))
-        status = client.send(StatusAllRequest())
+        status = client.send(StatusRequest(workspace=EveryWorkspace()))
         released.set()
         assert isinstance(read, ErrorResponse)
         assert read.code is ErrorCode.INDEX_IN_PROGRESS
@@ -392,7 +398,7 @@ def test_a_daemon_answers_while_it_migrates_and_indexes_after(
         assert [type(job.work) for job in status.active] == [MigrateWork]
         deadline = time.monotonic() + 30
         while True:
-            after = client.send(StatusRequest(repo_path=fake_repo))
+            after = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
             if isinstance(after, StatusResponse) and after.state is IndexState.INDEXED:
                 break
             assert time.monotonic() < deadline, f"the daemon did not index after migrating: {after}"
@@ -500,7 +506,12 @@ def test_garbage_returns_error(
     assert isinstance(response, ErrorResponse)
     assert response.code is ErrorCode.INVALID_REQUEST
     message.client.send_multipart(
-        [*message.reply_prefix, StatusRequest(repo_path=fake_repo).model_dump_json().encode()]
+        [
+            *message.reply_prefix,
+            StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))
+            .model_dump_json()
+            .encode(),
+        ]
     )
     frames = message.client.recv_multipart()
     assert frames[:-1] == message.reply_prefix
@@ -512,7 +523,13 @@ def test_message_without_return_envelope_does_not_stop_service(
 ) -> None:
     rpc_peer.send(b"no-delimiter")
     rpc_peer.send_multipart(
-        [b"return-hop", b"", StatusRequest(repo_path=fake_repo).model_dump_json().encode()]
+        [
+            b"return-hop",
+            b"",
+            StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))
+            .model_dump_json()
+            .encode(),
+        ]
     )
     frames = rpc_peer.recv_multipart()
     assert frames[:-1] == [b"return-hop", b""]
@@ -577,12 +594,12 @@ def test_non_git_repo_path_returns_error_and_daemon_survives(
     not_git.mkdir()
 
     with DaemonClient(running_daemon.runtime_dir) as client:
-        bad = client.send(StatusRequest(repo_path=str(not_git)))
+        bad = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=str(not_git))))
         assert isinstance(bad, ErrorResponse)
         assert bad.code == ErrorCode.REPO_NOT_FOUND
 
         # Daemon is still alive and serving other repos.
-        good = client.send(StatusRequest(repo_path=fake_repo))
+        good = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
     assert good.kind == "status"
 
 

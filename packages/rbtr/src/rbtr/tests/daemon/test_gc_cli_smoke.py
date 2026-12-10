@@ -129,10 +129,10 @@ def test_gc_across_every_repo_reclaims_globally(
     tiny_repo: TinyRepo,
     seeded_repo_both_commits: Repo,
 ) -> None:
-    """`--scope all` (no --repo-path) routes through the global path and
+    """`--workspace every` (no --repo-path) routes through the global path and
     reclaims every indexed repo with the default reclamation."""
     seeded = seeded_repo_both_commits
-    r = run_cli(["--json", "gc", "--scope", "all"])
+    r = run_cli(["--json", "gc", "--workspace", "every"])
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["snapshots_dropped"] == 1  # c1 is not a ref tip
     index = Index.from_config(writable=True)
@@ -157,11 +157,11 @@ def test_gc_across_every_repo_keeps_each_watch_set(
     tiny_repo: TinyRepo,
     seeded_repo_both_commits: Repo,
 ) -> None:
-    """`--scope all --keep watched-only` keeps HEAD and the watch set in every
+    """`--workspace every --keep watched-only` keeps HEAD and the watch set in every
     repo, so the unwatched tip of `main` at c2 survives as HEAD while the
     older commit goes."""
     seeded = seeded_repo_both_commits
-    r = run_cli(["--json", "gc", "--scope", "all", "--keep", "watched-only"])
+    r = run_cli(["--json", "gc", "--workspace", "every", "--keep", "watched-only"])
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["kind"] == "gc"
 
@@ -174,8 +174,8 @@ def test_gc_across_every_repo_keeps_each_watch_set(
     "args",
     [
         ["gc", "--keep", "head-only", "--keep-refs", "main"],
-        ["gc", "--scope", "all", "--keep", "head-only"],
-        ["gc", "--scope", "all", "--keep-refs", "main"],
+        ["gc", "--workspace", "every", "--keep", "head-only"],
+        ["gc", "--workspace", "every", "--keep-refs", "main"],
     ],
     ids=["head-only-and-refs", "everywhere-head-only", "everywhere-keep"],
 )

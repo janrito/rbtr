@@ -18,6 +18,8 @@ from rbtr.config import config
 from rbtr.daemon import handlers as daemon_handlers, rpc as daemon_rpc
 from rbtr.daemon.messages import (
     CurrentSnapshot,
+    CurrentWorkspace,
+    CurrentWorkspaceGc,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
@@ -64,7 +66,9 @@ def test_config_replies_while_repository_discovery_is_running(
 
     mocker.patch.object(daemon_rpc, "normalise_repo_path", side_effect=normalise_repo_path)
     with ThreadPoolExecutor(max_workers=2) as clients:
-        scoped = clients.submit(rpc_send, StatusRequest(repo_path=fake_repo))
+        scoped = clients.submit(
+            rpc_send, StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))
+        )
         try:
             assert started.wait(30)
             configured = clients.submit(rpc_send, DaemonConfigRequest()).result(timeout=30)
@@ -147,7 +151,9 @@ def test_a_gc_waits_while_another_write_runs(
         writer = clients.submit(rpc_send, WatchRequest(repo_path=fake_repo, refs=["main"]))
         try:
             assert write_started.wait(30)
-            gc = GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, compact=True)
+            gc = GcRequest(
+                workspace=CurrentWorkspaceGc(repo_path=fake_repo, mode=GcMode.WATCHED), compact=True
+            )
             for tag, request in ((b"gc", gc), (b"fence", DaemonConfigRequest())):
                 rpc_peer.send_multipart([tag, b"", request.model_dump_json().encode()])
             assert rpc_peer.recv_multipart()[0] == b"fence"
@@ -200,11 +206,20 @@ def test_read_capacity_queues_without_rejecting(
         serving(Daemon(runtime_dir, seeded_index, idle_poll_interval=60)),
         ThreadPoolExecutor(max_workers=limit) as clients,
     ):
-        reads = [clients.submit(rpc_send, StatusRequest(repo_path=fake_repo)) for _ in range(limit)]
+        reads = [
+            clients.submit(rpc_send, StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
+            for _ in range(limit)
+        ]
         try:
             started.wait(timeout=30)
             rpc_peer.send_multipart(
-                [b"read", b"", StatusRequest(repo_path=fake_repo).model_dump_json().encode()]
+                [
+                    b"read",
+                    b"",
+                    StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))
+                    .model_dump_json()
+                    .encode(),
+                ]
             )
             # This independent write is an intake fence: the same peer's
             # earlier read has been received before this reply can arrive.
@@ -340,7 +355,10 @@ def test_disconnected_search_finishes_without_blocking_other_clients(
             )
             assert query_started.wait(30)
             client.close()
-            assert rpc_send(StatusRequest(repo_path=fake_repo)).kind == "status"
+            assert (
+                rpc_send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))).kind
+                == "status"
+            )
         finally:
             client.close()
             query_released.set()
@@ -354,4 +372,7 @@ def test_disconnected_search_finishes_without_blocking_other_clients(
             time.sleep(0.01)
         else:
             pytest.fail("disconnected search did not finish")
-        assert rpc_send(StatusRequest(repo_path=fake_repo)).kind == "status"
+        assert (
+            rpc_send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))).kind
+            == "status"
+        )

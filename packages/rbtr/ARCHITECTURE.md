@@ -1657,17 +1657,17 @@ somebody asks to read it. Collection never edits the watch set
 itself — that is `rbtr unwatch`'s job — so a thorough tidy trims
 first and collects second.
 
-GC is **per-repo by default**; `rbtr gc --scope all` reclaims across **every**
-registered repo at once (`GcAllRequest` ⇒ `run_gc_all` loops `run_gc` over `repos()`),
-and each repo's sweep reclaims the chunks no surviving snapshot of its project
-references. Globally it takes **`WATCHED` or `WATCHED_ONLY`** — the retentions stated in
-a repo's own terms, so every repo keeps at least its HEAD and its watch set. `HEAD_ONLY`
-and `KEEP` name one repo's refs, so `GcAllRequest` cannot carry them. A repo is
-**skipped** when git cannot answer for it: a path that no longer resolves (never purged
-— forgetting it is a separate, explicit action; see below) or an unborn HEAD, which
-`run_gc` raises on and which must not end a pass over every other repo. Each repo is
-reported through `on_progress` as it is collected: inline, as a bar on stderr; from the
-daemon, as `progress` notifications whose work is `collect`, the first sent as it
+GC is **per-repo by default**; `rbtr gc --workspace every` reclaims across **every**
+registered repo at once (`EveryWorkspaceGc` ⇒ `run_gc_all` loops `run_gc` over
+`repos()`), and each repo's sweep reclaims the chunks no surviving snapshot of its
+project references. Globally it takes **`WATCHED` or `WATCHED_ONLY`** — the retentions
+stated in a repo's own terms, so every repo keeps at least its HEAD and its watch set.
+`HEAD_ONLY` and `KEEP` name one repo's refs, so `EveryWorkspaceGc` cannot carry them. A
+repo is **skipped** when git cannot answer for it: a path that no longer resolves (never
+purged — forgetting it is a separate, explicit action; see below) or an unborn HEAD,
+which `run_gc` raises on and which must not end a pass over every other repo. Each repo
+is reported through `on_progress` as it is collected: inline, as a bar on stderr; from
+the daemon, as `progress` notifications whose work is `collect`, the first sent as it
 starts, and then `gc_ended`, which is sent however gc ends. None of them names a repo,
 since one gc covers many, and none touches a running build's progress.
 
@@ -1721,7 +1721,7 @@ daemon runs `run_maintenance` under `_write_sem`. In order, it:
 5. rebuilds every project file's FTS index (`rebuild_fts`).
 
 Each removing step removes only what `rbtr unwatch --stale`, `rbtr
-forget --stale`, `rbtr gc --scope all` and `rbtr gc --compact` would.
+forget --stale`, `rbtr gc --workspace every` and `rbtr gc --compact` would.
 The rebuild writes each index in the loaded FTS extension's format, so
 an index another DuckDB built, which may search far slower, is
 replaced within one pass of an upgrade, without rbtr detecting which
@@ -3286,18 +3286,24 @@ never discards anything reachable from a branch
 (`--keep watched-only` opts into reclaiming unwatched branches).
 See [Watched refs](#watched-refs).
 
-**Where a search looks is a typed field.** A search names its
-workspace as one of two shapes: the current repo, with its path and an
-optional ref (`CurrentSnapshot`), or every indexed repo. Each shape
-carries only what it reads, so a search of every repo needs no git
-repository, and no ref rides along unread. A flat `scope` field does
-not work: it needs a path the every-repo handler never reads, so a
-search of every repo would fail outside a git repository, and it lets
-a `ref` ride along unread. A request kind per place does not work
-either: one operation becomes two kinds whose fields repeat. The CLI's
-`--workspace` and pi's `workspace` argument choose the shape.
-`status_all`, `gc_all`, `unwatch_stale_all` and `forget_stale` are
-still kinds of their own, beside their single-repo requests.
+**Where a request looks is a typed field.** A search, a status, a stale
+unwatch and a gc each name their workspace as one of two shapes: the
+current repo, with its path, or every indexed repo. Each shape carries
+only what it reads, so a request of every repo needs no git
+repository, and nothing rides along unread. A search's current shape
+(`CurrentSnapshot`) adds the ref it reads at; a gc's shapes carry the
+retention, since every repo can keep only what each states in its own
+terms, its HEAD and watch set, so `EveryWorkspaceGc` takes `WATCHED`
+or `WATCHED_ONLY` and no refs. A flat `scope` field does not work: it
+needs a path the every-repo handlers never read, so a request of every
+repo would fail outside a git repository, and it lets a `ref` or a
+retention ride along that the other scope cannot honour. A request
+kind per place does not work either: one operation becomes two kinds
+whose fields repeat. The CLI's `--workspace` and pi's `workspace`
+argument choose the shape. `forget_stale` stays a kind of its own: it
+forgets the repos whose checkout is gone, which no path can name, so
+it is a different operation from `forget`, not `forget` across every
+repo.
 
 **One class per handler, built by hand.** A handler states the
 resource its call holds and the request it answers where it is

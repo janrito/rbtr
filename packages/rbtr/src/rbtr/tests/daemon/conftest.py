@@ -25,6 +25,7 @@ from pytest_mock import MockerFixture
 
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
+    CurrentWorkspaceGc,
     GcEndedNotification,
     GcRequest,
     Request,
@@ -349,7 +350,9 @@ def subscribed(server: Daemon, repo_path: str) -> Iterator[zmq.Socket[bytes]]:
     sub.subscribe(b"")
     try:
         deadline = time.monotonic() + 30
-        probe = GcRequest(repo_path=repo_path, mode=GcMode.WATCHED, dry_run=True)
+        probe = GcRequest(
+            workspace=CurrentWorkspaceGc(repo_path=repo_path, mode=GcMode.WATCHED), dry_run=True
+        )
         received = False
         with DaemonClient(server.runtime_dir) as client:
             while not received:

@@ -137,6 +137,27 @@ export const PROTOCOL_DEFS = {
     title: "CurrentSnapshot",
     type: "object",
   },
+  CurrentWorkspace: {
+    additionalProperties: false,
+    description: "The repo at `repo_path`.",
+    properties: { kind: { const: "current", default: "current", type: "string" }, repo_path: { type: "string" } },
+    required: ["repo_path", "kind"],
+    title: "CurrentWorkspace",
+    type: "object",
+  },
+  CurrentWorkspaceGc: {
+    additionalProperties: false,
+    description: "A gc of the repo at `repo_path`, keeping `mode`'s set; `refs` names it for `GcMode.KEEP`.",
+    properties: {
+      kind: { const: "current", default: "current", type: "string" },
+      repo_path: { type: "string" },
+      mode: { $ref: "#/$defs/GcMode" },
+      refs: { default: [], items: { type: "string" }, type: "array" },
+    },
+    required: ["repo_path", "mode", "kind"],
+    title: "CurrentWorkspaceGc",
+    type: "object",
+  },
   DaemonConfigRequest: {
     additionalProperties: false,
     description:
@@ -254,6 +275,18 @@ export const PROTOCOL_DEFS = {
     type: "object",
     required: ["kind"],
   },
+  EveryWorkspaceGc: {
+    additionalProperties: false,
+    description:
+      "A gc of every indexed repo, keeping `mode`'s set.\n\nOnly the retentions each repo states in its own terms apply: its\nHEAD and watch set.",
+    properties: {
+      kind: { const: "every", default: "every", type: "string" },
+      mode: { $ref: "#/$defs/EveryRepoGcMode" },
+    },
+    required: ["mode", "kind"],
+    title: "EveryWorkspaceGc",
+    type: "object",
+  },
   Example: { type: "string" },
   ExcludeKinds: {
     additionalProperties: false,
@@ -335,20 +368,6 @@ export const PROTOCOL_DEFS = {
     type: "object",
     required: ["kind"],
   },
-  GcAllRequest: {
-    additionalProperties: false,
-    description:
-      "Reclaim index storage across every indexed repo.\n\nOnly the retentions each repo states in its own terms apply: its\nHEAD and watch set.",
-    properties: {
-      kind: { const: "gc_all", default: "gc_all", type: "string" },
-      mode: { $ref: "#/$defs/EveryRepoGcMode" },
-      dry_run: { default: false, type: "boolean" },
-      compact: { default: true, type: "boolean" },
-    },
-    required: ["mode", "kind"],
-    title: "GcAllRequest",
-    type: "object",
-  },
   GcEndedNotification: {
     additionalProperties: false,
     description: "gc ended, however it ended.",
@@ -365,17 +384,14 @@ export const PROTOCOL_DEFS = {
   },
   GcRequest: {
     additionalProperties: false,
-    description:
-      "Reclaim index storage in the repo at `repo_path`.\n\n`mode` is the set kept; `refs` carries it for `GcMode.KEEP`.",
+    description: "Reclaim index storage in `workspace`, keeping what it says.",
     properties: {
       kind: { const: "gc", default: "gc", type: "string" },
-      repo_path: { type: "string" },
-      mode: { $ref: "#/$defs/GcMode" },
-      refs: { default: [], items: { type: "string" }, type: "array" },
+      workspace: { $ref: "#/$defs/GcWorkspace" },
       dry_run: { default: false, type: "boolean" },
       compact: { default: true, type: "boolean" },
     },
-    required: ["repo_path", "mode", "kind"],
+    required: ["workspace", "kind"],
     title: "GcRequest",
     type: "object",
   },
@@ -403,6 +419,13 @@ export const PROTOCOL_DEFS = {
     ],
     title: "GcResponse",
     type: "object",
+  },
+  GcWorkspace: {
+    discriminator: {
+      mapping: { current: "#/$defs/CurrentWorkspaceGc", every: "#/$defs/EveryWorkspaceGc" },
+      propertyName: "kind",
+    },
+    oneOf: [{ $ref: "#/$defs/CurrentWorkspaceGc" }, { $ref: "#/$defs/EveryWorkspaceGc" }],
   },
   ImportMeta: {
     description:
@@ -787,7 +810,6 @@ export const PROTOCOL_DEFS = {
         forget: "#/$defs/ForgetRequest",
         forget_stale: "#/$defs/ForgetStaleRequest",
         gc: "#/$defs/GcRequest",
-        gc_all: "#/$defs/GcAllRequest",
         list_symbols: "#/$defs/ListSymbolsRequest",
         opinion_list: "#/$defs/OpinionListRequest",
         opinion_record: "#/$defs/OpinionRecordRequest",
@@ -796,10 +818,8 @@ export const PROTOCOL_DEFS = {
         search: "#/$defs/SearchRequest",
         shutdown: "#/$defs/ShutdownRequest",
         status: "#/$defs/StatusRequest",
-        status_all: "#/$defs/StatusAllRequest",
         unwatch: "#/$defs/UnwatchRequest",
         unwatch_stale: "#/$defs/UnwatchStaleRequest",
-        unwatch_stale_all: "#/$defs/UnwatchStaleAllRequest",
         watch: "#/$defs/WatchRequest",
       },
       propertyName: "kind",
@@ -813,13 +833,10 @@ export const PROTOCOL_DEFS = {
       { $ref: "#/$defs/FindRefsRequest" },
       { $ref: "#/$defs/ChangedSymbolsRequest" },
       { $ref: "#/$defs/StatusRequest" },
-      { $ref: "#/$defs/StatusAllRequest" },
       { $ref: "#/$defs/DaemonConfigRequest" },
       { $ref: "#/$defs/GcRequest" },
-      { $ref: "#/$defs/GcAllRequest" },
       { $ref: "#/$defs/UnwatchRequest" },
       { $ref: "#/$defs/UnwatchStaleRequest" },
-      { $ref: "#/$defs/UnwatchStaleAllRequest" },
       { $ref: "#/$defs/ForgetRequest" },
       { $ref: "#/$defs/ForgetStaleRequest" },
       { $ref: "#/$defs/OpinionRecordRequest" },
@@ -997,26 +1014,21 @@ export const PROTOCOL_DEFS = {
     required: ["kind"],
   },
   Statement: { minLength: 1, type: "string" },
-  StatusAllRequest: {
-    additionalProperties: false,
-    description: "Report the index for every indexed repo.",
-    properties: { kind: { const: "status_all", default: "status_all", type: "string" } },
-    title: "StatusAllRequest",
-    type: "object",
-    required: ["kind"],
-  },
   StatusRequest: {
     additionalProperties: false,
-    description: "Report the index for the repo at `repo_path`.",
-    properties: { kind: { const: "status", default: "status", type: "string" }, repo_path: { type: "string" } },
-    required: ["repo_path", "kind"],
+    description: "Report the index for `workspace`.",
+    properties: {
+      kind: { const: "status", default: "status", type: "string" },
+      workspace: { $ref: "#/$defs/Workspace" },
+    },
+    required: ["workspace", "kind"],
     title: "StatusRequest",
     type: "object",
   },
   StatusResponse: {
     additionalProperties: false,
     description:
-      "Index status for one repository (`StatusRequest`), or every one\n(`StatusAllRequest`).\n\n`repo_path` is the repository's root, normalised, for one\nrepository, whether or not anything of it is indexed; a caller in a\nsubdirectory learns from it what its paths are relative to. It is\n`None` for every repository.",
+      "Index status for the workspace a `StatusRequest` names: one\nrepository, or every one.\n\n`repo_path` is the repository's root, normalised, for one\nrepository, whether or not anything of it is indexed; a caller in a\nsubdirectory learns from it what its paths are relative to. It is\n`None` for every repository.",
     properties: {
       kind: { const: "status", default: "status", type: "string" },
       state: { $ref: "#/$defs/IndexState" },
@@ -1096,28 +1108,16 @@ export const PROTOCOL_DEFS = {
     type: "object",
     required: ["kind"],
   },
-  UnwatchStaleAllRequest: {
-    additionalProperties: false,
-    description:
-      "Stop watching the refs git can no longer resolve, in every indexed repo.\n\n`dry_run` reports without writing.",
-    properties: {
-      kind: { const: "unwatch_stale_all", default: "unwatch_stale_all", type: "string" },
-      dry_run: { default: false, type: "boolean" },
-    },
-    title: "UnwatchStaleAllRequest",
-    type: "object",
-    required: ["kind"],
-  },
   UnwatchStaleRequest: {
     additionalProperties: false,
     description:
-      "Stop watching the refs git can no longer resolve in the repo at `repo_path`.\n\nWhich refs those are is found here, never named by the caller.\n`dry_run` reports without writing.",
+      "Stop watching the refs git can no longer resolve in `workspace`.\n\nWhich refs those are is found here, never named by the caller.\n`dry_run` reports without writing.",
     properties: {
       kind: { const: "unwatch_stale", default: "unwatch_stale", type: "string" },
-      repo_path: { type: "string" },
+      workspace: { $ref: "#/$defs/Workspace" },
       dry_run: { default: false, type: "boolean" },
     },
-    required: ["repo_path", "kind"],
+    required: ["workspace", "kind"],
     title: "UnwatchStaleRequest",
     type: "object",
   },
@@ -1202,6 +1202,13 @@ export const PROTOCOL_DEFS = {
       { $ref: "#/$defs/MigrateWork" },
     ],
   },
+  Workspace: {
+    discriminator: {
+      mapping: { current: "#/$defs/CurrentWorkspace", every: "#/$defs/EveryWorkspace" },
+      propertyName: "kind",
+    },
+    oneOf: [{ $ref: "#/$defs/CurrentWorkspace" }, { $ref: "#/$defs/EveryWorkspace" }],
+  },
 } as const;
 
 /** The kind of each request kind's successful reply. Any request may get an error instead. */
@@ -1212,13 +1219,10 @@ export const REPLIES = {
   find_refs: "find_refs",
   changed_symbols: "changed_symbols",
   status: "status",
-  status_all: "status",
   daemon_config: "daemon_config",
   gc: "gc",
-  gc_all: "gc",
   unwatch: "unwatch",
   unwatch_stale: "unwatch",
-  unwatch_stale_all: "unwatch",
   forget_stale: "forget",
   forget: "forget",
   watch: "watch_set",

@@ -38,15 +38,17 @@ from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
     ChangedSymbolsResponse,
     CurrentSnapshot,
+    CurrentWorkspace,
+    CurrentWorkspaceGc,
     DaemonConfigRequest,
     DaemonConfigResponse,
     EveryWorkspace,
+    EveryWorkspaceGc,
     FindRefsRequest,
     FindRefsResponse,
     ForgetRequest,
     ForgetResponse,
     ForgetStaleRequest,
-    GcAllRequest,
     GcRequest,
     GcResponse,
     IndexedRef,
@@ -64,12 +66,10 @@ from rbtr.daemon.messages import (
     SearchQuery,
     SearchRequest,
     SearchResponse,
-    StatusAllRequest,
     StatusRequest,
     StatusResponse,
     UnwatchRequest,
     UnwatchResponse,
-    UnwatchStaleAllRequest,
     UnwatchStaleRequest,
     WatchedRef,
     WatchRequest,
@@ -81,7 +81,6 @@ from rbtr.domain.models import (
     ChunkKind,
     CollectWork,
     EmbedWork,
-    GcCounts,
     QueryKind,
     RefSource,
     Repo,
@@ -373,7 +372,7 @@ def _watched_for_repo(index: Index, repo: Repo) -> list[WatchedRef]:
 
 @dataclass(frozen=True)
 class StatusHandler:
-    """Report index status for the repo at `request.repo_path`.
+    """Report index status for `request.workspace`.
 
     While the index's files are migrated, nothing they hold is read.
     """
@@ -383,56 +382,27 @@ class StatusHandler:
     activity: Activity
 
     def __call__(self, request: StatusRequest) -> StatusResponse:
+        path = (
+            request.workspace.repo_path if isinstance(request.workspace, CurrentWorkspace) else None
+        )
         repos: list[Repo] = []
         counted: Mapping[SnapshotRef, SnapshotCounts] = {}
         if self.index.migrating:
             state = IndexState.MIGRATING
-        elif (repo := self.index.find_repo(request.repo_path)) is None:
+        elif path is None:
+            if not (repos := self.index.repos()):
+                state = IndexState.NO_INDEX
+            elif counted := self.index.chunk_counts_by_snapshot():
+                state = IndexState.INDEXED
+            else:
+                state = IndexState.REPO_NOT_INDEXED
+        elif (repo := self.index.find_repo(path)) is None:
             state = IndexState.REPO_NOT_INDEXED if self.index.repos() else IndexState.NO_INDEX
         else:
             state = _read_state(self.index, repo)
             repos = [repo]
             counted = self.index.chunk_counts_by_snapshot(repo=repo)
-        return _status(
-            self.index,
-            state,
-            request.repo_path,
-            repos,
-            counted,
-            _active_jobs(self.activity, request.repo_path),
-        )
-
-
-@dataclass(frozen=True)
-class StatusAllHandler:
-    """Report index status for every indexed repo.
-
-    While the index's files are migrated, nothing they hold is read.
-    """
-
-    resource: ClassVar[RpcResource] = RpcResource.READ
-    index: Index
-    activity: Activity
-
-    def __call__(self, _request: StatusAllRequest) -> StatusResponse:
-        repos: list[Repo] = []
-        counted: Mapping[SnapshotRef, SnapshotCounts] = {}
-        if self.index.migrating:
-            state = IndexState.MIGRATING
-        elif not (repos := self.index.repos()):
-            state = IndexState.NO_INDEX
-        elif counted := self.index.chunk_counts_by_snapshot():
-            state = IndexState.INDEXED
-        else:
-            state = IndexState.REPO_NOT_INDEXED
-        return _status(
-            self.index,
-            state,
-            None,
-            repos,
-            counted,
-            _active_jobs(self.activity, None),
-        )
+        return _status(self.index, state, path, repos, counted, _active_jobs(self.activity, path))
 
 
 def _read_state(index: Index, repo: Repo) -> IndexState:
@@ -508,102 +478,70 @@ class DaemonConfigHandler:
 
 @dataclass(frozen=True)
 class GcHandler:
-    """Reclaim index storage in the repo at `request.repo_path`."""
+    """Reclaim index storage in `request.workspace`, reporting each repo collected."""
 
     resource: ClassVar[RpcResource] = RpcResource.WRITE
     index: Index
     activity: Activity
 
     def __call__(self, request: GcRequest) -> GcResponse:
-        with self.activity.track(CollectWork(), "collecting"):
-            t0 = time.monotonic()
-            size_before = self.index.disk_size_bytes()
-            # Compaction switches the repo's project to a rewritten file, which a
-            # write committing to the old file meanwhile would miss: the daemon
-            # runs this under the writer (`resource`), and the CLI runs it only
-            # with no daemon, alone with the index.
-            counts = run_gc(
-                self.index,
-                request.repo_path,
-                mode=request.mode,
-                refs=request.refs,
-                dry_run=request.dry_run,
-                compact=request.compact and not request.dry_run,
-            )
-            return _gc_response(
-                request, self.index, counts, repos_collected=1, t0=t0, size_before=size_before
-            )
-
-
-@dataclass(frozen=True)
-class GcAllHandler:
-    """Reclaim index storage across every indexed repo, reporting each repo collected."""
-
-    resource: ClassVar[RpcResource] = RpcResource.WRITE
-    index: Index
-    activity: Activity
-
-    def __call__(self, request: GcAllRequest) -> GcResponse:
         with self.activity.track(CollectWork(), "collecting") as progress:
             t0 = time.monotonic()
             size_before = self.index.disk_size_bytes()
-            counts, repos_collected = run_gc_all(
-                self.index,
-                mode=request.mode,
+            compact = request.compact and not request.dry_run
+            # Compaction switches a repo's project to a rewritten file, which a
+            # write committing to the old file meanwhile would miss: the daemon
+            # runs this under the writer (`resource`), and the CLI runs it only
+            # with no daemon, alone with the index.
+            match request.workspace:
+                case CurrentWorkspaceGc(repo_path=path, mode=mode, refs=refs):
+                    counts = run_gc(
+                        self.index,
+                        path,
+                        mode=mode,
+                        refs=refs,
+                        dry_run=request.dry_run,
+                        compact=compact,
+                    )
+                    repos_collected = 1
+                case EveryWorkspaceGc(mode=mode):
+                    counts, repos_collected = run_gc_all(
+                        self.index,
+                        mode=mode,
+                        dry_run=request.dry_run,
+                        compact=compact,
+                        on_progress=progress,
+                    )
+            # A real run's `counts.chunks` is the actual reclamation. A dry run only
+            # predicts the drop set's freed chunks, so add the pre-existing orphans
+            # the global prune would also remove (counted once across all repos).
+            chunks_freed = counts.chunks
+            if request.dry_run:
+                chunks_freed += self.index.count_orphan_chunks()
+            size_after = self.index.disk_size_bytes()
+            elapsed = time.monotonic() - t0
+            log.info(
+                "gc_complete",
+                mode=mode,
                 dry_run=request.dry_run,
-                compact=request.compact and not request.dry_run,
-                on_progress=progress,
+                repos=repos_collected,
+                snapshots=counts.snapshots,
+                file_snapshots=counts.file_snapshots,
+                edges=counts.edges,
+                chunks_freed=chunks_freed,
+                elapsed_ms=round(elapsed * 1000, 1),
             )
-            return _gc_response(
-                request,
-                self.index,
-                counts,
+            return GcResponse(
                 repos_collected=repos_collected,
-                t0=t0,
-                size_before=size_before,
+                snapshots_dropped=counts.snapshots,
+                file_snapshots_dropped=counts.file_snapshots,
+                edges_dropped=counts.edges,
+                chunks_freed=chunks_freed,
+                size_before_bytes=size_before,
+                size_after_bytes=size_after,
+                elapsed_seconds=elapsed,
+                dry_run=request.dry_run,
             )
-
-
-def _gc_response(
-    request: GcRequest | GcAllRequest,
-    index: Index,
-    counts: GcCounts,
-    *,
-    repos_collected: int,
-    t0: float,
-    size_before: int,
-) -> GcResponse:
-    """Report a gc that collected *counts* from *repos_collected* repos since *t0*."""
-    # A real run's `counts.chunks` is the actual reclamation. A dry run only
-    # predicts the drop set's freed chunks, so add the pre-existing orphans
-    # the global prune would also remove (counted once across all repos).
-    chunks_freed = counts.chunks
-    if request.dry_run:
-        chunks_freed += index.count_orphan_chunks()
-    size_after = index.disk_size_bytes()
-    elapsed = time.monotonic() - t0
-    log.info(
-        "gc_complete",
-        mode=request.mode,
-        dry_run=request.dry_run,
-        repos=repos_collected,
-        snapshots=counts.snapshots,
-        file_snapshots=counts.file_snapshots,
-        edges=counts.edges,
-        chunks_freed=chunks_freed,
-        elapsed_ms=round(elapsed * 1000, 1),
-    )
-    return GcResponse(
-        repos_collected=repos_collected,
-        snapshots_dropped=counts.snapshots,
-        file_snapshots_dropped=counts.file_snapshots,
-        edges_dropped=counts.edges,
-        chunks_freed=chunks_freed,
-        size_before_bytes=size_before,
-        size_after_bytes=size_after,
-        elapsed_seconds=elapsed,
-        dry_run=request.dry_run,
-    )
 
 
 @dataclass(frozen=True)
@@ -628,41 +566,28 @@ class UnwatchHandler:
 
 @dataclass(frozen=True)
 class UnwatchStaleHandler:
-    """Drop the refs git can no longer resolve in the repo at `request.repo_path`.
+    """Drop the refs git can no longer resolve in `request.workspace`.
 
-    Raises `RbtrError` if that repo was never indexed.
+    Raises `RbtrError` if the current repo was never indexed.
     """
 
     resource: ClassVar[RpcResource] = RpcResource.WRITE
     index: Index
 
     def __call__(self, request: UnwatchStaleRequest) -> UnwatchResponse:
-        return _unwatch_stale(
-            [self.index.repo(request.repo_path)], self.index, dry_run=request.dry_run
+        match request.workspace:
+            case CurrentWorkspace(repo_path=path):
+                repos = [self.index.repo(path)]
+            case EveryWorkspace():
+                repos = self.index.repos()
+        removed = remove_stale_refs(self.index, repos, dry_run=request.dry_run)
+        log.info(
+            "stale_refs_removed",
+            dry_run=request.dry_run,
+            repos=len(removed),
+            refs=sum(len(refs) for refs in removed.values()),
         )
-
-
-@dataclass(frozen=True)
-class UnwatchStaleAllHandler:
-    """Drop the refs git can no longer resolve in every indexed repo."""
-
-    resource: ClassVar[RpcResource] = RpcResource.WRITE
-    index: Index
-
-    def __call__(self, request: UnwatchStaleAllRequest) -> UnwatchResponse:
-        return _unwatch_stale(self.index.repos(), self.index, dry_run=request.dry_run)
-
-
-def _unwatch_stale(repos: list[Repo], index: Index, *, dry_run: bool) -> UnwatchResponse:
-    """Drop the refs git can no longer resolve in *repos*."""
-    removed = remove_stale_refs(index, repos, dry_run=dry_run)
-    log.info(
-        "stale_refs_removed",
-        dry_run=dry_run,
-        repos=len(removed),
-        refs=sum(len(refs) for refs in removed.values()),
-    )
-    return UnwatchResponse(removed=removed, dry_run=dry_run)
+        return UnwatchResponse(removed=removed, dry_run=request.dry_run)
 
 
 @dataclass(frozen=True)

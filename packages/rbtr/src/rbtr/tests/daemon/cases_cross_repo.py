@@ -14,15 +14,14 @@ from pytest_cases import case
 
 from rbtr.daemon.handlers import (
     SearchHandler,
-    StatusAllHandler,
     StatusHandler,
 )
 from rbtr.daemon.messages import (
     CurrentSnapshot,
+    CurrentWorkspace,
     EveryWorkspace,
     SearchRequest,
     SearchResponse,
-    StatusAllRequest,
     StatusRequest,
     StatusResponse,
 )
@@ -49,7 +48,9 @@ def case_workspace() -> ScopeScenario:
         search=lambda index, path: SearchHandler(index)(
             SearchRequest(workspace=CurrentSnapshot(repo_path=path), query="load")
         ),
-        status=lambda index, path: StatusHandler(index, Activity())(StatusRequest(repo_path=path)),
+        status=lambda index, path: StatusHandler(index, Activity())(
+            StatusRequest(workspace=CurrentWorkspace(repo_path=path))
+        ),
         expected_repos=frozenset({1}),
         attributed=False,
     )
@@ -62,7 +63,9 @@ def case_all() -> ScopeScenario:
         search=lambda index, _path: SearchHandler(index)(
             SearchRequest(workspace=EveryWorkspace(), query="load")
         ),
-        status=lambda index, _path: StatusAllHandler(index, Activity())(StatusAllRequest()),
+        status=lambda index, _path: StatusHandler(index, Activity())(
+            StatusRequest(workspace=EveryWorkspace())
+        ),
         expected_repos=frozenset({1, 2}),
         attributed=True,
     )

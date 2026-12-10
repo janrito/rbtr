@@ -218,7 +218,10 @@ export default async function setup(project: TestProject): Promise<() => void> {
   git("worktree", "remove", unindexed);
   await send({ kind: "watch", repo_path: repo, refs: ["HEAD", "base"] }, { rpcEndpoint: chooser.rpc });
   await until(async () => {
-    const status = await send({ kind: "status", repo_path: repo }, { rpcEndpoint: chooser.rpc });
+    const status = await send(
+      { kind: "status", workspace: { kind: "current", repo_path: repo } },
+      { rpcEndpoint: chooser.rpc },
+    );
     const names = (status.indexed_refs ?? []).flatMap((ref) => ref.names ?? []);
     return names.includes("HEAD") && names.includes("base");
   });

@@ -248,6 +248,14 @@ depend on it; the reranker scores at least this many.",
         return list(dict.fromkeys(v))[: config.max_expansion_keywords]
 
 
+class CurrentWorkspace(BaseModel):
+    """The repo at `repo_path`."""
+
+    model_config = _STRICT
+    kind: Literal["current"] = "current"
+    repo_path: str
+
+
 class CurrentSnapshot(BaseModel):
     """The repo at `repo_path`, at `ref` or its latest indexed snapshot."""
 
@@ -263,6 +271,9 @@ class EveryWorkspace(BaseModel):
     model_config = _STRICT
     kind: Literal["every"] = "every"
 
+
+type Workspace = Annotated[CurrentWorkspace | EveryWorkspace, Discriminator("kind")]
+"""Which repos a request applies to: the current one, or every indexed one."""
 
 type SearchWorkspace = Annotated[CurrentSnapshot | EveryWorkspace, Discriminator("kind")]
 """Whose code a search looks through."""
@@ -339,18 +350,11 @@ class ChangedSymbolsRequest(BaseModel):
 
 
 class StatusRequest(BaseModel):
-    """Report the index for the repo at `repo_path`."""
+    """Report the index for `workspace`."""
 
     model_config = _STRICT
     kind: Literal["status"] = "status"
-    repo_path: str
-
-
-class StatusAllRequest(BaseModel):
-    """Report the index for every indexed repo."""
-
-    model_config = _STRICT
-    kind: Literal["status_all"] = "status_all"
+    workspace: Workspace
 
 
 class DaemonConfigRequest(BaseModel):
@@ -364,31 +368,38 @@ class DaemonConfigRequest(BaseModel):
     kind: Literal["daemon_config"] = "daemon_config"
 
 
-class GcRequest(BaseModel):
-    """Reclaim index storage in the repo at `repo_path`.
-
-    `mode` is the set kept; `refs` carries it for `GcMode.KEEP`.
-    """
+class CurrentWorkspaceGc(BaseModel):
+    """A gc of the repo at `repo_path`, keeping `mode`'s set; `refs` names it for `GcMode.KEEP`."""
 
     model_config = _STRICT
-    kind: Literal["gc"] = "gc"
+    kind: Literal["current"] = "current"
     repo_path: str
     mode: GcMode
     refs: list[str] = []
-    dry_run: bool = False
-    compact: bool = True  # rewrite the index to reclaim freed disk space
 
 
-class GcAllRequest(BaseModel):
-    """Reclaim index storage across every indexed repo.
+class EveryWorkspaceGc(BaseModel):
+    """A gc of every indexed repo, keeping `mode`'s set.
 
     Only the retentions each repo states in its own terms apply: its
     HEAD and watch set.
     """
 
     model_config = _STRICT
-    kind: Literal["gc_all"] = "gc_all"
+    kind: Literal["every"] = "every"
     mode: EveryRepoGcMode
+
+
+type GcWorkspace = Annotated[CurrentWorkspaceGc | EveryWorkspaceGc, Discriminator("kind")]
+"""Which repos a gc collects, and what it keeps in them."""
+
+
+class GcRequest(BaseModel):
+    """Reclaim index storage in `workspace`, keeping what it says."""
+
+    model_config = _STRICT
+    kind: Literal["gc"] = "gc"
+    workspace: GcWorkspace
     dry_run: bool = False
     compact: bool = True  # rewrite the index to reclaim freed disk space
 
@@ -409,7 +420,7 @@ class UnwatchRequest(BaseModel):
 
 
 class UnwatchStaleRequest(BaseModel):
-    """Stop watching the refs git can no longer resolve in the repo at `repo_path`.
+    """Stop watching the refs git can no longer resolve in `workspace`.
 
     Which refs those are is found here, never named by the caller.
     `dry_run` reports without writing.
@@ -417,18 +428,7 @@ class UnwatchStaleRequest(BaseModel):
 
     model_config = _STRICT
     kind: Literal["unwatch_stale"] = "unwatch_stale"
-    repo_path: str
-    dry_run: bool = False
-
-
-class UnwatchStaleAllRequest(BaseModel):
-    """Stop watching the refs git can no longer resolve, in every indexed repo.
-
-    `dry_run` reports without writing.
-    """
-
-    model_config = _STRICT
-    kind: Literal["unwatch_stale_all"] = "unwatch_stale_all"
+    workspace: Workspace
     dry_run: bool = False
 
 
@@ -513,13 +513,10 @@ type Request = Annotated[
     | FindRefsRequest
     | ChangedSymbolsRequest
     | StatusRequest
-    | StatusAllRequest
     | DaemonConfigRequest
     | GcRequest
-    | GcAllRequest
     | UnwatchRequest
     | UnwatchStaleRequest
-    | UnwatchStaleAllRequest
     | ForgetRequest
     | ForgetStaleRequest
     | OpinionRecordRequest
@@ -534,7 +531,12 @@ request_adapter: TypeAdapter[Request] = TypeAdapter(Request)
 def repo_path_holder(request: Request) -> HasRepoPath | None:
     """The part of *request* that names its repo: itself, its current workspace, or `None`."""
     match request:
-        case SearchRequest(workspace=CurrentSnapshot() as current):
+        case (
+            SearchRequest(workspace=CurrentSnapshot() as current)
+            | StatusRequest(workspace=CurrentWorkspace() as current)
+            | UnwatchStaleRequest(workspace=CurrentWorkspace() as current)
+            | GcRequest(workspace=CurrentWorkspaceGc() as current)
+        ):
             return current
         case HasRepoPath():
             return request
@@ -713,8 +715,8 @@ class IndexState(StrEnum):
 
 
 class StatusResponse(BaseModel):
-    """Index status for one repository (`StatusRequest`), or every one
-    (`StatusAllRequest`).
+    """Index status for the workspace a `StatusRequest` names: one
+    repository, or every one.
 
     `repo_path` is the repository's root, normalised, for one
     repository, whether or not anything of it is indexed; a caller in a
@@ -757,7 +759,7 @@ class DaemonConfigResponse(BaseModel):
 class GcResponse(BaseModel):
     model_config = _STRICT
     kind: Literal["gc"] = "gc"
-    repos_collected: int = 1  # 1 for a single repo, N for `--scope all`
+    repos_collected: int = 1  # 1 for a single repo, N for every workspace
     snapshots_dropped: int
     file_snapshots_dropped: int
     edges_dropped: int

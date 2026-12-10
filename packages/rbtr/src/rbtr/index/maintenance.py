@@ -5,7 +5,7 @@ checkouts missing past `forget_after_s`, collects every repo in watched
 mode, compacts project files grown past `compact_growth_ratio`, and
 rebuilds every project file's FTS index, in that order.  Each removing
 step only removes what the user would remove by hand with
-`rbtr unwatch --stale`, `rbtr forget --stale`, `rbtr gc --scope all` or
+`rbtr unwatch --stale`, `rbtr forget --stale`, `rbtr gc --workspace every` or
 `rbtr gc --compact`.
 """
 

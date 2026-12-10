@@ -16,13 +16,10 @@ export type Request =
   | FindRefsRequest
   | ChangedSymbolsRequest
   | StatusRequest
-  | StatusAllRequest
   | DaemonConfigRequest
   | GcRequest
-  | GcAllRequest
   | UnwatchRequest
   | UnwatchStaleRequest
-  | UnwatchStaleAllRequest
   | ForgetRequest
   | ForgetStaleRequest
   | OpinionRecordRequest
@@ -53,6 +50,8 @@ export type ChunkKind =
   | "raw_chunk"
   | "fragment"
   | "statement";
+export type Workspace = CurrentWorkspace | EveryWorkspace;
+export type GcWorkspace = CurrentWorkspaceGc | EveryWorkspaceGc;
 /**
  * What a `rbtr gc` invocation is allowed to delete.
  */
@@ -284,17 +283,18 @@ export interface ChangedSymbolsRequest {
   file_paths?: RepoRelativePaths;
 }
 /**
- * Report the index for the repo at `repo_path`.
+ * Report the index for `workspace`.
  */
 export interface StatusRequest {
   kind: "status";
-  repo_path: string;
+  workspace: Workspace;
 }
 /**
- * Report the index for every indexed repo.
+ * The repo at `repo_path`.
  */
-export interface StatusAllRequest {
-  kind: "status_all";
+export interface CurrentWorkspace {
+  kind: "current";
+  repo_path: string;
 }
 /**
  * Ask the daemon for its live config and loaded plugins.
@@ -306,29 +306,32 @@ export interface DaemonConfigRequest {
   kind: "daemon_config";
 }
 /**
- * Reclaim index storage in the repo at `repo_path`.
- *
- * `mode` is the set kept; `refs` carries it for `GcMode.KEEP`.
+ * Reclaim index storage in `workspace`, keeping what it says.
  */
 export interface GcRequest {
   kind: "gc";
-  repo_path: string;
-  mode: GcMode;
-  refs?: string[];
+  workspace: GcWorkspace;
   dry_run?: boolean;
   compact?: boolean;
 }
 /**
- * Reclaim index storage across every indexed repo.
+ * A gc of the repo at `repo_path`, keeping `mode`'s set; `refs` names it for `GcMode.KEEP`.
+ */
+export interface CurrentWorkspaceGc {
+  kind: "current";
+  repo_path: string;
+  mode: GcMode;
+  refs?: string[];
+}
+/**
+ * A gc of every indexed repo, keeping `mode`'s set.
  *
  * Only the retentions each repo states in its own terms apply: its
  * HEAD and watch set.
  */
-export interface GcAllRequest {
-  kind: "gc_all";
+export interface EveryWorkspaceGc {
+  kind: "every";
   mode: EveryRepoGcMode;
-  dry_run?: boolean;
-  compact?: boolean;
 }
 /**
  * Stop watching the named refs in the repo at `repo_path`.
@@ -344,23 +347,14 @@ export interface UnwatchRequest {
   dry_run?: boolean;
 }
 /**
- * Stop watching the refs git can no longer resolve in the repo at `repo_path`.
+ * Stop watching the refs git can no longer resolve in `workspace`.
  *
  * Which refs those are is found here, never named by the caller.
  * `dry_run` reports without writing.
  */
 export interface UnwatchStaleRequest {
   kind: "unwatch_stale";
-  repo_path: string;
-  dry_run?: boolean;
-}
-/**
- * Stop watching the refs git can no longer resolve, in every indexed repo.
- *
- * `dry_run` reports without writing.
- */
-export interface UnwatchStaleAllRequest {
-  kind: "unwatch_stale_all";
+  workspace: Workspace;
   dry_run?: boolean;
 }
 /**
@@ -697,8 +691,8 @@ export interface ChangedSymbol {
   change: ChangeKind;
 }
 /**
- * Index status for one repository (`StatusRequest`), or every one
- * (`StatusAllRequest`).
+ * Index status for the workspace a `StatusRequest` names: one
+ * repository, or every one.
  *
  * `repo_path` is the repository's root, normalised, for one
  * repository, whether or not anything of it is indexed; a caller in a
