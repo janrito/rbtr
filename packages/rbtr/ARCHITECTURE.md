@@ -893,8 +893,9 @@ each poll cycle:
 
 - `poll_watched()` resolves each watched ref (HEAD is the
   default) and checks `indexed_snapshots`.
-- `pending_builds()` calls both, in that order; `Indexer.poll`
-  is its only caller (see [Standing aside](#standing-aside)).
+- `pending_builds()` calls both, in that order. The watcher
+  calls it on each poll (see [Requests and background
+  work](#requests-and-background-work)).
 - `poll_worktree()` computes `worktree_tree_sha` and
   checks `has_indexed`. It writes no index rows, but computing
   the SHA writes git objects into the repository being polled:
@@ -986,9 +987,9 @@ tree_A is cleaned up by:
    builds.** `pending_builds()` checks `poll_watched()`
    before `poll_worktree()`.
 6. **A build makes an embed job stand aside.** The embed
-   worker returns at its next batch while a build the last
-   poll found is still due, and the remainder is re-derived
-   (see [Standing aside](#standing-aside)).
+   worker returns at its next batch while a build is due,
+   and the remainder is re-derived (see [Standing
+   aside](#standing-aside)).
 7. **A linked worktree is a separate repo.** Its path
    canonicalises to its own directory rather than the main
    checkout's, so it gets its own `repos` row, watch set,
@@ -2206,14 +2207,17 @@ delivery does not determine what a status query reports.
 ![Replies confirm individual requests; published progress describes shared
 background work](docs/diagrams/protocol.png)
 
-Background selection derives work from Git and stored data. A wake means
-“look again”, not “perform this queued job”; every successful write
-request wakes it, and wakes that arrive while it works become one more
-look. That keeps an interrupted build,
-a branch move and a restart on the same path: compare what should be indexed
-with what has completed, then select the outstanding work. Builds take
-priority over embedding so new source becomes readable before an older
-vector backlog is exhausted.
+Background work comes from comparing what should be indexed with what
+is. The watcher reads Git: it polls on an interval, and at once when
+woken, and keeps the builds it finds due. Selection reads those builds
+and the index's stored state, and runs a due build first, else embeds the
+newest snapshot missing vectors. A wake means “look again”, not “perform
+this queued job”; the worker wakes the watcher once it has seeded its
+watches, and so does every successful write request; wakes that arrive
+while work runs become one more look. That keeps an
+interrupted build, a branch move and a restart on the same path. Builds
+take priority over embedding so new source becomes readable before an
+older vector backlog is exhausted.
 
 ### State and progress
 
@@ -2349,15 +2353,10 @@ every vector to finish. Embedding therefore ends its current run after a
 committed batch while a build is due, and selection gives the build
 priority, then returns to the vectors still missing in storage.
 
-One poll (`Indexer.poll`) is the only place that looks in Git for due
-builds, and it reports each one once, when it first becomes due. Only the
-watcher calls it: at its interval, and at once when woken, as `run` wakes
-it at startup and every successful write does. Selection and embedding
-read the builds the last poll found, and drop those that failed or that
-are indexed by now. Embedding that checked Git itself would repeat the
-scan of every registered working tree after each batch. A commit therefore
-interrupts embedding after the watcher's next poll, at most
-`busy_poll_interval` later.
+A commit interrupts embedding after the watcher's next poll, at most
+`busy_poll_interval` later. Embedding reads the builds the watcher
+found rather than checking Git itself, which would repeat the scan of
+every registered working tree after each batch.
 
 The database is the continuation: committed vectors remain available and
 unwritten vectors remain outstanding. There is no separate suspended-job

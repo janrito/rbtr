@@ -280,8 +280,7 @@ Set to 0 to keep the model loaded.  Only used by the daemon.",
     )
     idle_poll_interval: float = Field(
         default=5.0,
-        description="Seconds between watcher polls while the build queue is idle.  \
-Only used by the daemon.",
+        description="Seconds between watcher polls while no work runs.  Only used by the daemon.",
     )
     busy_poll_interval: float = Field(
         default=30.0,

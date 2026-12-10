@@ -334,9 +334,9 @@ class Indexer:
     async def watch(self) -> None:
         """Poll Git at the current interval, or sooner when woken, until stop.
 
-        The only caller of `poll`. Start `run` beside it to perform the work;
-        `run` wakes it once the HEAD watches are seeded. Poll/output errors are
-        raised to the caller.
+        Start `run` beside it to perform the work; `run` wakes it once the HEAD
+        watches are seeded, and it calls `poll` for every scan. Poll/output
+        errors are raised to the caller.
         """
         while not self._stopping.is_set():
             await self._pause_until_poll(self.poll_interval())
@@ -347,8 +347,8 @@ class Indexer:
     async def poll(self) -> None:
         """Find the builds due in Git, keep them for selection, and report and wake for new ones.
 
-        The only place the indexer reads Git for due builds. A target is
-        reported once, when it first becomes due.
+        A target is reported once, when it first becomes due. Selection and
+        embedding read what the last call found, not Git.
         """
         # Cleared before the scan, so a wake during it asks for another.
         self._poll_now.clear()
