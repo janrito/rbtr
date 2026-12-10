@@ -157,7 +157,7 @@ describe("with a daemon of its own", () => {
 test("an index error is notified, and the footer says so", async ({ repo, fakeDaemon, pi }) => {
   const message = "Cannot resolve ref 'gone'";
   await pi.start();
-  await until(() => / symbols$/.test(pi.ui.statuses.at(-1) ?? ""));
+  await until(() => (pi.ui.statuses.at(-1) ?? "").endsWith(" symbols"));
   // Published until it arrives: a subscriber misses what is sent before it joins.
   await until(() => {
     void fakeDaemon.publish({ kind: "index_error", repo_path: repo, message });
@@ -170,7 +170,7 @@ test("an index error is notified, and the footer says so", async ({ repo, fakeDa
 
 test("a build's progress shows in the footer of its own repository only", async ({ repo, fakeDaemon, pi }) => {
   await pi.start();
-  await until(() => / symbols$/.test(pi.ui.statuses.at(-1) ?? ""));
+  await until(() => (pi.ui.statuses.at(-1) ?? "").endsWith(" symbols"));
   const progress = (repoPath: string, phase: string) =>
     fakeDaemon.publish({
       kind: "progress",
@@ -191,12 +191,12 @@ test("a build's progress shows in the footer of its own repository only", async 
 // The daemon publishes gc's notifications to every subscriber, whichever repos it collects.
 test("a gc's progress reaches the footer, and its end restores the index label", async ({ fakeDaemon, pi }) => {
   await pi.start();
-  await until(() => / symbols$/.test(pi.ui.statuses.at(-1) ?? ""));
+  await until(() => (pi.ui.statuses.at(-1) ?? "").endsWith(" symbols"));
   const label = pi.ui.statuses.at(-1);
   // Published until it arrives: a subscriber misses what is sent before it joins.
   await until(() => {
     void fakeDaemon.publish({ kind: "progress", work: { kind: "collect" }, phase: "collecting", current: 1, total: 2 });
-    return / collecting 1\/2…$/.test(pi.ui.statuses.at(-1) ?? "");
+    return (pi.ui.statuses.at(-1) ?? "").endsWith(" collecting 1/2…");
   });
   await fakeDaemon.publish({ kind: "gc_ended" });
   await until(() => pi.ui.statuses.at(-1) === label);
@@ -204,12 +204,12 @@ test("a gc's progress reaches the footer, and its end restores the index label",
 
 test("a migration's progress reaches the footer, and its end restores the index label", async ({ fakeDaemon, pi }) => {
   await pi.start();
-  await until(() => / symbols$/.test(pi.ui.statuses.at(-1) ?? ""));
+  await until(() => (pi.ui.statuses.at(-1) ?? "").endsWith(" symbols"));
   const label = pi.ui.statuses.at(-1);
   // Published until it arrives: a subscriber misses what is sent before it joins.
   await until(() => {
     void fakeDaemon.publish({ kind: "progress", work: { kind: "migrate" }, phase: "migrating", current: 1, total: 2 });
-    return / migrating index files 1\/2…$/.test(pi.ui.statuses.at(-1) ?? "");
+    return (pi.ui.statuses.at(-1) ?? "").endsWith(" migrating index files 1/2…");
   });
   await fakeDaemon.publish({ kind: "migration_ended" });
   await until(() => pi.ui.statuses.at(-1) === label);
@@ -220,7 +220,7 @@ test("a migration whose end the session missed ends at the next health check", a
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     await pi.start();
-    await until(() => / symbols$/.test(pi.ui.statuses.at(-1) ?? ""));
+    await until(() => (pi.ui.statuses.at(-1) ?? "").endsWith(" symbols"));
     const label = pi.ui.statuses.at(-1);
     await until(() => {
       void fakeDaemon.publish({
@@ -230,7 +230,7 @@ test("a migration whose end the session missed ends at the next health check", a
         current: 1,
         total: 2,
       });
-      return / migrating index files 1\/2…$/.test(pi.ui.statuses.at(-1) ?? "");
+      return (pi.ui.statuses.at(-1) ?? "").endsWith(" migrating index files 1/2…");
     });
     vi.advanceTimersByTime(HEALTH_CHECK_MS);
     await until(() => pi.ui.statuses.at(-1) === label);

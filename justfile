@@ -56,10 +56,12 @@ lint-md *FILES:
     uv run rumdl check {{ if FILES == "" { "." } else { FILES } }}
 
 fmt-ts:
-    npm exec -- biome check --fix packages/pi-rbtr skills/review-github-pr/queries
+    npm exec -- oxfmt --write
+    npm exec -- oxlint --fix
 
 lint-ts:
-    npm exec -- biome check packages/pi-rbtr skills/review-github-pr/queries
+    npm exec -- oxfmt --check
+    npm exec -- oxlint --deny-warnings
 
 typecheck: typecheck-py typecheck-ts
 
@@ -78,6 +80,9 @@ schema-check:
     cd packages/pi-rbtr && node scripts/gen-types.ts
     git diff --exit-code packages/pi-rbtr/extensions/rbtr/generated/protocol.ts packages/pi-rbtr/extensions/rbtr/generated/schemas.ts
 
+# graphql stays at ^16: graphql 17 rejects GitHub's public schema because
+# eight fields deprecate an interface field that is not deprecated. Validation
+# checks the schema before reading queries, so graphql-inspector fails on all of them.
 validate-graphql:
     curl -sf "https://docs.github.com/public/fpt/schema.docs.graphql" -o /tmp/github-schema.graphql
     npm exec -- graphql-inspector validate \

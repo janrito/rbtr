@@ -364,8 +364,8 @@ also require Python 3.13, uv, and just.
 ```bash
 npm install               # install dependencies
 just check                # full check (Python + TypeScript)
-just lint-ts              # biome lint
-just fmt-ts               # biome format
+just lint-ts              # oxlint and oxfmt checks
+just fmt-ts               # oxlint fixes and oxfmt formatting
 just typecheck-ts         # tsc --noEmit
 ```
 

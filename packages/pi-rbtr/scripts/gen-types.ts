@@ -105,11 +105,11 @@ async function main(): Promise<void> {
   writeFileSync(SCHEMAS_PATH, schemas);
 
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const fmt = spawnSync(npm, ["exec", "--", "biome", "check", "--write", OUT_PATH, SCHEMAS_PATH], {
+  const fmt = spawnSync(npm, ["exec", "--", "oxfmt", "--write", OUT_PATH, SCHEMAS_PATH], {
     stdio: ["ignore", "ignore", "inherit"],
   });
   if (fmt.status !== 0) {
-    throw new Error(`biome check --write failed with code ${fmt.status}`);
+    throw new Error(`oxfmt --write failed with code ${fmt.status}`);
   }
 
   process.stdout.write(`Wrote ${OUT_PATH} and ${SCHEMAS_PATH}\n`);
