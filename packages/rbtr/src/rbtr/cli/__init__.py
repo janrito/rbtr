@@ -169,9 +169,9 @@ class KeptSet(StrEnum):
     HEAD_ONLY = "head_only"
 
 
-# The CLI's choice fields (`KeepField`, `ChosenWorkspaceField`) accept
-# what a human types, such as `watched-only` or `ALL`, at the CLI
-# boundary; the wire protocol stays strict.  Plain assignments, not
+# The CLI's `...Field` choices accept what a human types, such as
+# `watched-only` or `ALL`, at the CLI boundary; the wire protocol stays
+# strict.  Plain assignments, not
 # `type` aliases: pydantic-settings' help names a `type` alias
 # (`--keep KeepField`) instead of listing its choices.
 KeepField = Annotated[KeptSet, BeforeValidator(_normalise_choice)]
