@@ -47,7 +47,6 @@ from rbtr.domain.models import (
     SnapshotRef,
 )
 from rbtr.index import watcher
-from rbtr.index.build import build_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.gc import run_gc
 from rbtr.index.index import Index
@@ -55,65 +54,6 @@ from rbtr.index.progress import EmbedOutcome
 
 from ..conftest import StubModel, make_commit
 from .conftest import serving
-
-
-class ConcurrencyDetectingStubModel(StubModel):
-    """StubModel that counts concurrent calls, and can be held mid-batch.
-
-    Two calls at once is the defect `_gpu_lock` prevents.
-
-    `first_batch_started` is set as the first batch begins, and that
-    batch then waits for `first_batch_released`, so a test can act
-    while the worker is inside its first batch.
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._active = 0
-        self._lock = threading.Lock()
-        self.violations = 0
-        self.first_batch_started = threading.Event()
-        self.first_batch_released = threading.Event()
-        self.first_batch_released.set()
-
-    def embed(
-        self,
-        text: str | list[str],
-        *,
-        normalize: bool = True,
-        truncate: bool = False,
-    ) -> list[float] | list[list[float]]:
-        with self._lock:
-            if self._active > 0:
-                self.violations += 1
-            self._active += 1
-        try:
-            if not self.first_batch_started.is_set():
-                self.first_batch_started.set()
-                assert self.first_batch_released.wait(20), "inference was not released"
-            return super().embed(text, normalize=normalize, truncate=truncate)
-        finally:
-            with self._lock:
-                self._active -= 1
-
-
-@pytest.fixture
-def stub_model() -> ConcurrencyDetectingStubModel:
-    return ConcurrencyDetectingStubModel()
-
-
-@pytest.fixture
-def embed_held_at_first_batch(
-    stub_model: ConcurrencyDetectingStubModel,
-) -> ConcurrencyDetectingStubModel:
-    """Hold the worker inside its first batch until a test releases it.
-
-    Requested before `running_daemon`, so the stub is holding by the
-    time the worker starts.  Clearing the event later is a race: the
-    stub checks it immediately after reporting that the batch began.
-    """
-    stub_model.first_batch_released.clear()
-    return stub_model
 
 
 @pytest.fixture
@@ -187,7 +127,7 @@ def observed_native_batches(
 @pytest.fixture
 def write_lock_held(
     daemon: Daemon,
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
+    embed_held_at_first_batch: StubModel,
     fake_repo: str,
     write_started: threading.Event,
     write_released: threading.Event,
@@ -225,40 +165,13 @@ def write_lock_held(
 
 
 @pytest.fixture
-def embedded_snapshot(fake_repo: str, index: Index) -> SnapshotRef:
-    """`fake_repo` at a new HEAD holding 50 one-function modules, registered in `index`.
-
-    The id comes back from the registration, so the ref names a repo
-    that exists, and the SHA is git's own rather than a literal.
-    """
-    template = """\
-def func_{i}(x):
-    return x + {i}
-"""
-    files = {f"src/mod_{i}.py": template.format(i=i).encode() for i in range(50)}
-    repo = pygit2.Repository(fake_repo)
-    sha = str(make_commit(repo, files, parents=[repo.head.peel(pygit2.Commit).id]))
-    repo.checkout_head(strategy=pygit2.GIT_CHECKOUT_FORCE)  # type: ignore[no-untyped-call]  # pygit2 untyped
-    return index.register(fake_repo).at(sha)
-
-
-@pytest.fixture
-def embeddable_index(index: Index, embedded_snapshot: SnapshotRef) -> Index:
-    """Store with `embedded_snapshot` built: 50 chunks with no embeddings."""
-    build_index(embedded_snapshot.repo.repo_path, embedded_snapshot.snapshot_sha, index)
-    return index
-
-
-@pytest.fixture
 def daemon(
     runtime_dir: Path,
     embeddable_index: Index,
-    stub_model: ConcurrencyDetectingStubModel,
+    stub_embedding_model: None,
     observed_native_batches: None,
-    mocker: MockerFixture,
 ) -> Daemon:
     """Construct the real runtime before either serving fixture starts work."""
-    mocker.patch("rbtr.index.embeddings._load_model", return_value=stub_model)
     return Daemon(
         runtime_dir,
         index=embeddable_index,
@@ -276,7 +189,7 @@ def running_daemon(daemon: Daemon) -> Generator[Daemon]:
 @pytest.fixture
 def gpu_daemon(
     daemon: Daemon,
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
+    embed_held_at_first_batch: StubModel,
     gpu_attempted: threading.Event,
 ) -> Generator[Daemon]:
     with serving(daemon):
@@ -315,7 +228,7 @@ def notifications(running_daemon: Daemon) -> Generator[list[Notification]]:
 
 @pytest.fixture
 def commit_during_first_batch(
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
+    embed_held_at_first_batch: StubModel,
     running_daemon: Daemon,
     fake_repo: str,
 ) -> str:
@@ -342,7 +255,7 @@ def commit_during_first_batch(
 def test_search_works_during_embed(
     gpu_daemon: Daemon,
     fake_repo: str,
-    stub_model: ConcurrencyDetectingStubModel,
+    stub_model: StubModel,
     search_started: threading.Event,
     gpu_attempted: threading.Event,
     serving_loop: Future[asyncio.AbstractEventLoop],
@@ -483,7 +396,7 @@ def test_the_embed_worker_resumes_where_it_stood_aside(
 
 def test_no_writer_commits_while_the_write_lock_is_held(
     write_lock_held: Daemon,
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
+    embed_held_at_first_batch: StubModel,
     write_released: threading.Event,
     batch_finished: threading.Event,
     serving_loop: Future[asyncio.AbstractEventLoop],
