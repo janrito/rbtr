@@ -35,6 +35,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     ValidationError,
+    ValidationInfo,
     model_validator,
 )
 from pydantic_settings import (
@@ -177,32 +178,49 @@ KeepField = Annotated[KeptSet, BeforeValidator(_normalise_choice)]
 
 
 class ChosenWorkspace(StrEnum):
-    """Which repos `--workspace` names: this one, or every indexed one.
-
-    Any case is accepted, and `1` or `this` for `current`, `*` or `all`
-    for `every`: pydantic's enum validation calls `_missing_` for a value
-    no member has.
-    """
+    """Which repos `--workspace` names: this one, or every indexed one."""
 
     CURRENT = "current"
     EVERY = "every"
 
-    @classmethod
-    def _missing_(cls, value: object) -> ChosenWorkspace | None:
-        match str(value).lower():
-            case "current" | "1" | "this":
-                return cls.CURRENT
-            case "every" | "*" | "all":
-                return cls.EVERY
-            case _:
-                return None
+
+def _workspace_spelling(value: str) -> str:
+    """The workspace *value* names: in any case, `1` or `this` for `current`, `*` or `all` for `every`."""
+    match value.lower():
+        case "1" | "this":
+            return "current"
+        case "*" | "all":
+            return "every"
+        case lowered:
+            return lowered
+
+
+# Plain assignment, not a `type` alias: pydantic-settings' help names a
+# `type` alias instead of listing its choices.
+ChosenWorkspaceField = Annotated[ChosenWorkspace, BeforeValidator(_workspace_spelling)]
 
 
 # A repository path, normalised to its repository's root when validated.
 RepoPath = Annotated[str, AfterValidator(normalise_repo_path)]
-_WORKSPACE_DESCRIPTION = (
-    "current (this repo; also 1 or this) or every (every indexed repo; also * or all)"
-)
+
+
+def _normalise_in_current_workspace(path: str, info: ValidationInfo[None]) -> str:
+    """*path*'s repository root when the model's `workspace` is the current repo; every repo reads none."""
+    if info.data.get("workspace") == ChosenWorkspace.CURRENT:
+        return normalise_repo_path(path)
+    return path
+
+
+def _normalise_unless_stale(path: str, info: ValidationInfo[None]) -> str:
+    """*path*'s repository root unless the model is `stale`: the repos that are gone are found, not named."""
+    return path if info.data.get("stale") else normalise_repo_path(path)
+
+
+# A repository path the model's `workspace` reads only when it is the
+# current repo; `workspace` is declared before it, so validated first.
+WorkspaceRepoPath = Annotated[str, AfterValidator(_normalise_in_current_workspace)]
+# A repository path a `stale` model never reads; `stale` is declared first.
+NamedRepoPath = Annotated[str, AfterValidator(_normalise_unless_stale)]
 
 
 def _workspace(choice: ChosenWorkspace, repo_path: str) -> Workspace:
@@ -491,14 +509,17 @@ class Unwatch(BaseModel):
     """
 
     refs: CliPositionalArg[list[str]] = Field([], description="Refs to stop watching")
-    repo_path: str = Field(".", description="Repository path")
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Where --stale looks: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
+    )
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
     stale: bool = Field(
         False,
         description="Stop watching refs that no longer resolve (deleted branches)",
-    )
-    workspace: ChosenWorkspace = Field(
-        ChosenWorkspace.CURRENT,
-        description=f"Where --stale looks: {_WORKSPACE_DESCRIPTION}",
     )
     dry_run: bool = Field(False, description="Report what would be unwatched")
     daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
@@ -515,13 +536,6 @@ class Unwatch(BaseModel):
         if self.workspace is ChosenWorkspace.EVERY and not self.stale:
             msg = "a named ref is watched in one repo; every repo answers only for --stale"
             raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
-    def _normalise_repo_path(self) -> Self:
-        """Normalise `repo_path` when the current repo is the workspace: every repo reads none."""
-        if self.workspace is ChosenWorkspace.CURRENT:
-            self.repo_path = normalise_repo_path(self.repo_path)
         return self
 
     def cli_cmd(self) -> None:
@@ -559,11 +573,11 @@ class Forget(BaseModel):
     It is metadata-only — run `rbtr gc` to reclaim the space.
     """
 
-    repo_path: str = Field(".", description="Repository path")
     stale: bool = Field(
         False,
         description="Forget every indexed repo whose path no longer exists (removed checkouts)",
     )
+    repo_path: NamedRepoPath = Field(".", description="Repository path", validate_default=True)
     dry_run: bool = Field(False, description="Report what would be forgotten")
     daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
 
@@ -577,13 +591,6 @@ class Forget(BaseModel):
         if self.stale and "repo_path" in self.model_fields_set:
             msg = "the repos whose checkout is gone are found, not named by path"
             raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
-    def _normalise_repo_path(self) -> Self:
-        """Normalise `repo_path` when it names the repo to forget: a stale run names none."""
-        if not self.stale:
-            self.repo_path = normalise_repo_path(self.repo_path)
         return self
 
     def cli_cmd(self) -> None:
@@ -627,7 +634,14 @@ class Search(BaseModel):
     ref: str | None = Field(
         None, description="Git ref (defaults to working tree if dirty, HEAD if clean)"
     )
-    repo_path: str = Field(".", description="Repository path")
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Whose code to search: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
+    )
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
     alpha: float | None = Field(
         None, description="Override fusion weight for the semantic channel."
     )
@@ -649,9 +663,6 @@ class Search(BaseModel):
     variants: list[str] | None = Field(
         None, description="Alternative phrasing of the query (repeatable)"
     )
-    workspace: ChosenWorkspace = Field(
-        ChosenWorkspace.CURRENT, description=f"Whose code to search: {_WORKSPACE_DESCRIPTION}"
-    )
     preview_lines: int | None = Field(
         None, ge=1, description="Lines of each hit's body to preview (default: the config's)"
     )
@@ -662,13 +673,6 @@ class Search(BaseModel):
         if self.workspace is not ChosenWorkspace.CURRENT and self.ref is not None:
             msg = "--ref names one repo's snapshot; only --workspace current reads one"
             raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
-    def _normalise_repo_path(self) -> Self:
-        """Normalise `repo_path` when the current repo is the workspace: every repo reads none."""
-        if self.workspace is ChosenWorkspace.CURRENT:
-            self.repo_path = normalise_repo_path(self.repo_path)
         return self
 
     def cli_cmd(self) -> None:
@@ -877,17 +881,14 @@ class ChangedSymbols(BaseModel):
 class Status(BaseModel):
     """Show index status."""
 
-    repo_path: str = Field(".", description="Repository path")
-    workspace: ChosenWorkspace = Field(
-        ChosenWorkspace.CURRENT, description=f"Whose index to report: {_WORKSPACE_DESCRIPTION}"
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Whose index to report: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
     )
-
-    @model_validator(mode="after")
-    def _normalise_repo_path(self) -> Self:
-        """Normalise `repo_path` when the current repo is the workspace: every repo reads none."""
-        if self.workspace is ChosenWorkspace.CURRENT:
-            self.repo_path = normalise_repo_path(self.repo_path)
-        return self
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
 
     def cli_cmd(self) -> None:
         request = StatusRequest(workspace=_workspace(self.workspace, self.repo_path))
@@ -942,10 +943,14 @@ class Gc(BaseModel):
     `watched-only` — what each repo can answer in its own terms.
     """
 
-    repo_path: str = Field(".", description="Repository path")
-    workspace: ChosenWorkspace = Field(
-        ChosenWorkspace.CURRENT, description=f"Whose index to collect: {_WORKSPACE_DESCRIPTION}"
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Whose index to collect: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
     )
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
     keep: KeepField = Field(
         KeptSet.WATCHED,
         description=(
@@ -991,13 +996,6 @@ class Gc(BaseModel):
                 f"{self.mode.value} decides what a single repo keeps"
             )
             raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
-    def _normalise_repo_path(self) -> Self:
-        """Normalise `repo_path` when the current repo is the workspace: every repo reads none."""
-        if self.workspace is ChosenWorkspace.CURRENT:
-            self.repo_path = normalise_repo_path(self.repo_path)
         return self
 
     def cli_cmd(self) -> None:
