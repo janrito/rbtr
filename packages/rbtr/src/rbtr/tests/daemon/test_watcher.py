@@ -16,13 +16,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pygit2
+import pytest
 from pytest_cases import fixture, parametrize_with_cases
 
 from rbtr.config import config
+from rbtr.domain.models import SnapshotRef
 from rbtr.git import normalise_repo_path, worktree_tree_sha
 from rbtr.index.build import build_index
 from rbtr.index.index import Index
-from rbtr.index.watcher import DirtyWorktree, WatchedTarget, poll_watched, poll_worktree
+from rbtr.index.watcher import (
+    DirtyWorktree,
+    WatchedTarget,
+    pending_builds,
+    poll_watched,
+    poll_worktree,
+)
 
 from .cases_watcher import WatcherScenario
 from .cases_watcher_worktree import WorktreeScenario
@@ -193,6 +201,32 @@ def test_poll_worktree(
         )
     else:
         assert result == []
+
+
+def test_a_poll_that_loses_a_repo_finds_the_rest_next_time(
+    fake_repo: str,
+    git_repo: pygit2.Repository,
+    index: Index,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A repo forgotten while a poll reads it abandons that poll; the next
+    poll reads the registry afresh and finds the repos that remain."""
+    forgotten = index.register(fake_repo)
+    remaining = index.register(normalise_repo_path(git_repo.workdir))
+    for repo in (forgotten, remaining):
+        with index.session(repo) as session:
+            session.add_watched_refs(["HEAD"])
+    has_indexed = index.has_indexed
+
+    def forget_then_read(*, at: SnapshotRef) -> bool:
+        if at.repo == forgotten:
+            index.forget(forgotten)
+        return has_indexed(at=at)
+
+    monkeypatch.setattr(index, "has_indexed", forget_then_read)
+
+    assert pending_builds(index, frozenset()) == []
+    assert [t.repo_path for t in pending_builds(index, frozenset())] == [remaining.repo_path]
 
 
 def test_poll_watched_never_forgets_a_vanished_repo(

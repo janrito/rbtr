@@ -27,7 +27,7 @@ from dataclasses import dataclass
 import structlog
 
 from rbtr.config import config
-from rbtr.errors import RbtrError
+from rbtr.errors import RbtrError, RepoNotFoundError
 from rbtr.git import resolve_ref, worktree_tree_sha
 from rbtr.index.index import Index
 
@@ -106,15 +106,24 @@ def pending_builds(index: Index, failed: Set[FailedBuild]) -> list[WatchedTarget
     skipped entirely while any watched ref is stale — worth skipping,
     because `worktree_tree_sha` stats the whole tree and writes loose
     objects for a dirty one.
+
+    A repo forgotten while the poll reads it abandons the poll: the
+    result is empty, and the next poll reads the registry afresh.
     """
-    stale: list[WatchedTarget | DirtyWorktree] = [
-        t for t in poll_watched(index) if FailedBuild(t.repo_path, t.snapshot_sha) not in failed
-    ]
-    if stale:
-        return stale
-    return [
-        t for t in poll_worktree(index) if FailedBuild(t.repo_path, t.snapshot_sha) not in failed
-    ]
+    try:
+        stale: list[WatchedTarget | DirtyWorktree] = [
+            t for t in poll_watched(index) if FailedBuild(t.repo_path, t.snapshot_sha) not in failed
+        ]
+        if stale:
+            return stale
+        return [
+            t
+            for t in poll_worktree(index)
+            if FailedBuild(t.repo_path, t.snapshot_sha) not in failed
+        ]
+    except RepoNotFoundError as error:
+        log.warning("poll_abandoned", error=str(error))
+        return []
 
 
 def poll_worktree(index: Index) -> list[DirtyWorktree]:

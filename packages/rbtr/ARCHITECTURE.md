@@ -2326,7 +2326,9 @@ watch edits and maintenance use the same writer.
 This application-level coordination is distinct from DuckDB's file and
 transaction rules. Reads use thread-local cursors and can overlap writes.
 A read already using a file finishes against it when compaction switches
-to a replacement. Cross-project reads also have their own query pool;
+to a replacement. A watcher poll makes several reads, so a repository
+forgotten between them ends that poll without work; the next poll starts
+from the current registry. Cross-project reads also have their own query pool;
 [Index files](#index-files) explains the storage-level ownership. A DuckDB
 connection busy with one thread's call refuses another thread's call
 rather than waiting, so the store's root connection runs `ATTACH` and
