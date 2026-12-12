@@ -17,25 +17,32 @@ import structlog
 from pytest_mock import MockerFixture
 
 from rbtr.config import config
+from rbtr.domain.models import SnapshotRef
 from rbtr.git import normalise_repo_path
 from rbtr.index.activity import Activity, ActivityEvent, EmbeddingEnded
+from rbtr.index.build import build_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.index import Index
 from rbtr.index.indexer import Indexer
 
 
 class StubModel:
-    """Deterministic model stub for tests.
+    """Deterministic embedding model stub for tests.
 
-    Satisfies the `llama_cpp.Llama` interface the `Reranker` uses
-    and the concurrency-detection subclass in
-    `test_embed_search_contention`.
+    Satisfies the `llama_cpp.Llama` interface the `Embedder` and the
+    `Reranker` use.
 
     *vectors* maps a chunk name to the vector its embedding text gets;
     the name is the text's first line, as `embedding_text` writes it.
     Any other text gets a constant vector as long as the table's
     vectors (`EMBED_DIM` long when the table is empty), so one batch
     never mixes lengths.
+
+    `first_batch_started` is set as the first call to `embed` begins,
+    and that call then waits for `first_batch_released`.  It starts set;
+    a test that clears it can act while the worker is inside its first
+    batch.  `violations` counts calls made while another is running:
+    two at once is the defect `_gpu_lock` prevents.
     """
 
     EMBED_DIM = 8
@@ -44,6 +51,12 @@ class StubModel:
         self._vectors = vectors or {}
         dim = len(next(iter(self._vectors.values()))) if self._vectors else self.EMBED_DIM
         self._constant = [0.1] * dim
+        self._active = 0
+        self._lock = threading.Lock()
+        self.violations = 0
+        self.first_batch_started = threading.Event()
+        self.first_batch_released = threading.Event()
+        self.first_batch_released.set()
 
     def _vector(self, text: str) -> list[float]:
         return self._vectors.get(text.split("\n", 1)[0], self._constant)
@@ -61,9 +74,52 @@ class StubModel:
         normalize: bool = True,
         truncate: bool = False,
     ) -> list[float] | list[list[float]]:
-        if isinstance(text, list):
-            return [self._vector(t) for t in text]
-        return self._vector(text)
+        with self._lock:
+            if self._active > 0:
+                self.violations += 1
+            self._active += 1
+        try:
+            if not self.first_batch_started.is_set():
+                self.first_batch_started.set()
+                assert self.first_batch_released.wait(20), "inference was not released"
+            if isinstance(text, list):
+                return [self._vector(t) for t in text]
+            return self._vector(text)
+        finally:
+            with self._lock:
+                self._active -= 1
+
+    def close(self) -> None:
+        pass
+
+
+class StubRerankerModel:
+    """Reranker model stub for tests: a stand-in for `llama_cpp.Llama` with rank pooling.
+
+    Finds which candidate's content (*content_to_id*) the prompt holds,
+    and returns that id's score from *scores*, or 0.0.  With
+    *should_raise*, every call fails, as a model error would.
+    """
+
+    def __init__(
+        self,
+        scores: dict[str, float],
+        content_to_id: dict[str, str],
+        *,
+        should_raise: bool = False,
+    ) -> None:
+        self._scores = scores
+        self._content_to_id = content_to_id
+        self._should_raise = should_raise
+
+    def embed(self, prompt: str) -> list[float]:
+        if self._should_raise:
+            msg = "stub reranker failure"
+            raise RuntimeError(msg)
+        for content, cid in self._content_to_id.items():
+            if content in prompt:
+                return [self._scores.get(cid, 0.0)]
+        return [0.0]
 
     def close(self) -> None:
         pass
@@ -367,7 +423,26 @@ def stub_vectors() -> dict[str, list[float]]:
 
 
 @pytest.fixture
-def stub_embedding_model(mocker: MockerFixture, stub_vectors: dict[str, list[float]]) -> None:
+def stub_model(stub_vectors: dict[str, list[float]]) -> StubModel:
+    """The embedding model `stub_embedding_model` loads, with `stub_vectors` as its chosen vectors."""
+    return StubModel(stub_vectors)
+
+
+@pytest.fixture
+def embed_held_at_first_batch(stub_model: StubModel) -> StubModel:
+    """`stub_model`, holding the worker inside its first batch until a test releases it.
+
+    Request it before the fixture that starts the worker, so the stub is
+    holding by the time the worker starts.  Clearing the event later is a
+    race: the stub checks it immediately after reporting that the batch
+    began.
+    """
+    stub_model.first_batch_released.clear()
+    return stub_model
+
+
+@pytest.fixture
+def stub_embedding_model(mocker: MockerFixture, stub_model: StubModel) -> None:
     """Opt-in: replace the embedding model loader with the deterministic stub.
 
     By default tests load the real (tiny, env-configured) embedding
@@ -378,7 +453,7 @@ def stub_embedding_model(mocker: MockerFixture, stub_vectors: dict[str, list[flo
     exercising concurrency, not embedding quality — and for tests that
     need chosen vectors (`stub_vectors`).
     """
-    mocker.patch("rbtr.index.embeddings._load_model", return_value=StubModel(stub_vectors))
+    mocker.patch("rbtr.index.embeddings._load_model", return_value=stub_model)
 
 
 @pytest.fixture
@@ -466,3 +541,28 @@ def indexer(
 def _stub_reranker(mocker: MockerFixture) -> None:
     """Never load the real GGUF reranker model during tests."""
     mocker.patch("rbtr.index.reranker._load_model", return_value=StubModel())
+
+
+@pytest.fixture
+def embedded_snapshot(fake_repo: str, index: Index) -> SnapshotRef:
+    """`fake_repo` at a new HEAD holding 50 one-function modules, registered in `index`.
+
+    The id comes back from the registration, so the ref names a repo
+    that exists, and the SHA is git's own rather than a literal.
+    """
+    template = """\
+def func_{i}(x):
+    return x + {i}
+"""
+    files = {f"src/mod_{i}.py": template.format(i=i).encode() for i in range(50)}
+    repo = pygit2.Repository(fake_repo)
+    sha = str(make_commit(repo, files, parents=[repo.head.peel(pygit2.Commit).id]))
+    repo.checkout_head(strategy=pygit2.GIT_CHECKOUT_FORCE)  # type: ignore[no-untyped-call]  # pygit2 untyped
+    return index.register(fake_repo).at(sha)
+
+
+@pytest.fixture
+def embeddable_index(index: Index, embedded_snapshot: SnapshotRef) -> Index:
+    """Store with `embedded_snapshot` built: 50 chunks with no embeddings."""
+    build_index(embedded_snapshot.repo.repo_path, embedded_snapshot.snapshot_sha, index)
+    return index

@@ -137,21 +137,12 @@ def dirty_index(dirty_unindexed_repo: str, index: Index) -> Index:
     return index
 
 
-def test_find_next_work_prefers_stale_watched_ref(
-    dirty_index: Index,
-    dirty_unindexed_repo: str,
-    indexer_loop: asyncio.AbstractEventLoop,
-) -> None:
-    """`next_work` derives a build from the stale watched ref.
+@pytest.fixture
+def polled_dirty_indexer(dirty_index: Index, indexer_loop: asyncio.AbstractEventLoop) -> Indexer:
+    """A builds-only indexer over `dirty_index`, after one watcher poll."""
 
-    The repo's HEAD (watched) is un-indexed *and* its worktree
-    is dirty, so both are stale; returning HEAD's SHA proves the build
-    is derived from `watched_refs` and that watched refs win over the
-    dirty worktree (the core regression — impossible before).
-    """
-
-    async def build() -> Indexer:
-        return Indexer(
+    async def polled() -> Indexer:
+        service = Indexer(
             dirty_index,
             embedder=None,
             gpu_lock=asyncio.Lock(),
@@ -159,12 +150,34 @@ def test_find_next_work_prefers_stale_watched_ref(
             stop=threading.Event(),
             activity=Activity(),
         )
+        await service.poll()
+        return service
 
-    service = asyncio.run_coroutine_threadsafe(build(), indexer_loop).result(timeout=10)
+    return asyncio.run_coroutine_threadsafe(polled(), indexer_loop).result(timeout=10)
+
+
+def test_find_next_work_prefers_stale_watched_ref(
+    polled_dirty_indexer: Indexer, dirty_unindexed_repo: str
+) -> None:
+    """`next_work` derives a build from the stale watched ref the poll found.
+
+    The repo's HEAD (watched) is un-indexed *and* its worktree
+    is dirty, so both are stale; returning HEAD's SHA shows the build
+    is derived from `watched_refs` and that watched refs win over the
+    dirty worktree.
+    """
     head = str(pygit2.Repository(dirty_unindexed_repo).head.target)
-    work = service.next_work()
+    work = polled_dirty_indexer.next_work()
     assert isinstance(work, BuildWork)
     assert work.ref == head
+
+
+@parametrize_with_cases("since_the_poll", cases=".cases_work_queue", has_tag="since_poll")
+def test_a_build_no_longer_due_since_the_poll_is_not_selected(
+    since_the_poll: None, polled_dirty_indexer: Indexer
+) -> None:
+    """A build the poll found, but that is no longer due, is dropped rather than built."""
+    assert polled_dirty_indexer.next_work() is None
 
 
 def test_a_build_that_fails_is_reported_once_and_not_retried(

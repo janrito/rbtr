@@ -16,38 +16,8 @@ from pytest_cases import fixture, parametrize_with_cases
 from rbtr.index.reranker import Reranker
 from rbtr.index.results import FusedRow
 
+from ..conftest import StubRerankerModel
 from .cases_reranker import RerankScenario
-
-
-class _StubRerankerModel:
-    """Minimal stand-in for `llama_cpp.Llama` with rank pooling.
-
-    Looks up the chunk content in the prompt to find the matching
-    id in the scenario's `reranker_scores` dict.
-    """
-
-    def __init__(
-        self,
-        scores: dict[str, float],
-        content_to_id: dict[str, str],
-        *,
-        should_raise: bool = False,
-    ) -> None:
-        self._scores = scores
-        self._content_to_id = content_to_id
-        self._should_raise = should_raise
-
-    def embed(self, prompt: str) -> list[float]:
-        if self._should_raise:
-            msg = "stub reranker failure"
-            raise RuntimeError(msg)
-        for content, cid in self._content_to_id.items():
-            if content in prompt:
-                return [self._scores.get(cid, 0.0)]
-        return [0.0]
-
-    def close(self) -> None:
-        pass
 
 
 def _build_fused_frame(scenario: RerankScenario) -> dy.DataFrame[FusedRow]:
@@ -102,7 +72,7 @@ def _build_fused_frame(scenario: RerankScenario) -> dy.DataFrame[FusedRow]:
 def _make_reranker(scenario: RerankScenario) -> Reranker:
     """Build a `Reranker` with a stub model from the scenario."""
     content_to_id = {scenario.candidates[cid][1]: cid for cid in scenario.candidates}
-    stub = _StubRerankerModel(
+    stub = StubRerankerModel(
         scores=scenario.reranker_scores,
         content_to_id=content_to_id,
         should_raise=scenario.model_raises,

@@ -29,10 +29,12 @@ from pytest_mock import MockerFixture
 from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
+    AutoRebuildNotification,
     DaemonConfigRequest,
     EmbedEndedNotification,
     GcRequest,
     Notification,
+    ReadyNotification,
     Response,
     SearchRequest,
     SearchResponse,
@@ -46,8 +48,6 @@ from rbtr.domain.models import (
     GcMode,
     SnapshotRef,
 )
-from rbtr.index import watcher
-from rbtr.index.build import build_index
 from rbtr.index.embeddings import Embedder
 from rbtr.index.gc import run_gc
 from rbtr.index.index import Index
@@ -55,65 +55,6 @@ from rbtr.index.progress import EmbedOutcome
 
 from ..conftest import StubModel, make_commit
 from .conftest import serving
-
-
-class ConcurrencyDetectingStubModel(StubModel):
-    """StubModel that counts concurrent calls, and can be held mid-batch.
-
-    Two calls at once is the defect `_gpu_lock` prevents.
-
-    `first_batch_started` is set as the first batch begins, and that
-    batch then waits for `first_batch_released`, so a test can act
-    while the worker is inside its first batch.
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._active = 0
-        self._lock = threading.Lock()
-        self.violations = 0
-        self.first_batch_started = threading.Event()
-        self.first_batch_released = threading.Event()
-        self.first_batch_released.set()
-
-    def embed(
-        self,
-        text: str | list[str],
-        *,
-        normalize: bool = True,
-        truncate: bool = False,
-    ) -> list[float] | list[list[float]]:
-        with self._lock:
-            if self._active > 0:
-                self.violations += 1
-            self._active += 1
-        try:
-            if not self.first_batch_started.is_set():
-                self.first_batch_started.set()
-                assert self.first_batch_released.wait(20), "inference was not released"
-            return super().embed(text, normalize=normalize, truncate=truncate)
-        finally:
-            with self._lock:
-                self._active -= 1
-
-
-@pytest.fixture
-def stub_model() -> ConcurrencyDetectingStubModel:
-    return ConcurrencyDetectingStubModel()
-
-
-@pytest.fixture
-def embed_held_at_first_batch(
-    stub_model: ConcurrencyDetectingStubModel,
-) -> ConcurrencyDetectingStubModel:
-    """Hold the worker inside its first batch until a test releases it.
-
-    Requested before `running_daemon`, so the stub is holding by the
-    time the worker starts.  Clearing the event later is a race: the
-    stub checks it immediately after reporting that the batch began.
-    """
-    stub_model.first_batch_released.clear()
-    return stub_model
 
 
 @pytest.fixture
@@ -187,7 +128,7 @@ def observed_native_batches(
 @pytest.fixture
 def write_lock_held(
     daemon: Daemon,
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
+    embed_held_at_first_batch: StubModel,
     fake_repo: str,
     write_started: threading.Event,
     write_released: threading.Event,
@@ -225,40 +166,19 @@ def write_lock_held(
 
 
 @pytest.fixture
-def embedded_snapshot(fake_repo: str, index: Index) -> SnapshotRef:
-    """`fake_repo` at a new HEAD holding 50 one-function modules, registered in `index`.
-
-    The id comes back from the registration, so the ref names a repo
-    that exists, and the SHA is git's own rather than a literal.
-    """
-    template = """\
-def func_{i}(x):
-    return x + {i}
-"""
-    files = {f"src/mod_{i}.py": template.format(i=i).encode() for i in range(50)}
-    repo = pygit2.Repository(fake_repo)
-    sha = str(make_commit(repo, files, parents=[repo.head.peel(pygit2.Commit).id]))
-    repo.checkout_head(strategy=pygit2.GIT_CHECKOUT_FORCE)  # type: ignore[no-untyped-call]  # pygit2 untyped
-    return index.register(fake_repo).at(sha)
-
-
-@pytest.fixture
-def embeddable_index(index: Index, embedded_snapshot: SnapshotRef) -> Index:
-    """Store with `embedded_snapshot` built: 50 chunks with no embeddings."""
-    build_index(embedded_snapshot.repo.repo_path, embedded_snapshot.snapshot_sha, index)
-    return index
+def small_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Embed eight chunks a batch, so the 50-chunk snapshot takes seven."""
+    monkeypatch.setattr(config, "embedding_batch_size", 8)
 
 
 @pytest.fixture
 def daemon(
     runtime_dir: Path,
     embeddable_index: Index,
-    stub_model: ConcurrencyDetectingStubModel,
+    stub_embedding_model: None,
     observed_native_batches: None,
-    mocker: MockerFixture,
 ) -> Daemon:
     """Construct the real runtime before either serving fixture starts work."""
-    mocker.patch("rbtr.index.embeddings._load_model", return_value=stub_model)
     return Daemon(
         runtime_dir,
         index=embeddable_index,
@@ -276,7 +196,7 @@ def running_daemon(daemon: Daemon) -> Generator[Daemon]:
 @pytest.fixture
 def gpu_daemon(
     daemon: Daemon,
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
+    embed_held_at_first_batch: StubModel,
     gpu_attempted: threading.Event,
 ) -> Generator[Daemon]:
     with serving(daemon):
@@ -313,36 +233,10 @@ def notifications(running_daemon: Daemon) -> Generator[list[Notification]]:
     sub.close()
 
 
-@pytest.fixture
-def commit_during_first_batch(
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
-    running_daemon: Daemon,
-    fake_repo: str,
-) -> str:
-    """Move HEAD on while the worker is inside its first batch.
-
-    The stub is holding when the worker reaches its first batch, so the
-    commit lands while the job is still running.  If the worker never
-    starts, the wait times out and the test fails on its own assertions
-    rather than here.
-
-    `make_commit` writes only git objects, so the commit is checked out
-    too, leaving the working tree matching HEAD.
-    """
-    embed_held_at_first_batch.first_batch_started.wait(timeout=10)
-    repo = pygit2.Repository(fake_repo)
-    sha = str(
-        make_commit(repo, {"later.py": b"x = 1\n"}, parents=[repo.head.peel(pygit2.Commit).id])
-    )
-    repo.checkout_head(strategy=pygit2.GIT_CHECKOUT_FORCE)  # type: ignore[no-untyped-call]  # pygit2 untyped
-    embed_held_at_first_batch.first_batch_released.set()
-    return sha
-
-
 def test_search_works_during_embed(
     gpu_daemon: Daemon,
     fake_repo: str,
-    stub_model: ConcurrencyDetectingStubModel,
+    stub_model: StubModel,
     search_started: threading.Event,
     gpu_attempted: threading.Event,
     serving_loop: Future[asyncio.AbstractEventLoop],
@@ -400,90 +294,78 @@ def test_the_embed_worker_finishes_the_snapshot(
     assert counts.unembedded == 0, f"{counts.unembedded} of {counts.total} left unembedded"
 
 
-def test_the_embed_worker_stands_aside_for_a_pending_build(
+@pytest.mark.usefixtures("small_batches")
+def test_a_watch_request_during_embedding_builds_before_the_rest_is_embedded(
+    embed_held_at_first_batch: StubModel,
     running_daemon: Daemon,
-    commit_during_first_batch: str,
-    embeddable_index: Index,
+    fake_repo: str,
     embedded_snapshot: SnapshotRef,
     notifications: list[Notification],
     log_output: structlog.testing.LogCapture,
 ) -> None:
-    """The worker returns from its embed job once a build is due, and says so.
+    """A build a watch request makes due runs between embedding batches, then the rest is embedded once.
 
-    A build wants the job worker, not the GPU, so `_gpu_lock` does
-    nothing for it: the worker runs one job at a time, and the build
-    starts only when the embed job returns.  The commit lands while the
-    worker is inside its first batch, so the poll after that batch is
-    the first chance the loop has to notice.
-
-    What it publishes matters as much as when it stops: every ending
-    sends the same notification, and a subscriber can only tell a
-    finished run from a yielded one by the outcome it carries.
+    End to end through the daemon.  The watcher polls once a minute here,
+    so the build is found because the write asks it to poll.  The worker
+    stands aside after the batch it is in, runs the build, embeds the new
+    snapshot, then embeds the rest of the first.  It stands aside once,
+    for the due build, not for every wake.
     """
-    counts = embeddable_index.chunk_counts_for_snapshot(at=embedded_snapshot)
-    assert watcher.poll_worktree(embeddable_index) == [], (
-        "a dirty worktree would stand the loop aside for the wrong reason"
+    repo = pygit2.Repository(fake_repo)
+    later = str(
+        make_commit(
+            repo,
+            {"later.py": b"x = 1\n"},
+            parents=[repo.head.peel(pygit2.Commit).id],
+            ref="refs/heads/later",
+        )
     )
-    deadline = time.monotonic() + 10.0
-    ended: list[EmbedEndedNotification] = []
-    while time.monotonic() < deadline:
-        ended = [n for n in notifications if isinstance(n, EmbedEndedNotification)]
-        if ended:
-            break
-        time.sleep(0.01)
-
-    assert ended, "the embed run published no ending"
-    assert ended[0].outcome == EmbedOutcome.STOOD_ASIDE
-    assert ended[0].embedded < ended[0].chunks
-    stood_aside = [e for e in log_output.entries if e["event"] == "embedding_preempted"]
-    assert stood_aside, "the embed job ran to completion with a build waiting"
-    assert stood_aside[0]["done"] == config.embedding_batch_size
-    assert stood_aside[0]["total"] == counts.total
-
-
-def test_the_embed_worker_resumes_where_it_stood_aside(
-    running_daemon: Daemon,
-    commit_during_first_batch: str,
-    embeddable_index: Index,
-    embedded_snapshot: SnapshotRef,
-    log_output: structlog.testing.LogCapture,
-) -> None:
-    """The worker finishes the snapshot, embedding the rest exactly once.
-
-    This is what lets the worker drop a job rather than pause it: the
-    remainder comes from `chunks.embedding`, so the build runs in
-    between and the next job embeds only what the first run missed.
-
-    Waits on what the runs report rather than on the counts: a run
-    writes its chunks before it logs, so the store reads complete first.
-    """
-    counts = embeddable_index.chunk_counts_for_snapshot(at=embedded_snapshot)
-    # A run reports through `embedding_preempted` when it stands aside
-    # and `embedded_chunks` when it reaches the end; both carry the ref.
-    runs: list[int] = []
+    first = embedded_snapshot.snapshot_sha
+    try:
+        assert embed_held_at_first_batch.first_batch_started.wait(10), "embedding did not start"
+        with DaemonClient(running_daemon.runtime_dir) as client:
+            client.send_or_raise(WatchRequest(repo_path=fake_repo, refs=["later"]))
+        deadline = time.monotonic() + 10.0
+        while not any(
+            isinstance(n, AutoRebuildNotification) and n.new_ref == later for n in notifications
+        ):
+            assert time.monotonic() < deadline, "the write did not make the watcher poll"
+            time.sleep(0.01)
+    finally:
+        embed_held_at_first_batch.first_batch_released.set()
     deadline = time.monotonic() + 30.0
-    while time.monotonic() < deadline:
-        runs = [
-            e["done"]
-            for e in log_output.entries
-            if e["event"] in {"embedded_chunks", "embedding_preempted"}
-            and e.get("ref") == embedded_snapshot.snapshot_sha
-        ]
-        if sum(runs) >= counts.total:
-            break
+    while not any(
+        isinstance(n, EmbedEndedNotification)
+        and n.ref == first
+        and n.outcome == EmbedOutcome.FINISHED
+        for n in notifications
+    ):
+        assert time.monotonic() < deadline, "the rest of the first snapshot was never embedded"
         time.sleep(0.05)
 
-    final = embeddable_index.chunk_counts_for_snapshot(at=embedded_snapshot)
-    assert final.unembedded == 0, f"{final.unembedded} of {final.total} left unembedded"
-    # The runs for this snapshot must add up to its chunks and no more:
-    # more would mean a resumed run re-embedded what was already there.
-    assert len(runs) > 1, f"expected the job to take more than one run, got {runs}"
-    assert sum(runs) == final.total, f"runs embedded {sum(runs)} of {final.total}: {runs}"
+    endings = [n for n in notifications if isinstance(n, EmbedEndedNotification)]
+    assert [(n.ref, n.outcome) for n in endings] == [
+        (first, EmbedOutcome.STOOD_ASIDE),
+        (later, EmbedOutcome.FINISHED),
+        (first, EmbedOutcome.FINISHED),
+    ]
+    assert endings[0].embedded == config.embedding_batch_size
+    [ready] = [n for n in notifications if isinstance(n, ReadyNotification)]
+    assert ready.ref == later
+    assert notifications.index(endings[0]) < notifications.index(ready)
+    runs = [
+        e["done"]
+        for e in log_output.entries
+        if e["event"] in {"embedded_chunks", "embedding_preempted"} and e.get("ref") == first
+    ]
+    assert sum(runs) == endings[2].chunks, f"runs embedded {sum(runs)} of {endings[2].chunks}"
+    stood_aside = [e for e in log_output.entries if e["event"] == "embedding_preempted"]
+    assert len(stood_aside) == 1, f"one build stood the worker aside {len(stood_aside)} times"
 
 
 def test_no_writer_commits_while_the_write_lock_is_held(
     write_lock_held: Daemon,
-    embed_held_at_first_batch: ConcurrencyDetectingStubModel,
+    embed_held_at_first_batch: StubModel,
     write_released: threading.Event,
     batch_finished: threading.Event,
     serving_loop: Future[asyncio.AbstractEventLoop],

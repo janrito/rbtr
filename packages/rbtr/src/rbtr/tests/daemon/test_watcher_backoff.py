@@ -58,13 +58,13 @@ def test_busy_interval_while_a_job_runs(
     monkeypatch.setattr(config, "embed", False)
     monkeypatch.setattr(config, "reranker_model", None)
     requested: Queue[float] = Queue()
-    pause = Indexer._pause
+    pause = Indexer._pause_until_poll
 
     async def record(service: Indexer, delay: float) -> None:
         requested.put(delay)
         await pause(service, 0.01)
 
-    mocker.patch.object(Indexer, "_pause", record)
+    mocker.patch.object(Indexer, "_pause_until_poll", record)
     with serving(
         Daemon(runtime_dir, empty_index, idle_poll_interval=idle, busy_poll_interval=busy)
     ):

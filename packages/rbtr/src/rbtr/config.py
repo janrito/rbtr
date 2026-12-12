@@ -280,13 +280,14 @@ Set to 0 to keep the model loaded.  Only used by the daemon.",
     )
     idle_poll_interval: float = Field(
         default=5.0,
-        description="Seconds between watcher polls while the build queue is idle.  \
-Only used by the daemon.",
+        description="Seconds between watcher polls while no work runs.  Only used by the daemon.",
     )
     busy_poll_interval: float = Field(
         default=30.0,
-        description="Seconds between watcher polls while a build is in progress.  \
-Slowed down to avoid flooding the queue with duplicates.  Only used by the daemon.",
+        description="Seconds between watcher polls while a build or an embedding run is in \
+progress, and so the longest a new commit waits to interrupt embedding.  Longer than the \
+idle interval by default, because each poll scans every registered working tree.  \
+Only used by the daemon.",
     )
     retire_delay_s: float = Field(
         default=60.0,
