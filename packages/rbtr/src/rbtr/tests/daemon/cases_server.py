@@ -27,6 +27,7 @@ from pytest_mock import MockerFixture
 from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
@@ -342,7 +343,8 @@ def case_stop_with_running_and_queued_rpc(
     def stop() -> None:
         with ThreadPoolExecutor(max_workers=1) as clients:
             active = clients.submit(
-                rpc_send, SearchRequest(repo_path=fake_repo, query="load_config")
+                rpc_send,
+                SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config"),
             )
             try:
                 assert query_started.wait(5)
@@ -350,7 +352,9 @@ def case_stop_with_running_and_queued_rpc(
                     [
                         b"queued",
                         b"",
-                        SearchRequest(repo_path=fake_repo, query="Application")
+                        SearchRequest(
+                            workspace=CurrentSnapshot(repo_path=fake_repo), query="Application"
+                        )
                         .model_dump_json()
                         .encode(),
                     ]

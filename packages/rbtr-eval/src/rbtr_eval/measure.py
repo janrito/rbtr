@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from rbtr.cli.output import progress_reporter
 from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
-from rbtr.daemon.messages import SearchRequest, SearchResponse
+from rbtr.daemon.messages import CurrentSnapshot, SearchRequest, SearchResponse
 from rbtr.domain.models import ChunkKind, EmbeddingState, QueryKind
 from rbtr.index.classify import classify_query
 from rbtr.index.index import Index
@@ -200,10 +200,9 @@ def _search(
     unset, the daemon would prefer an indexed dirty worktree.
     """
     request = SearchRequest(
-        repo_path=str(repo_path),
+        workspace=CurrentSnapshot(repo_path=str(repo_path), ref="HEAD"),
         query=query,
         limit=10,
-        ref="HEAD",
         keywords=keywords,
         variants=variants,
     )

@@ -88,9 +88,16 @@ def test_a_scope_cannot_be_asked_of_named_refs() -> None:
 @pytest.mark.parametrize(
     ("raw", "field"),
     [
-        (b'{"kind":"gc_all","mode":"head_only"}', "mode"),
-        (b'{"kind":"gc_all","mode":"watched","repo_path":"/r"}', "repo_path"),
-        (b'{"kind":"search_all","query":"q","ref":"main"}', "ref"),
+        (b'{"kind":"gc","workspace":{"kind":"every","mode":"head_only"}}', "mode"),
+        (b'{"kind":"gc","workspace":{"kind":"every","mode":"keep","refs":["main"]}}', "mode"),
+        (b'{"kind":"gc","workspace":{"kind":"every","mode":"watched","refs":["main"]}}', "refs"),
+        (
+            b'{"kind":"gc","workspace":{"kind":"every","mode":"watched","repo_path":"/r"}}',
+            "repo_path",
+        ),
+        (b'{"kind":"status","workspace":{"kind":"every","repo_path":"/r"}}', "repo_path"),
+        (b'{"kind":"unwatch_stale","workspace":{"kind":"every","repo_path":"/r"}}', "repo_path"),
+        (b'{"kind":"search","workspace":{"kind":"every","ref":"main"},"query":"q"}', "ref"),
     ],
 )
 def test_a_request_across_every_repo_carries_nothing_of_one_repo(raw: bytes, field: str) -> None:
@@ -104,8 +111,24 @@ def test_a_request_across_every_repo_carries_nothing_of_one_repo(raw: bytes, fie
 @pytest.mark.parametrize(
     "raw",
     [
-        b'{"kind":"search","repo_path":"/r","query":"q","limit":0}',
-        b'{"kind":"search_all","query":"q","limit":-1}',
+        b'{"kind":"status","workspace":{"kind":"current","repo_path":"/r","ref":"main"}}',
+        b'{"kind":"unwatch_stale","workspace":{"kind":"current","repo_path":"/r","ref":"main"}}',
+        b'{"kind":"gc","workspace":{"kind":"current","repo_path":"/r","mode":"watched","ref":"main"}}',
+    ],
+    ids=["status", "unwatch_stale", "gc"],
+)
+def test_only_a_search_reads_a_snapshot(raw: bytes) -> None:
+    """A ref chooses the snapshot a search reads; status, unwatch and gc concern the whole repo."""
+    with pytest.raises(ValidationError) as excinfo:
+        request_adapter.validate_json(raw)
+    assert "ref" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"kind":"search","workspace":{"kind":"current","repo_path":"/r"},"query":"q","limit":0}',
+        b'{"kind":"search","workspace":{"kind":"every"},"query":"q","limit":-1}',
     ],
     ids=["zero", "negative"],
 )

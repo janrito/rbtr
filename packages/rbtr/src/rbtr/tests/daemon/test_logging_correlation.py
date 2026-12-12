@@ -13,7 +13,7 @@ from pytest_mock import MockerFixture
 
 from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
-from rbtr.daemon.messages import DaemonConfigRequest, StatusRequest, WatchRequest
+from rbtr.daemon.messages import CurrentWorkspace, DaemonConfigRequest, StatusRequest, WatchRequest
 from rbtr.daemon.server import Daemon
 from rbtr.domain.models import BuildWork, EmbedWork
 from rbtr.index.index import Index
@@ -48,7 +48,7 @@ def test_binding_is_scoped_to_the_request(
 ) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
         for _ in range(config.max_concurrent_reads):
-            client.send(StatusRequest(repo_path=fake_repo))
+            client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
         for _ in range(config.max_concurrent_reads):
             client.send(DaemonConfigRequest())
 
@@ -67,7 +67,7 @@ def test_request_complete_carries_elapsed_ms(
     log_output: structlog.testing.LogCapture,
 ) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        client.send(StatusRequest(repo_path=fake_repo))
+        client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
 
     done = [e for e in log_output.entries if e["event"] == "request_complete"]
     assert len(done) == 1

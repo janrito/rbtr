@@ -23,7 +23,7 @@ from pytest_mock import MockerFixture
 
 from rbtr.config import config
 from rbtr.daemon.handlers import GcHandler
-from rbtr.daemon.messages import GcRequest, GcResponse
+from rbtr.daemon.messages import CurrentWorkspaceGc, GcRequest, GcResponse
 from rbtr.domain.models import GcMode, SnapshotRef
 from rbtr.index.activity import Activity
 from rbtr.index.build import build_index
@@ -77,7 +77,11 @@ def calculate_retry_backoff_{m * 40 + i}(attempt):
     index = Index.from_config(writable=True)
     build_index(fake_repo, str(first), index)
     build_index(fake_repo, str(head), index)
-    GcHandler(index, Activity())(GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED, compact=False))
+    GcHandler(index, Activity())(
+        GcRequest(
+            workspace=CurrentWorkspaceGc(repo_path=fake_repo, mode=GcMode.WATCHED), compact=False
+        )
+    )
     index.close()
     # Reopen so the delete is checkpointed in a separate pass, as across
     # daemon restarts.
@@ -105,7 +109,10 @@ def test_gc_compaction_respects_flag(
     before_size = ci.index.disk_size_bytes()
     before_count = ci.index.chunk_counts_for_snapshot(at=ci.ref).total
 
-    request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=scenario.compact)
+    request = GcRequest(
+        workspace=CurrentWorkspaceGc(repo_path=ci.repo_path, mode=GcMode.WATCHED),
+        compact=scenario.compact,
+    )
     GcHandler(ci.index, Activity())(request)
 
     assert ci.index.chunk_counts_for_snapshot(at=ci.ref).total == before_count
@@ -119,7 +126,9 @@ def test_gc_reports_size_change_when_compacting(churned_index: ChurnedIndex) -> 
     """A compacting gc reports the on-disk footprint before and after."""
     ci = churned_index
     response = GcHandler(ci.index, Activity())(
-        GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
+        GcRequest(
+            workspace=CurrentWorkspaceGc(repo_path=ci.repo_path, mode=GcMode.WATCHED), compact=True
+        )
     )
     assert response.size_before_bytes > 0
     assert response.size_after_bytes < response.size_before_bytes
@@ -138,7 +147,9 @@ def test_fts_index_survives_compaction(churned_index: ChurnedIndex) -> None:
     rewrite drops it.
     """
     ci = churned_index
-    request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
+    request = GcRequest(
+        workspace=CurrentWorkspaceGc(repo_path=ci.repo_path, mode=GcMode.WATCHED), compact=True
+    )
     GcHandler(ci.index, Activity())(request)
 
     hits = ci.index.fulltext_matches(ci.query, within=[ci.ref], top_k=5)
@@ -162,7 +173,9 @@ def test_gc_compaction_failure_is_non_fatal(
     before_files = sorted(projects.iterdir())
     mocker.patch("rbtr.index.store.Store._attach", side_effect=OSError("disk full"))
 
-    request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
+    request = GcRequest(
+        workspace=CurrentWorkspaceGc(repo_path=ci.repo_path, mode=GcMode.WATCHED), compact=True
+    )
     response = GcHandler(ci.index, Activity())(request)
 
     assert isinstance(response, GcResponse)  # swallowed, not raised
@@ -211,7 +224,10 @@ def test_search_survives_concurrent_compaction(churned_index: ChurnedIndex) -> N
         t.start()
     try:
         for _ in range(3):
-            request = GcRequest(repo_path=ci.repo_path, mode=GcMode.WATCHED, compact=True)
+            request = GcRequest(
+                workspace=CurrentWorkspaceGc(repo_path=ci.repo_path, mode=GcMode.WATCHED),
+                compact=True,
+            )
             GcHandler(ci.index, Activity())(request)
     finally:
         stop.set()

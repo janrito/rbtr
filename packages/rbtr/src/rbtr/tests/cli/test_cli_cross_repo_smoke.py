@@ -1,7 +1,7 @@
 """The end-to-end cross-repo test: the real CLI subprocess over two built repos.
 
 Builds two repos into a per-test on-disk store (`isolated_db`), then
-drives `rbtr` as a subprocess to check that `search --scope all` merges
+drives `rbtr` as a subprocess to check that `search --workspace every` merges
 hits from both repos, attributed.  Workspace scoping and isolation are
 tested at the handler level (`daemon/test_cross_repo.py`) and over the
 socket (`daemon/test_handlers_cross_repo.py`).
@@ -69,10 +69,10 @@ def beta_fn():
     return TwoRepos(path_a=paths[0], path_b=paths[1])
 
 
-def test_search_scope_all_merges_repos(two_repos: TwoRepos) -> None:
-    """`search --scope all` returns hits from both repos, attributed."""
+def test_search_of_every_workspace_merges_repos(two_repos: TwoRepos) -> None:
+    """`search --workspace every` returns hits from both repos, attributed."""
     r = run_cli(
-        ["--json", "search", "shared_fn", "--scope", "all", "--repo-path", two_repos.path_a]
+        ["--json", "search", "shared_fn", "--workspace", "every", "--repo-path", two_repos.path_a]
     )
     assert r.returncode == 0, r.stderr
     # The hit carries repo_path attribution rather than an id; the merge

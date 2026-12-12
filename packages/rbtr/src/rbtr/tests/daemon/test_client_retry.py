@@ -21,7 +21,7 @@ import zmq
 from pytest_mock import MockerFixture
 
 from rbtr.daemon.client import DaemonClient
-from rbtr.daemon.messages import ErrorCode, StatusRequest, StatusResponse
+from rbtr.daemon.messages import CurrentWorkspace, ErrorCode, StatusRequest, StatusResponse
 from rbtr.daemon.server import Daemon
 from rbtr.daemon.status import write_status
 from rbtr.errors import DaemonBusyError
@@ -106,7 +106,7 @@ def test_a_late_reply_is_waited_for_not_asked_for_again(
         wait_budget_s=5.0,
         liveness_interval_s=0.05,
     ) as client:
-        resp = client.send(StatusRequest(repo_path=fake_repo))
+        resp = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
 
     assert isinstance(resp, StatusResponse)
     assert calls == 1, f"the daemon served the request {calls} times"
@@ -140,7 +140,7 @@ def test_waiting_stops_when_the_budget_is_spent(
         ) as client,
         pytest.raises(DaemonBusyError),
     ):
-        client.send(StatusRequest(repo_path=fake_repo))
+        client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
 
     slow_replies = [e for e in log_output.entries if e["event"] == "daemon_slow_reply"]
     assert len(slow_replies) == 1, f"warned {len(slow_replies)} times for one request"
@@ -153,7 +153,7 @@ def test_a_daemon_that_never_answers_is_reported_busy(
         DaemonClient(silent_endpoint, wait_budget_s=0.2, liveness_interval_s=0.05) as client,
         pytest.raises(DaemonBusyError) as caught,
     ):
-        client.send(StatusRequest(repo_path=fake_repo))
+        client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
     assert ErrorCode(caught.value.error_code) is ErrorCode.DAEMON_BUSY
 
 
@@ -176,6 +176,6 @@ def test_a_dead_daemon_is_not_waited_for(
         ) as client,
         pytest.raises(DaemonBusyError),
     ):
-        client.send(StatusRequest(repo_path=fake_repo))
+        client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
 
     assert time.monotonic() - t0 < 1.0, "waited on a daemon that was not running"

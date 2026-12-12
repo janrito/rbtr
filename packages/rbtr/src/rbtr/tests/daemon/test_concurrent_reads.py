@@ -21,6 +21,8 @@ import pytest
 
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
+    CurrentWorkspace,
     ErrorResponse,
     SearchRequest,
     SearchResponse,
@@ -128,7 +130,7 @@ def _wait_for_build_start(client: DaemonClient, repo_path: Path, deadline_s: flo
     """
     deadline = time.monotonic() + deadline_s
     while time.monotonic() < deadline:
-        resp = client.send(StatusRequest(repo_path=str(repo_path)))
+        resp = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=str(repo_path))))
         if isinstance(resp, StatusResponse) and any(
             isinstance(job.work, BuildWork) for job in resp.active
         ):
@@ -163,7 +165,9 @@ def test_search_returns_promptly_during_live_build(
         for _ in range(10):
             t0 = time.monotonic()
             search_resp = client.send(
-                SearchRequest(repo_path=str(repo_path), query="helper_42", limit=5)
+                SearchRequest(
+                    workspace=CurrentSnapshot(repo_path=str(repo_path)), query="helper_42", limit=5
+                )
             )
             elapsed = time.monotonic() - t0
             # During the first build, FTS may not exist yet.
@@ -204,7 +208,7 @@ def test_status_returns_promptly_during_live_build(
 
         for _ in range(10):
             t0 = time.monotonic()
-            resp = client.send(StatusRequest(repo_path=str(repo_path)))
+            resp = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=str(repo_path))))
             elapsed = time.monotonic() - t0
             assert isinstance(resp, StatusResponse)
             assert elapsed < search_budget_s, f"status took {elapsed * 1000:.0f} ms during build"

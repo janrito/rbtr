@@ -6,11 +6,11 @@ import pytest
 from pydantic import ValidationError
 
 from rbtr.config import WeightTriple
-from rbtr.daemon.messages import SearchRequest
+from rbtr.daemon.messages import CurrentSnapshot, SearchRequest
 
 
 def test_no_override_accepted() -> None:
-    req = SearchRequest(repo_path="/r", query="q")
+    req = SearchRequest(workspace=CurrentSnapshot(repo_path="/r"), query="q")
     assert req.weights is None
 
 
@@ -25,7 +25,7 @@ def test_no_override_accepted() -> None:
 )
 def test_valid_override_accepted(a: float, b: float, g: float) -> None:
     wt = WeightTriple(alpha=a, beta=b, gamma=g)
-    req = SearchRequest(repo_path="/r", query="q", weights=wt)
+    req = SearchRequest(workspace=CurrentSnapshot(repo_path="/r"), query="q", weights=wt)
     assert req.weights is not None
     assert (req.weights.alpha, req.weights.beta, req.weights.gamma) == (a, b, g)
 

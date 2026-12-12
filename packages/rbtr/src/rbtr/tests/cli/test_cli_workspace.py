@@ -1,8 +1,7 @@
-"""The `--scope` CLI flag: case-insensitive, and `all` needs no repository.
+"""The `--workspace` CLI flag of status, gc and unwatch: any case or a
+short form, and `every` needs no repository.
 
-Humans may type `all`, `ALL`, or `All`; our `_normalise_scope`
-validator folds the case before the enum coerces.  Exercised
-through the real CLI subprocess (read-only `status`, so no
+Exercised through the real CLI subprocess (read-only `status`, so no
 write-lock on the shared test store).
 """
 
@@ -15,17 +14,17 @@ import pytest
 from ..conftest import run_cli
 
 
-@pytest.mark.parametrize("text", ["all", "ALL", "All", "workspace", "WORKSPACE"])
-def test_scope_flag_accepts_any_case(text: str, isolated_db: Path) -> None:
-    r = run_cli(["--json", "status", "--scope", text])
+@pytest.mark.parametrize("text", ["every", "EVERY", "*", "all", "current", "Current", "1", "this"])
+def test_workspace_flag_accepts_any_case_and_short_forms(text: str, isolated_db: Path) -> None:
+    r = run_cli(["--json", "status", "--workspace", text])
     assert r.returncode == 0, r.stderr
 
 
 @pytest.mark.parametrize("command", [["status"], ["search", "x"], ["gc"], ["unwatch", "--stale"]])
-def test_scope_all_runs_outside_a_git_repository(
+def test_every_workspace_runs_outside_a_git_repository(
     command: list[str], tmp_path: Path, isolated_db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every repo is covered from anywhere: the current directory is not read as a repo."""
     monkeypatch.chdir(tmp_path)
-    r = run_cli(["--json", *command, "--scope", "all"])
+    r = run_cli(["--json", *command, "--workspace", "every"])
     assert "Not a git repository" not in r.stdout + r.stderr

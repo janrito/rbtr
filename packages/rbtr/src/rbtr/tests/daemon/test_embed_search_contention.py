@@ -30,6 +30,8 @@ from rbtr.config import config
 from rbtr.daemon.client import DaemonClient
 from rbtr.daemon.messages import (
     AutoRebuildNotification,
+    CurrentSnapshot,
+    CurrentWorkspaceGc,
     DaemonConfigRequest,
     EmbedEndedNotification,
     GcRequest,
@@ -154,7 +156,11 @@ def write_lock_held(
 
         def ask() -> Response:
             with DaemonClient(daemon.runtime_dir) as client:
-                return client.send(GcRequest(repo_path=fake_repo, mode=GcMode.WATCHED))
+                return client.send(
+                    GcRequest(
+                        workspace=CurrentWorkspaceGc(repo_path=fake_repo, mode=GcMode.WATCHED)
+                    )
+                )
 
         collecting = clients.submit(ask)
         try:
@@ -247,7 +253,10 @@ def test_search_works_during_embed(
     def ask() -> SearchResponse:
         with DaemonClient(gpu_daemon.runtime_dir) as client:
             return client.send_or_raise_as(
-                SearchResponse, SearchRequest(repo_path=fake_repo, query="func_0", limit=5)
+                SearchResponse,
+                SearchRequest(
+                    workspace=CurrentSnapshot(repo_path=fake_repo), query="func_0", limit=5
+                ),
             )
 
     async def submitted() -> tuple[threading.Event, ...]:

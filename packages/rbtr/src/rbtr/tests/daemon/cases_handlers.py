@@ -14,13 +14,15 @@ import pygit2
 from pytest_cases import case
 
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
+    CurrentWorkspace,
     ErrorCode,
+    EveryWorkspace,
     FindRefsRequest,
     IndexState,
     ListSymbolsRequest,
     ReadSymbolRequest,
     SearchRequest,
-    StatusAllRequest,
     StatusRequest,
 )
 from rbtr.domain.models import SnapshotRef
@@ -109,31 +111,39 @@ def case_unbuilt_working_tree_not_yet_built(fake_repo: str) -> UnbuiltRefScenari
 class StatusRootScenario:
     """A status request, and the root its reply should name."""
 
-    request: StatusRequest | StatusAllRequest
+    request: StatusRequest
     expected: str | None
 
 
 @case(id="from_the_root")
 def case_status_from_the_root(fake_repo: str) -> StatusRootScenario:
-    return StatusRootScenario(request=StatusRequest(repo_path=fake_repo), expected=fake_repo)
+    return StatusRootScenario(
+        request=StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)), expected=fake_repo
+    )
 
 
 @case(id="from_a_subdirectory")
 def case_status_from_a_subdirectory(fake_repo: str, fake_repo_subdir: str) -> StatusRootScenario:
     """A caller in a subdirectory learns the root its paths are relative to."""
-    return StatusRootScenario(request=StatusRequest(repo_path=fake_repo_subdir), expected=fake_repo)
+    return StatusRootScenario(
+        request=StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo_subdir)),
+        expected=fake_repo,
+    )
 
 
 @case(id="unregistered")
 def case_status_unregistered(second_repo: str) -> StatusRootScenario:
     """A repository with nothing indexed still has a root."""
-    return StatusRootScenario(request=StatusRequest(repo_path=second_repo), expected=second_repo)
+    return StatusRootScenario(
+        request=StatusRequest(workspace=CurrentWorkspace(repo_path=second_repo)),
+        expected=second_repo,
+    )
 
 
 @case(id="every_repo")
 def case_status_every_repo() -> StatusRootScenario:
     """Every repository's status names no single root."""
-    return StatusRootScenario(request=StatusAllRequest(), expected=None)
+    return StatusRootScenario(request=StatusRequest(workspace=EveryWorkspace()), expected=None)
 
 
 @dataclass(frozen=True)
@@ -141,7 +151,7 @@ class IndexStateScenario:
     """A status request against an index, and the state its reply should report."""
 
     index: Index
-    request: StatusRequest | StatusAllRequest
+    request: StatusRequest
     expected: IndexState
 
 
@@ -152,19 +162,27 @@ class IndexStateScenario:
 
 @case(id="nothing_registered")
 def case_state_nothing_registered(empty_index: Index, fake_repo: str) -> IndexStateScenario:
-    return IndexStateScenario(empty_index, StatusRequest(repo_path=fake_repo), IndexState.NO_INDEX)
+    return IndexStateScenario(
+        empty_index,
+        StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)),
+        IndexState.NO_INDEX,
+    )
 
 
 @case(id="nothing_registered_every_repo")
 def case_state_nothing_registered_every_repo(empty_index: Index) -> IndexStateScenario:
-    return IndexStateScenario(empty_index, StatusAllRequest(), IndexState.NO_INDEX)
+    return IndexStateScenario(
+        empty_index, StatusRequest(workspace=EveryWorkspace()), IndexState.NO_INDEX
+    )
 
 
 @case(id="registered_never_built")
 def case_state_registered_never_built(seeded_index: Index, second_repo: str) -> IndexStateScenario:
     seeded_index.register(second_repo)
     return IndexStateScenario(
-        seeded_index, StatusRequest(repo_path=second_repo), IndexState.REPO_NOT_INDEXED
+        seeded_index,
+        StatusRequest(workspace=CurrentWorkspace(repo_path=second_repo)),
+        IndexState.REPO_NOT_INDEXED,
     )
 
 
@@ -173,7 +191,9 @@ def case_state_registered_never_built_every_repo(
     empty_index: Index, fake_repo: str
 ) -> IndexStateScenario:
     empty_index.register(fake_repo)
-    return IndexStateScenario(empty_index, StatusAllRequest(), IndexState.REPO_NOT_INDEXED)
+    return IndexStateScenario(
+        empty_index, StatusRequest(workspace=EveryWorkspace()), IndexState.REPO_NOT_INDEXED
+    )
 
 
 @case(id="head_past_the_index")
@@ -184,13 +204,17 @@ def case_state_head_past_the_index(seeded_index: Index, fake_repo: str) -> Index
     head = repo.head.peel(pygit2.Commit)
     repo.create_commit("refs/heads/main", sig, sig, "next", head.tree.id, [head.id])
     return IndexStateScenario(
-        seeded_index, StatusRequest(repo_path=fake_repo), IndexState.REF_NOT_INDEXED
+        seeded_index,
+        StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)),
+        IndexState.REF_NOT_INDEXED,
     )
 
 
 @case(id="head_indexed_every_repo")
 def case_state_head_indexed_every_repo(seeded_index: Index) -> IndexStateScenario:
-    return IndexStateScenario(seeded_index, StatusAllRequest(), IndexState.INDEXED)
+    return IndexStateScenario(
+        seeded_index, StatusRequest(workspace=EveryWorkspace()), IndexState.INDEXED
+    )
 
 
 # Each read a client can make at a ref: one the daemon has not indexed is
@@ -199,7 +223,9 @@ def case_state_head_indexed_every_repo(seeded_index: Index) -> IndexStateScenari
 
 @case(id="search")
 def case_unindexed_read_search(fake_repo: str, unindexed_ref: str) -> SearchRequest:
-    return SearchRequest(repo_path=fake_repo, query="load_config", ref=unindexed_ref)
+    return SearchRequest(
+        workspace=CurrentSnapshot(repo_path=fake_repo, ref=unindexed_ref), query="load_config"
+    )
 
 
 @case(id="read_symbol")

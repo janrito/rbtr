@@ -35,7 +35,8 @@ function lookups(rpc: string, repo: string): IndexLookups {
   return {
     readSymbol: (symbol) => send({ kind: "read_symbol", repo_path: repo, symbol }, daemon),
     findRefs: (symbol) => send({ kind: "find_refs", repo_path: repo, symbol }, daemon),
-    search: (query) => send({ kind: "search", repo_path: repo, query, limit: 3 }, daemon),
+    search: (query) =>
+      send({ kind: "search", workspace: { kind: "current", repo_path: repo }, query, limit: 3 }, daemon),
     listSymbols: (file_path) => send({ kind: "list_symbols", repo_path: repo, file_path }, daemon),
   };
 }

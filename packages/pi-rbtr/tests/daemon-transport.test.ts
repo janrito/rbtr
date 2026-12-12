@@ -37,7 +37,7 @@ test("a late reply is waited for, and the daemon is asked once", async ({
   const before = statusRequestsServed(rbtr.logDir, repo);
   frozenDaemon.freeze();
   const reply = send(
-    { kind: "status", repo_path: repo },
+    { kind: "status", workspace: { kind: "current", repo_path: repo } },
     { rpcEndpoint: runningDaemon.rpc ?? "", waitBudgetMs: 10_000 },
   );
   await new Promise((resolve) => setTimeout(resolve, 500));
@@ -48,7 +48,7 @@ test("a late reply is waited for, and the daemon is asked once", async ({
 
 test("simultaneous requests receive their own response from the real daemon", async ({ repo, runningDaemon }) => {
   const requests: HandledRequest[] = [
-    { kind: "status", repo_path: repo },
+    { kind: "status", workspace: { kind: "current", repo_path: repo } },
     { kind: "read_symbol", repo_path: repo, symbol: inject("corpus").subject.name },
     { kind: "daemon_config" },
   ];
@@ -63,7 +63,10 @@ test("waiting stops when the budget is spent", async ({ repo, runningDaemon, fro
   frozenDaemon.freeze();
   const started = Date.now();
   await expect(
-    send({ kind: "status", repo_path: repo }, { rpcEndpoint: runningDaemon.rpc ?? "", waitBudgetMs: 300 }),
+    send(
+      { kind: "status", workspace: { kind: "current", repo_path: repo } },
+      { rpcEndpoint: runningDaemon.rpc ?? "", waitBudgetMs: 300 },
+    ),
   ).rejects.toMatchObject({ code: "EAGAIN" });
   expect(Date.now() - started).toBeLessThan(2_000);
 });
@@ -73,7 +76,7 @@ test("an abort ends the wait at once", async ({ repo, runningDaemon, frozenDaemo
   const controller = new AbortController();
   const started = Date.now();
   const reply = send(
-    { kind: "status", repo_path: repo },
+    { kind: "status", workspace: { kind: "current", repo_path: repo } },
     { rpcEndpoint: runningDaemon.rpc ?? "", signal: controller.signal },
   );
   setTimeout(() => controller.abort(), 100);
@@ -131,7 +134,7 @@ test.for([
   { what: "a status reply without its state", reply: { kind: "status" } },
 ])("a status request refuses $what", async ({ reply }) => {
   await using daemon = await startFakeDaemon({ reply: reply as Response });
-  await expect(send({ kind: "status", repo_path: "/repo" }, { rpcEndpoint: daemon.endpoint })).rejects.toThrow(
-    "not a status reply",
-  );
+  await expect(
+    send({ kind: "status", workspace: { kind: "current", repo_path: "/repo" } }, { rpcEndpoint: daemon.endpoint }),
+  ).rejects.toThrow("not a status reply");
 });

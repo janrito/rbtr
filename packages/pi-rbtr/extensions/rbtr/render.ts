@@ -185,7 +185,7 @@ export function renderSearchCall(args: Record<string, unknown>, theme: Theme): T
   if (keywords.length > 0) extras.push(`+${keywords.length} kw`);
   const variants = decodeStringList(args.variants);
   if (variants.length > 0) extras.push(`+${variants.length} var`);
-  if (typeof args.scope === "string" && args.scope !== "workspace") extras.push(`scope: ${args.scope}`);
+  if (typeof args.workspace === "string" && args.workspace !== "current") extras.push(`workspace: ${args.workspace}`);
   if (extras.length > 0) text += theme.fg("dim", ` (${extras.join(", ")})`);
   return new Text(text, 0, 0);
 }

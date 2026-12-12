@@ -125,7 +125,7 @@ def test_unwatch_stale_everywhere_covers_every_live_repo(
 ) -> None:
     """One invocation covers both live repos, says so as JSON on stdout,
     and leaves the repo whose checkout is gone to `rbtr forget`."""
-    r = run_cli(["--json", "unwatch", "--stale", "--scope", "all", "--no-daemon"])
+    r = run_cli(["--json", "unwatch", "--stale", "--workspace", "every", "--no-daemon"])
     assert r.returncode == 0, r.stderr
 
     payload = json.loads(r.stdout)
@@ -150,7 +150,9 @@ def test_unwatch_stale_everywhere_covers_every_live_repo(
 def test_unwatch_dry_run_removes_nothing(
     repo_with_stale_watch: str, second_repo_with_stale_watch: str
 ) -> None:
-    r = run_cli(["--json", "unwatch", "--stale", "--scope", "all", "--no-daemon", "--dry-run"])
+    r = run_cli(
+        ["--json", "unwatch", "--stale", "--workspace", "every", "--no-daemon", "--dry-run"]
+    )
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["dry_run"] is True
 
@@ -206,7 +208,7 @@ def test_forget_stale_forgets_vanished_repos(tmp_path: Path, isolated_db: Path) 
     [
         ["unwatch", "main", "--stale"],
         ["unwatch"],
-        ["unwatch", "main", "--scope", "all"],
+        ["unwatch", "main", "--workspace", "every"],
         ["forget", "--stale"],
     ],
     ids=["named-and-stale", "neither", "named-everywhere", "stale-and-named-repo"],

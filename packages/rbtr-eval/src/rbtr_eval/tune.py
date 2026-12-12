@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from rbtr.cli.output import ProgressCallback, progress_reporter
 from rbtr.config import WeightTriple, config as rbtr_config
 from rbtr.daemon.client import DaemonClient
-from rbtr.daemon.messages import SearchRequest, SearchResponse
+from rbtr.daemon.messages import CurrentSnapshot, SearchRequest, SearchResponse
 from rbtr.domain.models import QueryKind
 from rbtr.index.classify import classify_query
 from rbtr_eval.agg import Dimension, rank_by_score, search_metric_aggs
@@ -195,7 +195,7 @@ def _collect_scored_candidates(
         resp = client.send_or_raise_as(
             SearchResponse,
             SearchRequest(
-                repo_path=str(repo_path),
+                workspace=CurrentSnapshot(repo_path=str(repo_path)),
                 query=query["text"],
                 limit=rbtr_config.reranker_settings[classify_query(query["text"])].pool,
                 explain=True,

@@ -2,6 +2,7 @@
 
 from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
+    CurrentWorkspace,
     FindRefsRequest,
     ListSymbolsRequest,
     ReadSymbolRequest,
@@ -10,7 +11,7 @@ from rbtr.daemon.messages import (
 
 
 def case_status(fake_repo: str) -> StatusRequest:
-    return StatusRequest(repo_path=fake_repo)
+    return StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))
 
 
 def case_read_symbol(fake_repo: str) -> ReadSymbolRequest:

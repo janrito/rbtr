@@ -11,19 +11,15 @@ export type Request =
   | ShutdownRequest
   | WatchRequest
   | SearchRequest
-  | SearchAllRequest
   | ReadSymbolRequest
   | ListSymbolsRequest
   | FindRefsRequest
   | ChangedSymbolsRequest
   | StatusRequest
-  | StatusAllRequest
   | DaemonConfigRequest
   | GcRequest
-  | GcAllRequest
   | UnwatchRequest
   | UnwatchStaleRequest
-  | UnwatchStaleAllRequest
   | ForgetRequest
   | ForgetStaleRequest
   | OpinionRecordRequest
@@ -32,6 +28,7 @@ export type Request =
 export type Ref = string;
 export type RefList = Ref[];
 export type OptStrList = string[] | null;
+export type SearchWorkspace = CurrentSnapshot | EveryWorkspace;
 export type RepoRelativePaths = string[] | null;
 export type RepoRelativePath = string;
 export type KindFilter = IncludeKinds | ExcludeKinds;
@@ -53,6 +50,8 @@ export type ChunkKind =
   | "raw_chunk"
   | "fragment"
   | "statement";
+export type Workspace = CurrentWorkspace | EveryWorkspace;
+export type GcWorkspace = CurrentWorkspaceGc | EveryWorkspaceGc;
 /**
  * What a `rbtr gc` invocation is allowed to delete.
  */
@@ -179,7 +178,7 @@ export interface WatchRequest {
   refs?: RefList;
 }
 /**
- * Search the repo at `repo_path`, at `ref` or its latest indexed snapshot.
+ * Search `workspace`'s code.
  */
 export interface SearchRequest {
   query: string;
@@ -202,8 +201,7 @@ export interface SearchRequest {
    */
   query_kind?: string | null;
   kind: "search";
-  repo_path: string;
-  ref?: string | null;
+  workspace: SearchWorkspace;
 }
 /**
  * Fusion channel weights (must sum to 1.0).
@@ -225,29 +223,18 @@ export interface WeightTriple {
   gamma: number;
 }
 /**
- * Search every indexed repo, each at its latest indexed snapshot.
+ * The repo at `repo_path`, at `ref` or its latest indexed snapshot.
  */
-export interface SearchAllRequest {
-  query: string;
-  /**
-   * How many results come back. The candidates a search gathers do not depend on it; the reranker scores at least this many.
-   */
-  limit?: number;
-  weights?: WeightTriple | null;
-  reranker_pool?: number | null;
-  reranker_blend_weight?: number | null;
-  keywords?: OptStrList;
-  variants?: OptStrList;
-  explain?: boolean;
-  /**
-   * Lines of each hit's body to preview; a longer body is clipped and says so. None uses `search_preview_lines` from the config.
-   */
-  preview_lines?: number | null;
-  /**
-   * Force expansion pipeline. One of concept|identifier|code. None means heuristic.
-   */
-  query_kind?: string | null;
-  kind: "search_all";
+export interface CurrentSnapshot {
+  kind: "current";
+  repo_path: string;
+  ref?: string | null;
+}
+/**
+ * Every indexed repo, each at its latest indexed snapshot.
+ */
+export interface EveryWorkspace {
+  kind: "every";
 }
 export interface ReadSymbolRequest {
   kind: "read_symbol";
@@ -296,17 +283,18 @@ export interface ChangedSymbolsRequest {
   file_paths?: RepoRelativePaths;
 }
 /**
- * Report the index for the repo at `repo_path`.
+ * Report the index for `workspace`.
  */
 export interface StatusRequest {
   kind: "status";
-  repo_path: string;
+  workspace: Workspace;
 }
 /**
- * Report the index for every indexed repo.
+ * The repo at `repo_path`.
  */
-export interface StatusAllRequest {
-  kind: "status_all";
+export interface CurrentWorkspace {
+  kind: "current";
+  repo_path: string;
 }
 /**
  * Ask the daemon for its live config and loaded plugins.
@@ -318,29 +306,32 @@ export interface DaemonConfigRequest {
   kind: "daemon_config";
 }
 /**
- * Reclaim index storage in the repo at `repo_path`.
- *
- * `mode` is the set kept; `refs` carries it for `GcMode.KEEP`.
+ * Reclaim index storage in `workspace`, keeping what it says.
  */
 export interface GcRequest {
   kind: "gc";
-  repo_path: string;
-  mode: GcMode;
-  refs?: string[];
+  workspace: GcWorkspace;
   dry_run?: boolean;
   compact?: boolean;
 }
 /**
- * Reclaim index storage across every indexed repo.
+ * A gc of the repo at `repo_path`, keeping `mode`'s set; `refs` names it for `GcMode.KEEP`.
+ */
+export interface CurrentWorkspaceGc {
+  kind: "current";
+  repo_path: string;
+  mode: GcMode;
+  refs?: string[];
+}
+/**
+ * A gc of every indexed repo, keeping `mode`'s set.
  *
  * Only the retentions each repo states in its own terms apply: its
  * HEAD and watch set.
  */
-export interface GcAllRequest {
-  kind: "gc_all";
+export interface EveryWorkspaceGc {
+  kind: "every";
   mode: EveryRepoGcMode;
-  dry_run?: boolean;
-  compact?: boolean;
 }
 /**
  * Stop watching the named refs in the repo at `repo_path`.
@@ -356,23 +347,14 @@ export interface UnwatchRequest {
   dry_run?: boolean;
 }
 /**
- * Stop watching the refs git can no longer resolve in the repo at `repo_path`.
+ * Stop watching the refs git can no longer resolve in `workspace`.
  *
  * Which refs those are is found here, never named by the caller.
  * `dry_run` reports without writing.
  */
 export interface UnwatchStaleRequest {
   kind: "unwatch_stale";
-  repo_path: string;
-  dry_run?: boolean;
-}
-/**
- * Stop watching the refs git can no longer resolve, in every indexed repo.
- *
- * `dry_run` reports without writing.
- */
-export interface UnwatchStaleAllRequest {
-  kind: "unwatch_stale_all";
+  workspace: Workspace;
   dry_run?: boolean;
 }
 /**
@@ -496,9 +478,9 @@ export interface WatchedRef {
 /**
  * Search hits, with the snapshot searched.
  *
- * `resolved` is `None` under `scope: all`, which searches every
- * indexed repo at its latest indexed commit; each hit then names
- * its repo.
+ * `resolved` is `None` unless the search looked through the current
+ * workspace: a search of every workspace reads each indexed repo at its
+ * latest indexed commit, and each hit names its repo.
  */
 export interface SearchResponse {
   kind: "search";
@@ -709,8 +691,8 @@ export interface ChangedSymbol {
   change: ChangeKind;
 }
 /**
- * Index status for one repository (`StatusRequest`), or every one
- * (`StatusAllRequest`).
+ * Index status for the workspace a `StatusRequest` names: one
+ * repository, or every one.
  *
  * `repo_path` is the repository's root, normalised, for one
  * repository, whether or not anything of it is indexed; a caller in a

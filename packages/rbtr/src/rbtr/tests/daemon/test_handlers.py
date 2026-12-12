@@ -24,21 +24,23 @@ from rbtr.daemon.dto import ResolvedRef
 from rbtr.daemon.handlers import (
     DaemonConfigHandler,
     FindRefsHandler,
-    GcAllHandler,
+    GcHandler,
     ReadSymbolHandler,
-    StatusAllHandler,
     StatusHandler,
     UnwatchHandler,
     WatchHandler,
 )
 from rbtr.daemon.messages import (
+    CurrentSnapshot,
+    CurrentWorkspace,
     DaemonConfigRequest,
     ErrorCode,
     ErrorResponse,
+    EveryWorkspaceGc,
     ExcludeKinds,
     FindRefsRequest,
     FindRefsResponse,
-    GcAllRequest,
+    GcRequest,
     IncludeKinds,
     IndexState,
     ListSymbolsRequest,
@@ -47,7 +49,6 @@ from rbtr.daemon.messages import (
     ReadSymbolResponse,
     SearchRequest,
     SearchResponse,
-    StatusAllRequest,
     StatusRequest,
     StatusResponse,
     UnwatchRequest,
@@ -108,14 +109,16 @@ def test_gc_all_accepts_a_retention_every_repo_can_answer(
 ) -> None:
     """Both retentions are expressed in each repo's own terms — its HEAD,
     its watch set — so either can be applied to every repo at once."""
-    resp = GcAllHandler(index, Activity())(GcAllRequest(mode=mode))
+    resp = GcHandler(index, Activity())(GcRequest(workspace=EveryWorkspaceGc(mode=mode)))
 
     assert resp.repos_collected == 0  # nothing registered, but not refused
 
 
 def test_search_returns_results(running_daemon: Daemon, fake_repo: str) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchRequest(repo_path=fake_repo, query="load_config"))
+        resp = client.send(
+            SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="load_config")
+        )
     assert isinstance(resp, SearchResponse)
     assert len(resp.results) > 0
     names = {r.name for r in resp.results}
@@ -126,7 +129,13 @@ def test_search_caps_previews_at_the_requested_lines(
     running_daemon: Daemon, fake_repo: str
 ) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchRequest(repo_path=fake_repo, query="load_config", preview_lines=1))
+        resp = client.send(
+            SearchRequest(
+                workspace=CurrentSnapshot(repo_path=fake_repo),
+                query="load_config",
+                preview_lines=1,
+            )
+        )
     assert isinstance(resp, SearchResponse)
     hit = next(r for r in resp.results if r.name == "load_config")
     assert hit.preview.text == "def load_config(path):"
@@ -136,7 +145,9 @@ def test_search_caps_previews_at_the_requested_lines(
 
 def test_search_respects_limit(running_daemon: Daemon, fake_repo: str) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(SearchRequest(repo_path=fake_repo, query="config", limit=1))
+        resp = client.send(
+            SearchRequest(workspace=CurrentSnapshot(repo_path=fake_repo), query="config", limit=1)
+        )
     assert isinstance(resp, SearchResponse)
     assert len(resp.results) <= 1
 
@@ -157,7 +168,7 @@ def test_search_accepts_expansion_inputs(
     with DaemonClient(running_daemon.runtime_dir) as client:
         resp = client.send(
             SearchRequest(
-                repo_path=fake_repo,
+                workspace=CurrentSnapshot(repo_path=fake_repo),
                 query="load_config",
                 keywords=keywords,
                 variants=variants,
@@ -175,7 +186,11 @@ def test_search_query_kind_only_under_explain(
 ) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
         resp = client.send(
-            SearchRequest(repo_path=fake_repo, query="load_config", explain=explain),
+            SearchRequest(
+                workspace=CurrentSnapshot(repo_path=fake_repo),
+                query="load_config",
+                explain=explain,
+            ),
         )
     assert isinstance(resp, SearchResponse)
     assert (resp.query_kind is not None) == explain
@@ -189,7 +204,10 @@ def test_search_query_kind_override_without_expansion(
     with DaemonClient(running_daemon.runtime_dir) as client:
         resp = client.send(
             SearchRequest(
-                repo_path=fake_repo, query="load_config", query_kind="code", explain=True
+                workspace=CurrentSnapshot(repo_path=fake_repo),
+                query="load_config",
+                query_kind="code",
+                explain=True,
             ),
         )
     assert isinstance(resp, SearchResponse)
@@ -483,7 +501,7 @@ def test_status_with_index(
     daemon_commit: str,
 ) -> None:
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(StatusRequest(repo_path=fake_repo))
+        resp = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo)))
     assert isinstance(resp, StatusResponse)
     assert resp.db_size_bytes is not None  # populated (0 for the in-memory test store)
     assert resp.state is IndexState.INDEXED
@@ -507,11 +525,7 @@ def test_status_names_the_repository_it_reports_on(
 @parametrize_with_cases("scenario", prefix="case_state_")
 def test_status_reports_what_the_index_holds(scenario: IndexStateScenario) -> None:
     """The index missing, the repo missing from it, and the read ref missing from the repo are told apart."""
-    match scenario.request:
-        case StatusAllRequest():
-            resp = StatusAllHandler(scenario.index, Activity())(scenario.request)
-        case StatusRequest():
-            resp = StatusHandler(scenario.index, Activity())(scenario.request)
+    resp = StatusHandler(scenario.index, Activity())(scenario.request)
     assert resp.state is scenario.expected
 
 
@@ -522,7 +536,7 @@ def test_status_unknown_repo(running_daemon: Daemon, second_repo: str) -> None:
     `fake_repo` is the one `running_daemon` serves.
     """
     with DaemonClient(running_daemon.runtime_dir) as client:
-        resp = client.send(StatusRequest(repo_path=second_repo))
+        resp = client.send(StatusRequest(workspace=CurrentWorkspace(repo_path=second_repo)))
     assert isinstance(resp, StatusResponse)
     assert resp.state is IndexState.REPO_NOT_INDEXED
     assert resp.indexed_refs == []
@@ -559,7 +573,9 @@ def test_status_reports_watch_set_states(seeded_index: Index, fake_repo: str) ->
     pending_sha = "0" * 40  # a bare SHA: resolves to itself, never indexed
     with seeded_index.session(repo) as ws:
         ws.add_watched_refs(["main", pending_sha, "nonexistent-branch"])
-    resp = StatusHandler(seeded_index, Activity())(StatusRequest(repo_path=fake_repo))
+    resp = StatusHandler(seeded_index, Activity())(
+        StatusRequest(workspace=CurrentWorkspace(repo_path=fake_repo))
+    )
     watched = {w.ref: w for w in resp.watched}
     assert watched["main"].indexed is True  # resolves to the indexed HEAD
     assert watched[pending_sha].indexed is False

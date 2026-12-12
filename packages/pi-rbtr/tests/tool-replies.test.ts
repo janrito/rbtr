@@ -40,9 +40,21 @@ type Reply = { kind: string } & Record<string, unknown>;
  * the session's repository, which shows what `shows` holds; or a reply the
  * extension writes itself.
  */
-type Expected = { ask: DistributiveOmit<HandledRequest, "repo_path">; shows: Reply } | { reply: Reply };
+type Expected = { ask: Asked; shows: Reply } | { reply: Reply };
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** A request about the session's repository, without it: a search of its code names a ref only. */
+type Asked =
+  | DistributiveOmit<Exclude<HandledRequest, { kind: "search" }>, "repo_path">
+  | (Omit<Extract<HandledRequest, { kind: "search" }>, "workspace"> & { ref?: string });
+
+/** *asked*, about the repository at *cwd*: a search reads its current workspace, other requests name it. */
+function askedIn(asked: Asked, cwd: string): HandledRequest {
+  if (asked.kind !== "search") return { ...asked, repo_path: cwd } as HandledRequest;
+  const { ref, ...search } = asked;
+  return { ...search, workspace: { kind: "current", repo_path: cwd, ...(ref !== undefined ? { ref } : {}) } };
+}
 
 const { subject } = inject("corpus");
 
@@ -82,7 +94,7 @@ async function checkReplies(pi: PiSession, ask: Ask, cwd: string, steps: [Call, 
             typeof field === "number" && !Number.isInteger(field) ? Number(field.toPrecision(12)) : field,
           ),
         );
-      expect(rounded(reply), label).toEqual(rounded(await ask({ ...expected.ask, repo_path: cwd } as HandledRequest)));
+      expect(rounded(reply), label).toEqual(rounded(await ask(askedIn(expected.ask, cwd))));
       expect(reply, label).toMatchObject(expected.shows);
     } else {
       expect(reply, label).toMatchObject(expected.reply);
@@ -238,6 +250,8 @@ test.for<[string, [Call, Expected][]]>([
           },
         },
       ],
+      // Only a status of every repository names none.
+      [{ name: "rbtr_status", args: { workspace: "every" } }, { reply: { kind: "status", repo_path: null } }],
       [{ name: "rbtr_gc", args: { dry_run: true } }, { reply: { kind: "gc", dry_run: true } }],
     ],
   ],

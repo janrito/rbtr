@@ -29,7 +29,15 @@ from typing import Annotated, Self, get_type_hints
 
 import duckdb
 import structlog
-from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    model_validator,
+)
 from pydantic_settings import (
     CliApp,
     CliPositionalArg,
@@ -63,37 +71,38 @@ from rbtr.daemon.handlers import (
     FindRefsHandler,
     ForgetHandler,
     ForgetStaleHandler,
-    GcAllHandler,
     GcHandler,
     ListSymbolsHandler,
     OpinionListHandler,
     OpinionRecordHandler,
     OpinionRetractHandler,
     ReadSymbolHandler,
-    SearchAllHandler,
     SearchHandler,
-    StatusAllHandler,
     StatusHandler,
     UnwatchHandler,
-    UnwatchStaleAllHandler,
     UnwatchStaleHandler,
 )
 from rbtr.daemon.messages import (
     ChangedSymbolsRequest,
     ChangedSymbolsResponse,
+    CurrentSnapshot,
+    CurrentWorkspace,
+    CurrentWorkspaceGc,
     DaemonConfigRequest,
     DaemonConfigResponse,
     ErrorCode,
     ErrorResponse,
+    EveryWorkspace,
+    EveryWorkspaceGc,
     ExcludeKinds,
     FindRefsRequest,
     FindRefsResponse,
     ForgetRequest,
     ForgetResponse,
     ForgetStaleRequest,
-    GcAllRequest,
     GcRequest,
     GcResponse,
+    GcWorkspace,
     IncludeKinds,
     IndexState,
     KindFilter,
@@ -109,25 +118,24 @@ from rbtr.daemon.messages import (
     ReadSymbolRequest,
     ReadSymbolResponse,
     Response,
-    SearchAllRequest,
     SearchRequest,
     SearchResponse,
-    StatusAllRequest,
+    SearchWorkspace,
     StatusRequest,
     StatusResponse,
     UnwatchRequest,
     UnwatchResponse,
-    UnwatchStaleAllRequest,
     UnwatchStaleRequest,
     WatchRequest,
     WatchResponse,
     WatchSetResponse,
+    Workspace,
     protocol_json_schema,
 )
 from rbtr.daemon.rpc import request_type
 from rbtr.daemon.server import Daemon
 from rbtr.daemon.status import DaemonStatusReport, uptime_seconds as _uptime_seconds
-from rbtr.domain.models import ChunkKind, GcMode, Scope
+from rbtr.domain.models import ChunkKind, GcMode
 from rbtr.domain.opinion import OpinionState, Origin
 from rbtr.errors import ExitCode, IndexLockedError, IndexNotBuiltError, RbtrError, RepoNotFoundError
 from rbtr.git import HEAD_REF, normalise_repo_path, resolve_ref
@@ -144,17 +152,9 @@ from rbtr.logging import configure_logging
 log = structlog.get_logger(__name__)
 
 
-def _normalise_choice(value: str | Scope | GcMode) -> str | Scope | GcMode:
+def _normalise_choice(value: str) -> str:
     """Accept a choice as typed: any case, dashes or underscores."""
-    return value.lower().replace("-", "_") if isinstance(value, str) else value
-
-
-# Case-insensitive choices: a human may type `all`, `ALL`, or `All`,
-# and `watched-only` for `watched_only`.  Normalisation happens here
-# at the CLI boundary; the wire protocol stays strict.  Plain
-# assignments, not `type` aliases: pydantic-settings' help names a
-# `type` alias (`--scope ScopeField`) instead of listing its choices.
-ScopeField = Annotated[Scope, BeforeValidator(_normalise_choice)]
+    return value.lower().replace("-", "_")
 
 
 class KeptSet(StrEnum):
@@ -169,7 +169,65 @@ class KeptSet(StrEnum):
     HEAD_ONLY = "head_only"
 
 
+# The CLI's `...Field` choices accept what a human types, such as
+# `watched-only` or `ALL`, at the CLI boundary; the wire protocol stays
+# strict.  Plain assignments, not
+# `type` aliases: pydantic-settings' help names a `type` alias
+# (`--keep KeepField`) instead of listing its choices.
 KeepField = Annotated[KeptSet, BeforeValidator(_normalise_choice)]
+
+
+class ChosenWorkspace(StrEnum):
+    """Which repos `--workspace` names: this one, or every indexed one."""
+
+    CURRENT = "current"
+    EVERY = "every"
+
+
+def _workspace_spelling(value: str) -> str:
+    """The workspace *value* names: in any case, `1` or `this` for `current`, `*` or `all` for `every`."""
+    match value.lower():
+        case "1" | "this":
+            return "current"
+        case "*" | "all":
+            return "every"
+        case lowered:
+            return lowered
+
+
+ChosenWorkspaceField = Annotated[ChosenWorkspace, BeforeValidator(_workspace_spelling)]
+
+
+# A repository path, normalised to its repository's root when validated.
+RepoPath = Annotated[str, AfterValidator(normalise_repo_path)]
+
+
+def _normalise_in_current_workspace(path: str, info: ValidationInfo[None]) -> str:
+    """*path*'s repository root when the model's `workspace` is the current repo; every repo reads none."""
+    if info.data.get("workspace") == ChosenWorkspace.CURRENT:
+        return normalise_repo_path(path)
+    return path
+
+
+def _normalise_unless_stale(path: str, info: ValidationInfo[None]) -> str:
+    """*path*'s repository root unless the model is `stale`: the repos that are gone are found, not named."""
+    return path if info.data.get("stale") else normalise_repo_path(path)
+
+
+# A repository path the model's `workspace` reads only when it is the
+# current repo; `workspace` is declared before it, so validated first.
+WorkspaceRepoPath = Annotated[str, AfterValidator(_normalise_in_current_workspace)]
+# A repository path a `stale` model never reads; `stale` is declared first.
+NamedRepoPath = Annotated[str, AfterValidator(_normalise_unless_stale)]
+
+
+def _workspace(choice: ChosenWorkspace, repo_path: str) -> Workspace:
+    """The workspace *choice* names, its current repo the one at *repo_path*."""
+    match choice:
+        case ChosenWorkspace.CURRENT:
+            return CurrentWorkspace(repo_path=repo_path)
+        case ChosenWorkspace.EVERY:
+            return EveryWorkspace()
 
 
 class DaemonServe(BaseModel):
@@ -299,7 +357,7 @@ class Watch(BaseModel):
     """
 
     refs: CliPositionalArg[list[str]] = Field([HEAD_REF], description="Refs to watch and index")
-    repo_path: str = Field(".", description="Repository path")
+    repo_path: RepoPath = Field(".", description="Repository path", validate_default=True)
     daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
     allow_missing_plugins: bool = Field(
         False,
@@ -307,20 +365,18 @@ class Watch(BaseModel):
     )
 
     def cli_cmd(self) -> None:
-        resolved_repo = normalise_repo_path(self.repo_path)
-
         # Validate every ref (raises on a bad ref); the daemon stores
         # symbolic names so moving refs track their tip.
         for r in self.refs:
-            resolve_ref(resolved_repo, r, max_untracked_files=config.max_untracked_files)
+            resolve_ref(self.repo_path, r, max_untracked_files=config.max_untracked_files)
 
-        request = WatchRequest(repo_path=resolved_repo, refs=self.refs)
+        request = WatchRequest(repo_path=self.repo_path, refs=self.refs)
 
         if not self.daemon:
             self._run_inline(
-                resolved_repo,
+                self.repo_path,
                 [
-                    resolve_ref(resolved_repo, r, max_untracked_files=config.max_untracked_files)
+                    resolve_ref(self.repo_path, r, max_untracked_files=config.max_untracked_files)
                     for r in self.refs
                 ],
             )
@@ -344,10 +400,10 @@ class Watch(BaseModel):
             # store as its first act, so the lock surfaces immediately.
             try:
                 self._run_inline(
-                    resolved_repo,
+                    self.repo_path,
                     [
                         resolve_ref(
-                            resolved_repo, r, max_untracked_files=config.max_untracked_files
+                            self.repo_path, r, max_untracked_files=config.max_untracked_files
                         )
                         for r in self.refs
                     ],
@@ -451,14 +507,17 @@ class Unwatch(BaseModel):
     """
 
     refs: CliPositionalArg[list[str]] = Field([], description="Refs to stop watching")
-    repo_path: str = Field(".", description="Repository path")
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Where --stale looks: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
+    )
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
     stale: bool = Field(
         False,
         description="Stop watching refs that no longer resolve (deleted branches)",
-    )
-    scope: ScopeField = Field(
-        Scope.WORKSPACE,
-        description="Unwatch scope: workspace (this repo) or all (every indexed repo).",
     )
     dry_run: bool = Field(False, description="Report what would be unwatched")
     daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
@@ -472,30 +531,24 @@ class Unwatch(BaseModel):
         if not self.stale and not self.refs:
             msg = "name the refs to stop watching, or --stale to drop the ones git has lost"
             raise ValueError(msg)
-        if self.scope is Scope.ALL and not self.stale:
+        if self.workspace is ChosenWorkspace.EVERY and not self.stale:
             msg = "a named ref is watched in one repo; every repo answers only for --stale"
             raise ValueError(msg)
         return self
 
     def cli_cmd(self) -> None:
-        request: UnwatchRequest | UnwatchStaleRequest | UnwatchStaleAllRequest
-        if self.scope is Scope.ALL:
-            request = UnwatchStaleAllRequest(dry_run=self.dry_run)
-        elif self.stale:
+        request: UnwatchRequest | UnwatchStaleRequest
+        if self.stale:
             request = UnwatchStaleRequest(
-                repo_path=normalise_repo_path(self.repo_path), dry_run=self.dry_run
+                workspace=_workspace(self.workspace, self.repo_path), dry_run=self.dry_run
             )
         else:
-            request = UnwatchRequest(
-                repo_path=normalise_repo_path(self.repo_path), refs=self.refs, dry_run=self.dry_run
-            )
+            request = UnwatchRequest(repo_path=self.repo_path, refs=self.refs, dry_run=self.dry_run)
         resp = try_daemon(request) if self.daemon else None
         if resp is None:
             index = open_writable_index()
             try:
                 match request:
-                    case UnwatchStaleAllRequest():
-                        resp = UnwatchStaleAllHandler(index)(request)
                     case UnwatchStaleRequest():
                         resp = UnwatchStaleHandler(index)(request)
                     case UnwatchRequest():
@@ -518,11 +571,11 @@ class Forget(BaseModel):
     It is metadata-only — run `rbtr gc` to reclaim the space.
     """
 
-    repo_path: str = Field(".", description="Repository path")
     stale: bool = Field(
         False,
         description="Forget every indexed repo whose path no longer exists (removed checkouts)",
     )
+    repo_path: NamedRepoPath = Field(".", description="Repository path", validate_default=True)
     dry_run: bool = Field(False, description="Report what would be forgotten")
     daemon: bool = Field(True, description="Use the daemon (disable with --no-daemon)")
 
@@ -544,7 +597,7 @@ class Forget(BaseModel):
         request: ForgetRequest | ForgetStaleRequest = (
             ForgetStaleRequest(dry_run=self.dry_run)
             if self.stale
-            else ForgetRequest(repo_path=normalise_repo_path(self.repo_path), dry_run=self.dry_run)
+            else ForgetRequest(repo_path=self.repo_path, dry_run=self.dry_run)
         )
         resp = try_daemon(request) if self.daemon else None
         if resp is None:
@@ -579,7 +632,14 @@ class Search(BaseModel):
     ref: str | None = Field(
         None, description="Git ref (defaults to working tree if dirty, HEAD if clean)"
     )
-    repo_path: str = Field(".", description="Repository path")
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Whose code to search: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
+    )
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
     alpha: float | None = Field(
         None, description="Override fusion weight for the semantic channel."
     )
@@ -601,19 +661,15 @@ class Search(BaseModel):
     variants: list[str] | None = Field(
         None, description="Alternative phrasing of the query (repeatable)"
     )
-    scope: ScopeField = Field(
-        Scope.WORKSPACE,
-        description="Search scope: workspace (this repo) or all (every indexed repo).",
-    )
     preview_lines: int | None = Field(
         None, ge=1, description="Lines of each hit's body to preview (default: the config's)"
     )
 
     @model_validator(mode="after")
     def _check_ref(self) -> Self:
-        """A ref is one repo's: every repo is searched at its latest snapshot."""
-        if self.scope is Scope.ALL and self.ref is not None:
-            msg = "--ref names one repo's snapshot; --scope all searches each repo's latest"
+        """A ref is the current repo's snapshot: every repo is searched at its latest."""
+        if self.workspace is not ChosenWorkspace.CURRENT and self.ref is not None:
+            msg = "--ref names one repo's snapshot; only --workspace current reads one"
             raise ValueError(msg)
         return self
 
@@ -621,29 +677,22 @@ class Search(BaseModel):
         weights = None
         if self.alpha is not None and self.beta is not None and self.gamma is not None:
             weights = WeightTriple(alpha=self.alpha, beta=self.beta, gamma=self.gamma)
-        request: SearchRequest | SearchAllRequest
-        if self.scope is Scope.ALL:
-            request = SearchAllRequest(
-                query=self.query,
-                limit=self.limit,
-                weights=weights,
-                query_kind=self.query_kind,
-                keywords=self.keywords,
-                variants=self.variants,
-                preview_lines=self.preview_lines,
-            )
-        else:
-            request = SearchRequest(
-                repo_path=normalise_repo_path(self.repo_path),
-                ref=self.ref,
-                query=self.query,
-                limit=self.limit,
-                weights=weights,
-                query_kind=self.query_kind,
-                keywords=self.keywords,
-                variants=self.variants,
-                preview_lines=self.preview_lines,
-            )
+        workspace: SearchWorkspace
+        match self.workspace:
+            case ChosenWorkspace.CURRENT:
+                workspace = CurrentSnapshot(repo_path=self.repo_path, ref=self.ref)
+            case ChosenWorkspace.EVERY:
+                workspace = EveryWorkspace()
+        request = SearchRequest(
+            workspace=workspace,
+            query=self.query,
+            limit=self.limit,
+            weights=weights,
+            query_kind=self.query_kind,
+            keywords=self.keywords,
+            variants=self.variants,
+            preview_lines=self.preview_lines,
+        )
 
         match try_daemon(request):
             case SearchResponse() as resp:
@@ -657,16 +706,7 @@ class Search(BaseModel):
                 embedder = Embedder(load_lock=gpu_load_lock) if config.embed else None
                 reranker = Reranker(load_lock=gpu_load_lock) if config.reranker_model else None
                 try:
-                    match request:
-                        case SearchAllRequest():
-                            resp = SearchAllHandler(index, embedder=embedder, reranker=reranker)(
-                                request
-                            )
-                        case SearchRequest():
-                            resp = SearchHandler(index, embedder=embedder, reranker=reranker)(
-                                request
-                            )
-                    emit(resp)
+                    emit(SearchHandler(index, embedder=embedder, reranker=reranker)(request))
                 except RbtrError as exc:
                     fail(exc)
                 finally:
@@ -685,15 +725,14 @@ class ReadSymbol(BaseModel):
     ref: str | None = Field(
         None, description="Git ref (defaults to working tree if dirty, HEAD if clean)"
     )
-    repo_path: str = Field(".", description="Repository path")
+    repo_path: RepoPath = Field(".", description="Repository path", validate_default=True)
     file_path: list[str] | None = Field(
         None, description="Limit to symbols in these files (repeatable)"
     )
 
     def cli_cmd(self) -> None:
-        resolved_repo = normalise_repo_path(self.repo_path)
         request = ReadSymbolRequest(
-            repo_path=resolved_repo,
+            repo_path=self.repo_path,
             symbol=self.symbol,
             ref=self.ref,
             file_paths=self.file_path,
@@ -722,7 +761,7 @@ class ListSymbols(BaseModel):
     ref: str | None = Field(
         None, description="Git ref (defaults to working tree if dirty, HEAD if clean)"
     )
-    repo_path: str = Field(".", description="Repository path")
+    repo_path: RepoPath = Field(".", description="Repository path", validate_default=True)
     kind: list[ChunkKind] | None = Field(
         None, description="Keep only symbols of this kind (repeatable)"
     )
@@ -739,14 +778,13 @@ class ListSymbols(BaseModel):
         return self
 
     def cli_cmd(self) -> None:
-        resolved_repo = normalise_repo_path(self.repo_path)
         kinds: KindFilter | None = None
         if self.kind:
             kinds = IncludeKinds(include=self.kind)
         elif self.exclude_kind:
             kinds = ExcludeKinds(exclude=self.exclude_kind)
         request = ListSymbolsRequest(
-            repo_path=resolved_repo,
+            repo_path=self.repo_path,
             file_path=self.file,
             ref=self.ref,
             kinds=kinds,
@@ -775,15 +813,14 @@ class FindRefs(BaseModel):
     ref: str | None = Field(
         None, description="Git ref (defaults to working tree if dirty, HEAD if clean)"
     )
-    repo_path: str = Field(".", description="Repository path")
+    repo_path: RepoPath = Field(".", description="Repository path", validate_default=True)
     file_path: list[str] | None = Field(
         None, description="Limit to symbols in these files (repeatable)"
     )
 
     def cli_cmd(self) -> None:
-        resolved_repo = normalise_repo_path(self.repo_path)
         request = FindRefsRequest(
-            repo_path=resolved_repo,
+            repo_path=self.repo_path,
             symbol=self.symbol,
             ref=self.ref,
             file_paths=self.file_path,
@@ -810,15 +847,14 @@ class ChangedSymbols(BaseModel):
 
     base: CliPositionalArg[str] = Field(description="Base ref")
     head: CliPositionalArg[str] = Field(description="Head ref")
-    repo_path: str = Field(".", description="Repository path")
+    repo_path: RepoPath = Field(".", description="Repository path", validate_default=True)
     file_path: list[str] | None = Field(
         None, description="Limit to changes in these files (repeatable)"
     )
 
     def cli_cmd(self) -> None:
-        resolved_repo = normalise_repo_path(self.repo_path)
         request = ChangedSymbolsRequest(
-            repo_path=resolved_repo,
+            repo_path=self.repo_path,
             base=self.base,
             head=self.head,
             file_paths=self.file_path,
@@ -843,18 +879,17 @@ class ChangedSymbols(BaseModel):
 class Status(BaseModel):
     """Show index status."""
 
-    repo_path: str = Field(".", description="Repository path")
-    scope: ScopeField = Field(
-        Scope.WORKSPACE,
-        description="Status scope: workspace (this repo) or all (every indexed repo).",
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Whose index to report: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
     )
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
 
     def cli_cmd(self) -> None:
-        request = (
-            StatusAllRequest()
-            if self.scope is Scope.ALL
-            else StatusRequest(repo_path=normalise_repo_path(self.repo_path))
-        )
+        request = StatusRequest(workspace=_workspace(self.workspace, self.repo_path))
 
         match try_daemon(request):
             case StatusResponse() as resp:
@@ -867,7 +902,11 @@ class Status(BaseModel):
                 # No index yet: the reply still names the repository.
                 empty = StatusResponse(
                     state=IndexState.NO_INDEX,
-                    repo_path=request.repo_path if isinstance(request, StatusRequest) else None,
+                    repo_path=(
+                        request.workspace.repo_path
+                        if isinstance(request.workspace, CurrentWorkspace)
+                        else None
+                    ),
                 )
                 if not db.exists():
                     emit(empty)
@@ -879,11 +918,7 @@ class Status(BaseModel):
                     return
 
                 try:
-                    match request:
-                        case StatusAllRequest():
-                            emit(StatusAllHandler(index, Activity())(request))
-                        case StatusRequest():
-                            emit(StatusHandler(index, Activity())(request))
+                    emit(StatusHandler(index, Activity())(request))
                 except RbtrError as exc:
                     fail(exc)
             case resp:
@@ -901,16 +936,19 @@ class Gc(BaseModel):
     `watched-only` or `head-only`. `--keep-refs <refs>` keeps those refs
     and HEAD instead. Every run deletes what no snapshot claims.
 
-    Operates on the current repo by default; `--scope all` reclaims
+    Operates on the current repo by default; `--workspace every` reclaims
     across every indexed repo at once, keeping `watched` or
     `watched-only` — what each repo can answer in its own terms.
     """
 
-    repo_path: str = Field(".", description="Repository path")
-    scope: ScopeField = Field(
-        Scope.WORKSPACE,
-        description="GC scope: workspace (this repo) or all (every indexed repo).",
+    workspace: ChosenWorkspaceField = Field(
+        ChosenWorkspace.CURRENT,
+        description=(
+            "Whose index to collect: current (this repo; also 1 or this) or every "
+            "(every indexed repo; also * or all)"
+        ),
     )
+    repo_path: WorkspaceRepoPath = Field(".", description="Repository path", validate_default=True)
     keep: KeepField = Field(
         KeptSet.WATCHED,
         description=(
@@ -947,7 +985,10 @@ class Gc(BaseModel):
         if self.keep_refs and "keep" in self.model_fields_set:
             msg = f"--keep-refs is the set kept, so --keep {self.keep} says it twice"
             raise ValueError(msg)
-        if self.scope is Scope.ALL and self.mode not in (GcMode.WATCHED, GcMode.WATCHED_ONLY):
+        if self.workspace is ChosenWorkspace.EVERY and self.mode not in (
+            GcMode.WATCHED,
+            GcMode.WATCHED_ONLY,
+        ):
             msg = (
                 f"a run across every repo keeps each repo's HEAD and watch set; "
                 f"{self.mode.value} decides what a single repo keeps"
@@ -956,20 +997,18 @@ class Gc(BaseModel):
         return self
 
     def cli_cmd(self) -> None:
-        request = (
-            # `_check_retention` has refused every mode but the two `GcAllRequest` takes.
-            GcAllRequest.model_validate(
-                {"mode": self.mode, "dry_run": self.dry_run, "compact": self.compact}
-            )
-            if self.scope is Scope.ALL
-            else GcRequest(
-                repo_path=normalise_repo_path(self.repo_path),
-                mode=self.mode,
-                refs=self.keep_refs,
-                dry_run=self.dry_run,
-                compact=self.compact,
-            )
-        )
+        workspace: GcWorkspace
+        match self.workspace:
+            case ChosenWorkspace.CURRENT:
+                workspace = CurrentWorkspaceGc(
+                    repo_path=self.repo_path,
+                    mode=self.mode,
+                    refs=self.keep_refs,
+                )
+            case ChosenWorkspace.EVERY:
+                # `_check_retention` has refused every mode but the two `EveryWorkspaceGc` takes.
+                workspace = EveryWorkspaceGc.model_validate({"mode": self.mode})
+        request = GcRequest(workspace=workspace, dry_run=self.dry_run, compact=self.compact)
 
         match try_daemon(request):
             case GcResponse() as resp:
@@ -992,19 +1031,19 @@ class Gc(BaseModel):
                 fail(ErrorResponse(code=ErrorCode.INTERNAL, message=f"unexpected response: {resp}"))
 
     @staticmethod
-    def _run_inline(request: GcRequest | GcAllRequest, index: Index) -> None:
+    def _run_inline(request: GcRequest, index: Index) -> None:
         """Collect in this process, reporting progress on stderr.
 
         A pass over many repos says nothing until it finishes; the bar
         goes to stderr, leaving stdout to the response.
         """
-        match request:
-            case GcRequest():
+        match request.workspace:
+            case CurrentWorkspaceGc():
                 emit(GcHandler(index, Activity())(request))
-            case GcAllRequest():
+            case EveryWorkspaceGc():
                 with progress_reporter("Collecting repos") as (on_repo,):
                     activity = Activity(report=lambda event: draw_progress(on_repo, event))
-                    emit(GcAllHandler(index, activity)(request))
+                    emit(GcHandler(index, activity)(request))
 
 
 def open_writable_index() -> Index:
