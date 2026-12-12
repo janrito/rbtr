@@ -2,5 +2,5 @@
 console.log("greeter loaded");
 
 module.exports = {
-  name: "greeter",
+    name: "greeter",
 };

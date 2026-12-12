@@ -1,5 +1,5 @@
 {
   "definitions": {
-    "Named": {"type": "string"}
+    "Named": { "type": "string" }
   }
 }

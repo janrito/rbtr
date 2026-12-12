@@ -45,7 +45,16 @@
     "line_end": 4
   },
   {
-    "name": "import { Helper } from './b';",
+    "name": "",
+    "kind": "comment",
+    "file_path": "src/a.tsx",
+    "scope": "",
+    "language": "tsx",
+    "line_start": 1,
+    "line_end": 1
+  },
+  {
+    "name": "import { Helper } from \"./b\";",
     "kind": "import",
     "file_path": "src/a.tsx",
     "scope": "",
@@ -129,13 +138,22 @@
     ]
   },
   {
+    "name": "",
+    "kind": "comment",
+    "file_path": "tsx.tsx",
+    "scope": "",
+    "language": "tsx",
+    "line_start": 14,
+    "line_end": 14
+  },
+  {
     "name": "import { INITIAL_LABEL } from \"./labels\";",
     "kind": "import",
     "file_path": "tsx.tsx",
     "scope": "",
     "language": "tsx",
-    "line_start": 13,
-    "line_end": 13,
+    "line_start": 14,
+    "line_end": 14,
     "imports": [
       {
         "module": "./labels",
@@ -156,8 +174,8 @@
     "file_path": "tsx.tsx",
     "scope": "",
     "language": "tsx",
-    "line_start": 15,
-    "line_end": 15
+    "line_start": 16,
+    "line_end": 16
   },
   {
     "name": "CounterProps",
@@ -165,8 +183,8 @@
     "file_path": "tsx.tsx",
     "scope": "",
     "language": "tsx",
-    "line_start": 17,
-    "line_end": 20
+    "line_start": 18,
+    "line_end": 21
   },
   {
     "name": "",
@@ -174,8 +192,8 @@
     "file_path": "tsx.tsx",
     "scope": "",
     "language": "tsx",
-    "line_start": 22,
-    "line_end": 22
+    "line_start": 23,
+    "line_end": 23
   },
   {
     "name": "Counter",
@@ -183,8 +201,8 @@
     "file_path": "tsx.tsx",
     "scope": "",
     "language": "tsx",
-    "line_start": 23,
-    "line_end": 30
+    "line_start": 24,
+    "line_end": 31
   },
   {
     "name": "Badge",
@@ -192,7 +210,16 @@
     "file_path": "tsx.tsx",
     "scope": "",
     "language": "tsx",
-    "line_start": 32,
-    "line_end": 33
+    "line_start": 33,
+    "line_end": 34
+  },
+  {
+    "name": "",
+    "kind": "comment",
+    "file_path": "tsx.tsx",
+    "scope": "",
+    "language": "tsx",
+    "line_start": 34,
+    "line_end": 34
   }
 ]

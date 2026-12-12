@@ -94,7 +94,7 @@ def test_extraction_matches_snapshot(
                 ("orders.js", "inner"): {("orders.js", "build", "calls")},
                 ("orders.js", "save"): {("orders.js", "save", "calls")},
                 ("src/b.js", "helper"): {
-                    ("src/a.js", "import { helper } from './b.js';", "imports")
+                    ("src/a.js", 'import { helper } from "./b.js";', "imports")
                 },
                 ("styles.css", ".greeter"): {
                     ("javascript.js", 'import "./styles.css";', "imports")
@@ -112,7 +112,7 @@ def test_extraction_matches_snapshot(
                 ("orders.ts", "Model"): {("orders.ts", "Order", "inherits")},
                 ("orders.ts", "check"): {("orders.ts", "save", "calls")},
                 ("orders.ts", "save"): {("orders.ts", "save", "calls")},
-                ("src/b.ts", "helper"): {("src/a.ts", "import { helper } from './b';", "imports")},
+                ("src/b.ts", "helper"): {("src/a.ts", 'import { helper } from "./b";', "imports")},
                 ("types.ts", "Formatter"): {
                     ("typescript.ts", 'import type { Formatter } from "./types";', "imports")
                 },
@@ -127,7 +127,7 @@ def test_extraction_matches_snapshot(
                     ("tsx.tsx", 'import { INITIAL_LABEL } from "./labels";', "imports")
                 },
                 ("src/b.tsx", "Helper"): {
-                    ("src/a.tsx", "import { Helper } from './b';", "imports")
+                    ("src/a.tsx", 'import { Helper } from "./b";', "imports")
                 },
             },
             id="tsx",

@@ -47,7 +47,7 @@ def test_every_edge_reaches_what_it_names(indexed: Indexed) -> None:
             ("pages/about.html", '<script src="about.js"></script>', "imports")
         },
         ("styles.css", ".greeter"): {
-            ("html.html", '<link rel="stylesheet" href="styles.css">', "imports")
+            ("html.html", '<link rel="stylesheet" href="styles.css" />', "imports")
         },
     }
     with indexed(Path(__file__).parent / "samples" / "html") as build:

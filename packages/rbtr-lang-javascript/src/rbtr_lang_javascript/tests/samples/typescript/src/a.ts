@@ -1,1 +1,1 @@
-import { helper } from './b';
+import { helper } from "./b"; // oxlint-disable-line no-unused-vars -- extraction fixture

@@ -1,5 +1,5 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "sortImports": {},
-  "ignorePatterns": ["packages/rbtr-eval/data/**", "**/tests/samples/**", "**/*.md"],
+  "ignorePatterns": ["packages/rbtr-eval/data/**", "**/*.md"],
 }

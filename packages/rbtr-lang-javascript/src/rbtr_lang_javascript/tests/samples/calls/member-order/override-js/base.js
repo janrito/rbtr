@@ -1,9 +1,9 @@
 export class Base {
-  check() {
-    return true;
-  }
+    check() {
+        return true;
+    }
 
-  save() {
-    return this.check();
-  }
+    save() {
+        return this.check();
+    }
 }
