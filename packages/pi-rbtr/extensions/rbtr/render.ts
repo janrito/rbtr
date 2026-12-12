@@ -15,7 +15,6 @@ import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 
 import { decodeStringList } from "./args.js";
-
 import type {
   ActiveJob,
   ChangedSymbol,

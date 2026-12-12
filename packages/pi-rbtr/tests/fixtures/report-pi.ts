@@ -5,6 +5,7 @@
  */
 
 import { writeFileSync } from "node:fs";
+
 import { getPackageDir, VERSION } from "@earendil-works/pi-coding-agent";
 
 export default function reportPi(): void {

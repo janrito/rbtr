@@ -10,10 +10,13 @@ tab_width = 4
 trim_trailing_whitespace = true
 
 # Indentation style for yaml/json
-[*.{yml,yaml,json,toml}]
+[*.{yml,yaml,json,jsonc,toml}]
 indent_style = space
 indent_size = 2
 quote_type = double
+
+[*.{ts,graphql}]
+indent_size = 2
 
 # Indentation style for python
 [*.py]

@@ -15,9 +15,7 @@ description = "rbtr — SCSS/Sass language plugin"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [
-  { name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" },
-]
+authors = [{ name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" }]
 keywords = [
   "code-search",
   "code-index",

@@ -10,6 +10,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { type FauxProviderHandle, fauxAssistantMessage, fauxProvider, type JsonObject } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { test as base, beforeEach, describe, expect, vi } from "vitest";
@@ -71,13 +72,17 @@ describe("with a decision model", () => {
     expect(await decide(registry, classifier, undefined, question, state, () => {})).toBeNull();
   });
 
-  test("a model slower than the time limit is no decision, and its call is aborted", {
-    timeout: DECIDE_TIMEOUT_MS + 5_000,
-  }, async ({ registry, judgement }) => {
-    judgement.next = "silent";
-    expect(await decide(registry, classifier, undefined, question, state, () => {})).toBeNull();
-    expect(judgement.aborted).toBe(true);
-  });
+  test(
+    "a model slower than the time limit is no decision, and its call is aborted",
+    {
+      timeout: DECIDE_TIMEOUT_MS + 5_000,
+    },
+    async ({ registry, judgement }) => {
+      judgement.next = "silent";
+      expect(await decide(registry, classifier, undefined, question, state, () => {})).toBeNull();
+      expect(judgement.aborted).toBe(true);
+    },
+  );
 
   test("a model not in the catalog is no decision, reported once for two calls", async ({ registry, reports }) => {
     const report = onceEach((message) => reports.push(message));

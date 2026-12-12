@@ -7,6 +7,7 @@
  */
 
 import { stripVTControlCharacters as plain } from "node:util";
+
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { describe, expect } from "vitest";
 

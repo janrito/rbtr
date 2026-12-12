@@ -2,6 +2,12 @@
   "name": "@janrito/skill-rbtr-review-github-pr",
   "version": "2026.9.0",
   "description": "pi skill — post GitHub PR reviews via gh and GraphQL",
+  "keywords": [
+    "pi-package",
+    "pi-skill"
+  ],
+  "homepage": "https://github.com/janrito/rbtr/tree/main/skills/review-github-pr#readme",
+  "bugs": "https://github.com/janrito/rbtr/issues",
   "license": "MIT",
   "author": "Alejandro Giacometti",
   "repository": {
@@ -9,14 +15,18 @@
     "url": "git+https://github.com/janrito/rbtr.git",
     "directory": "skills/review-github-pr"
   },
-  "homepage": "https://github.com/janrito/rbtr/tree/main/skills/review-github-pr#readme",
-  "bugs": "https://github.com/janrito/rbtr/issues",
-  "keywords": ["pi-package", "pi-skill"],
-  "files": ["SKILL.md", "README.md", "queries/", "references/"],
-  "pi": {
-    "skills": ["./SKILL.md"]
-  },
+  "files": [
+    "SKILL.md",
+    "README.md",
+    "queries/",
+    "references/"
+  ],
   "publishConfig": {
     "access": "public"
+  },
+  "pi": {
+    "skills": [
+      "./SKILL.md"
+    ]
   }
 }

@@ -15,18 +15,8 @@ description = "rbtr — Less language plugin"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [
-  { name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" },
-]
-keywords = [
-  "code-search",
-  "code-index",
-  "tree-sitter",
-  "static-analysis",
-  "semantic-search",
-  "developer-tools",
-  "less",
-]
+authors = [{ name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" }]
+keywords = ["code-search", "code-index", "tree-sitter", "static-analysis", "semantic-search", "developer-tools", "less"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",

@@ -16,6 +16,7 @@
  */
 
 import { spawn } from "node:child_process";
+
 import { Request as ZmqRequest } from "zeromq";
 
 import type { ResolvedCommand } from "./exec.js";

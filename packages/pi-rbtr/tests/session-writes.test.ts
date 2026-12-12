@@ -12,6 +12,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { describe, expect } from "vitest";
 
 import { HEADER } from "../extensions/rbtr/annotate.js";

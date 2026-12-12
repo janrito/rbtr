@@ -12,17 +12,8 @@ description = "rbtr — structural code index"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [
-  { name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" },
-]
-keywords = [
-  "code-search",
-  "code-index",
-  "tree-sitter",
-  "static-analysis",
-  "semantic-search",
-  "developer-tools",
-]
+authors = [{ name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" }]
+keywords = ["code-search", "code-index", "tree-sitter", "static-analysis", "semantic-search", "developer-tools"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
@@ -170,9 +161,4 @@ rbtr-lang-vue = { workspace = true }
 rbtr-lang-yaml = { workspace = true }
 
 [dependency-groups]
-dev = [
-  "pyinstrument>=5.0",
-  "pytest-mock",
-  "pytest-xdist>=3.8.0",
-  "rbtr[test]",
-]
+dev = ["pyinstrument>=5.0", "pytest-mock", "pytest-xdist>=3.8.0", "rbtr[test]"]

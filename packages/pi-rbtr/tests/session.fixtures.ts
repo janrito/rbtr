@@ -33,6 +33,7 @@ import {
 import { createRequire } from "node:module";
 import { basename, delimiter, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import {
   type FauxProviderHandle,
   fauxAssistantMessage,
@@ -109,7 +110,7 @@ export const READY_MS = 60_000;
 
 /** Resolves once *ready* holds, checking every 50 ms; rejects after `READY_MS`. */
 export async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
-  for (const deadline = Date.now() + READY_MS; !(await ready()); ) {
+  for (const deadline = Date.now() + READY_MS; !(await ready());) {
     if (Date.now() > deadline) throw new Error(`not ready within ${READY_MS} ms`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }

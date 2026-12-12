@@ -14,18 +14,8 @@ description = "rbtr — Vue language plugin (thin; reuses rbtr-lang-svelte's SFC
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [
-  { name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" },
-]
-keywords = [
-  "code-search",
-  "code-index",
-  "tree-sitter",
-  "static-analysis",
-  "semantic-search",
-  "developer-tools",
-  "vue",
-]
+authors = [{ name = "Alejandro Giacometti", email = "alejandro.giacometti@gmail.com" }]
+keywords = ["code-search", "code-index", "tree-sitter", "static-analysis", "semantic-search", "developer-tools", "vue"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -39,7 +29,7 @@ requires-python = ">=3.13"
 dependencies = [
   "rbtr==2026.9.0",
   "rbtr-lang-svelte==2026.9.0",
-  "tree-sitter-language-pack>=1.22.1",  # Vue grammar (bundled, hermetic)
+  "tree-sitter-language-pack>=1.22.1", # Vue grammar (bundled, hermetic)
 ]
 
 [project.urls]
